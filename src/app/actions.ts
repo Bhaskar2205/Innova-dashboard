@@ -1,0 +1,523 @@
+"use server";
+
+import { revalidatePath, updateTag } from "next/cache";
+import { getDb, newId, updateDb } from "@/lib/db";
+import { syncPhotos } from "@/lib/photos";
+import { nextOrderId } from "@/lib/derive";
+import { parseCsvObjects } from "@/lib/csv";
+import { todayIso } from "@/lib/format";
+import { createSeed } from "@/lib/seed";
+import { discoverTabs, SHEETS_TAG, spreadsheetIdFromUrl } from "@/lib/sheets/fetch";
+import {
+  ORDER_STATUSES,
+  SAMPLE_COLLECTIONS,
+  TASK_STATUSES,
+  type DB,
+  type Order,
+  type OrderStatus,
+  type SampleCollection,
+  type SourceKind,
+  type Task,
+  type TaskStatus,
+} from "@/lib/types";
+
+type Result = { error?: string; message?: string } | void;
+
+const str = (fd: FormData, k: string, max = 500) => String(fd.get(k) ?? "").trim().slice(0, max);
+const numOr = (fd: FormData, k: string, fallback = 0) => {
+  const n = Number(String(fd.get(k) ?? "").replace(/[,₹\s]/g, ""));
+  return Number.isFinite(n) ? n : fallback;
+};
+const isDate = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s);
+
+function done() {
+  revalidatePath("/", "layout");
+}
+
+/* ---------------- Google Sheets ---------------- */
+
+export async function refreshSheets(): Promise<Result> {
+  updateTag(SHEETS_TAG);
+  done();
+  return { message: "Reloaded from Google Sheets." };
+}
+
+/** Download each linked sheet as Excel and save the product photos from its IMAGE column. */
+export async function syncPhotosAction(): Promise<Result> {
+  try {
+    const r = await syncPhotos(await getDb());
+    done();
+    const base = `Saved ${r.photos} photos: ${r.skus} SKUs, ${r.lines} job-work lines.`;
+    return { message: r.notes.length ? `${base} ${r.notes.join(" ")}` : base };
+  } catch (e) {
+    return { error: `Photo sync failed: ${e instanceof Error ? e.message : String(e)}` };
+  }
+}
+
+/* ---------------- Orders ---------------- */
+
+export async function saveOrder(fd: FormData): Promise<Result> {
+  const id = str(fd, "id", 40);
+  const status = str(fd, "status") as OrderStatus;
+  const order: Omit<Order, "id"> = {
+    client: str(fd, "client", 80),
+    country: str(fd, "country", 60),
+    product: str(fd, "product", 60),
+    metal: str(fd, "metal", 40),
+    stone: str(fd, "stone", 60),
+    stonesPerPc: numOr(fd, "stonesPerPc"),
+    qty: numOr(fd, "qty"),
+    value: numOr(fd, "value"),
+    orderDate: str(fd, "orderDate", 10),
+    dueDate: str(fd, "dueDate", 10),
+    stageNo: numOr(fd, "stageNo", 1),
+    unit: str(fd, "unit", 60),
+    status: ORDER_STATUSES.includes(status) ? status : "On track",
+    notes: str(fd, "notes", 1000),
+  };
+  if (!order.client) return { error: "Client is required." };
+  if (order.qty <= 0) return { error: "Quantity must be more than 0." };
+  if (!isDate(order.dueDate)) return { error: "Pick a due date." };
+  if (order.orderDate && !isDate(order.orderDate)) return { error: "Order date is not valid." };
+  await updateDb((db) => {
+    if (id) {
+      const i = db.orders.findIndex((o) => o.id === id);
+      if (i >= 0) db.orders[i] = { ...db.orders[i], ...order };
+    } else {
+      db.orders.unshift({ id: nextOrderId(db.orders), ...order, orderDate: order.orderDate || todayIso() });
+    }
+  });
+  done();
+}
+
+export async function deleteOrder(id: string): Promise<Result> {
+  await updateDb((db) => {
+    db.orders = db.orders.filter((o) => o.id !== id);
+  });
+  done();
+}
+
+/** Move an order to its next production stage; past the last stage it becomes Dispatched. */
+export async function advanceOrder(id: string): Promise<Result> {
+  await updateDb((db) => {
+    const o = db.orders.find((x) => x.id === id);
+    if (!o || o.status === "Dispatched") return;
+    const nos = db.stages.map((s) => s.no).sort((a, b) => a - b);
+    const next = nos.find((n) => n > o.stageNo);
+    if (next === undefined) o.status = "Dispatched";
+    else o.stageNo = next;
+  });
+  done();
+}
+
+/* ---------------- Stages & weekly output ---------------- */
+
+export async function saveStage(fd: FormData): Promise<Result> {
+  const no = numOr(fd, "no", -1);
+  const cap = str(fd, "capacity");
+  await updateDb((db) => {
+    const s = db.stages.find((x) => x.no === no);
+    if (!s) return;
+    s.name = str(fd, "name", 60) || s.name;
+    s.what = str(fd, "what", 200);
+    s.mode = str(fd, "mode", 40);
+    s.unit = str(fd, "unit", 60);
+    s.capacity = cap === "" ? null : numOr(fd, "capacity");
+    s.avgDays = numOr(fd, "avgDays");
+  });
+  done();
+}
+
+export async function saveWeekly(fd: FormData): Promise<Result> {
+  const id = str(fd, "id", 40);
+  const weekStart = str(fd, "weekStart", 10);
+  if (!isDate(weekStart)) return { error: "Pick the week's start date." };
+  const entry = {
+    weekStart,
+    cast: numOr(fd, "cast"),
+    set: numOr(fd, "set"),
+    qcPassed: numOr(fd, "qcPassed"),
+    qcRejected: numOr(fd, "qcRejected"),
+    dispatched: numOr(fd, "dispatched"),
+  };
+  await updateDb((db) => {
+    const existing = db.weekly.find((w) => (id ? w.id === id : w.weekStart === weekStart));
+    if (existing) Object.assign(existing, entry);
+    else db.weekly.push({ id: newId("w"), ...entry });
+  });
+  done();
+}
+
+export async function deleteWeekly(id: string): Promise<Result> {
+  await updateDb((db) => {
+    db.weekly = db.weekly.filter((w) => w.id !== id);
+  });
+  done();
+}
+
+/* ---------------- Stones ---------------- */
+
+export async function saveStone(fd: FormData): Promise<Result> {
+  const id = str(fd, "id", 40);
+  const name = str(fd, "name", 60);
+  if (!name) return { error: "Stone name is required." };
+  const data = { name, roughIn: numOr(fd, "roughIn"), polishedOut: numOr(fd, "polishedOut"), stock: numOr(fd, "stock") };
+  const result = await updateDb((db) => {
+    if (!id && db.stones.some((s) => s.name.toLowerCase() === name.toLowerCase())) return "exists";
+    if (id) {
+      const s = db.stones.find((x) => x.id === id);
+      if (s) Object.assign(s, data);
+    } else db.stones.push({ id: newId("s"), ...data });
+  });
+  if (result === "exists") return { error: `${name} is already in the list.` };
+  done();
+}
+
+export async function moveStone(fd: FormData): Promise<Result> {
+  const stoneId = str(fd, "stoneId", 40);
+  const kind = str(fd, "kind");
+  const pcs = Math.abs(numOr(fd, "pcs"));
+  if (!pcs) return { error: "Enter how many pieces." };
+  const change = kind === "out" ? -pcs : pcs;
+  await updateDb((db) => {
+    const s = db.stones.find((x) => x.id === stoneId);
+    if (!s) return;
+    s.stock += change;
+    if (kind === "in") {
+      s.roughIn += numOr(fd, "roughCt");
+      s.polishedOut += numOr(fd, "polishedCt");
+    }
+    db.stoneMoves.unshift({
+      id: newId("m"),
+      date: isDate(str(fd, "date", 10)) ? str(fd, "date", 10) : todayIso(),
+      stoneId,
+      change,
+      note: str(fd, "note", 200),
+    });
+  });
+  done();
+}
+
+export async function deleteStone(id: string): Promise<Result> {
+  await updateDb((db) => {
+    db.stones = db.stones.filter((s) => s.id !== id);
+    db.stoneMoves = db.stoneMoves.filter((m) => m.stoneId !== id);
+  });
+  done();
+}
+
+/* ---------------- Quality ---------------- */
+
+export async function saveQc(fd: FormData): Promise<Result> {
+  const id = str(fd, "id", 40);
+  const entry = {
+    date: str(fd, "date", 10),
+    defect: str(fd, "defect", 80),
+    stage: str(fd, "stage", 60),
+    pcs: numOr(fd, "pcs"),
+    orderId: str(fd, "orderId", 20),
+    note: str(fd, "note", 300),
+  };
+  if (!isDate(entry.date)) return { error: "Pick a date." };
+  if (!entry.defect) return { error: "Describe the defect." };
+  if (entry.pcs <= 0) return { error: "Enter the rejected pieces." };
+  await updateDb((db) => {
+    if (id) {
+      const e = db.qc.find((x) => x.id === id);
+      if (e) Object.assign(e, entry);
+    } else db.qc.unshift({ id: newId("q"), ...entry });
+  });
+  done();
+}
+
+export async function deleteQc(id: string): Promise<Result> {
+  await updateDb((db) => {
+    db.qc = db.qc.filter((q) => q.id !== id);
+  });
+  done();
+}
+
+/* ---------------- Follow-up calls (Bolna task list) ---------------- */
+
+function cleanPhone(raw: string) {
+  const digits = raw.replace(/[^\d+]/g, "");
+  if (/^\+\d{11,14}$/.test(digits)) return digits;
+  const d = digits.replace(/\D/g, "");
+  if (d.length === 10) return `+91${d}`;
+  if (d.length === 12 && d.startsWith("91")) return `+${d}`;
+  return null;
+}
+
+export async function saveTask(fd: FormData): Promise<Result> {
+  const id = str(fd, "id", 40);
+  const phone = cleanPhone(str(fd, "phone", 20));
+  if (!phone) return { error: "Enter a 10-digit mobile number (or one starting with +91)." };
+  const status = str(fd, "status") as TaskStatus;
+  const data = {
+    phone,
+    name: str(fd, "name", 60),
+    task: str(fd, "task", 300),
+    deadline: str(fd, "deadline", 40),
+    lastUpdate: str(fd, "lastUpdate", 500),
+    status: TASK_STATUSES.includes(status) ? status : "Pending",
+  };
+  if (!data.name || !data.task) return { error: "Name and task are required." };
+  await updateDb((db) => {
+    if (id) {
+      const t = db.tasks.find((x) => x.id === id);
+      if (t) Object.assign(t, data);
+    } else db.tasks.unshift({ id: newId("t"), ...data, createdAt: todayIso() });
+  });
+  done();
+}
+
+export async function setTaskStatus(id: string, status: TaskStatus): Promise<Result> {
+  await updateDb((db) => {
+    const t = db.tasks.find((x) => x.id === id);
+    if (t && TASK_STATUSES.includes(status)) t.status = status;
+  });
+  done();
+}
+
+export async function deleteTask(id: string): Promise<Result> {
+  await updateDb((db) => {
+    db.tasks = db.tasks.filter((t) => t.id !== id);
+  });
+  done();
+}
+
+/** Read a Bolna batch report and copy each person's answer into "last update". */
+export async function importCallResults(fd: FormData): Promise<Result> {
+  const file = fd.get("file");
+  if (!(file instanceof File) || file.size === 0) return { error: "Choose the CSV from Bolna's Reports page." };
+  if (file.size > 5_000_000) return { error: "That file is too big (over 5 MB)." };
+  const rows = parseCsvObjects(await file.text());
+  if (!rows.length) return { error: "The file has no rows." };
+  const phoneKey = ["contact_number", "recipient_phone_number", "to_number", "phone", "phone_number"].find((k) => k in rows[0]);
+  if (!phoneKey) return { error: "No phone number column found (expected contact_number)." };
+  const textKeys = ["pichla_update", "summary", "call_summary", "extracted_data", "transcript"].filter((k) => k in rows[0]);
+  if (!textKeys.length) return { error: "No summary column found (expected summary, extracted_data or transcript)." };
+  const updated = await updateDb((db) => {
+    let n = 0;
+    for (const r of rows) {
+      const phone = cleanPhone(r[phoneKey] ?? "");
+      const text = textKeys.map((k) => r[k]).find((v) => v && v.trim());
+      if (!phone || !text) continue;
+      const t = db.tasks.find((x) => x.phone === phone && x.status !== "Done");
+      if (!t) continue;
+      t.lastUpdate = text.slice(0, 500);
+      t.status = "Called";
+      n++;
+    }
+    return n;
+  });
+  done();
+  return { message: `Updated ${updated} task${updated === 1 ? "" : "s"} from the report.` };
+}
+
+/* ---------------- Open items ---------------- */
+
+export async function addOpenItem(fd: FormData): Promise<Result> {
+  const text = str(fd, "text", 400);
+  if (!text) return { error: "Write the item first." };
+  await updateDb((db) => {
+    db.openItems.push({ id: newId("o"), text, done: false, createdAt: todayIso() });
+  });
+  done();
+}
+
+export async function toggleOpenItem(id: string): Promise<Result> {
+  await updateDb((db) => {
+    const it = db.openItems.find((x) => x.id === id);
+    if (it) it.done = !it.done;
+  });
+  done();
+}
+
+export async function deleteOpenItem(id: string): Promise<Result> {
+  await updateDb((db) => {
+    db.openItems = db.openItems.filter((x) => x.id !== id);
+  });
+  done();
+}
+
+/* ---------------- Sources ---------------- */
+
+export async function addSource(fd: FormData): Promise<Result> {
+  const spreadsheetId = spreadsheetIdFromUrl(str(fd, "url", 300));
+  const kind = str(fd, "kind") as SourceKind;
+  if (!spreadsheetId) return { error: "Paste a Google Sheets link (https://docs.google.com/spreadsheets/d/...)." };
+  if (!["silver", "brass", "jobwork"].includes(kind)) return { error: "Choose what the sheet is for." };
+  let title = "";
+  try {
+    title = (await discoverTabs(spreadsheetId)).title;
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : String(e) };
+  }
+  const exists = await updateDb((db) => {
+    if (db.sources.some((s) => s.spreadsheetId === spreadsheetId && s.kind === kind)) return true;
+    if (kind === "jobwork") db.sources = db.sources.filter((s) => s.kind !== "jobwork");
+    db.sources.push({
+      id: newId("src"),
+      label: str(fd, "label", 100) || title || "Google Sheet",
+      kind,
+      spreadsheetId,
+      tabs: kind === "jobwork" ? [{ gid: "0", name: "First tab" }] : [],
+      metalFilter: kind === "brass" ? "BRASS" : undefined,
+    });
+    return false;
+  });
+  if (exists) return { error: "That sheet is already linked for this purpose." };
+  done();
+  return { message: kind === "jobwork" ? "Linked. Pick the job-work tab below." : "Linked. Now tick the batch tabs to show." };
+}
+
+export async function setSourceTabs(sourceId: string, fd: FormData): Promise<Result> {
+  const picked = fd.getAll("tab").map(String);
+  const names = Object.fromEntries(picked.map((gid) => [gid, String(fd.get(`name-${gid}`) ?? gid)]));
+  await updateDb((db) => {
+    const s = db.sources.find((x) => x.id === sourceId);
+    if (!s) return;
+    const tabs = picked.map((gid) => ({ gid, name: names[gid] }));
+    s.tabs = s.kind === "jobwork" ? tabs.slice(0, 1) : tabs;
+    const brassOnly = fd.get("brassOnly");
+    if (s.kind === "brass") s.metalFilter = brassOnly ? "BRASS" : undefined;
+  });
+  done();
+}
+
+export async function deleteSource(id: string): Promise<Result> {
+  await updateDb((db) => {
+    db.sources = db.sources.filter((s) => s.id !== id);
+  });
+  done();
+}
+
+/* ---------------- Sample data, import ---------------- */
+
+export async function clearSample(collection: SampleCollection): Promise<Result> {
+  if (!SAMPLE_COLLECTIONS.includes(collection)) return { error: "Unknown list." };
+  await updateDb((db) => {
+    (db[collection] as unknown[]) = [];
+    if (collection === "stones") db.stoneMoves = [];
+    db.meta.sample[collection] = false;
+  });
+  done();
+}
+
+export async function restoreDemo(): Promise<Result> {
+  await updateDb((db) => {
+    const seed = createSeed();
+    const keep = { sources: db.sources, openItems: db.openItems };
+    Object.assign(db, seed, keep);
+  });
+  done();
+  return { message: "Sample data restored." };
+}
+
+const IMPORTERS: Record<SampleCollection, (r: Record<string, string>, db: DB) => boolean> = {
+  orders: (r, db) => {
+    const n = (k: string) => Number((r[k] ?? "").replace(/[,₹\s]/g, "")) || 0;
+    const due = r.due_date ?? r.duedate ?? "";
+    if (!(r.client ?? "") || !isDate(due)) return false;
+    const st = (r.status ?? "On track") as OrderStatus;
+    db.orders.push({
+      id: r.order_id || nextOrderId(db.orders),
+      client: r.client,
+      country: r.country ?? "",
+      product: r.product ?? "",
+      metal: r.metal ?? "",
+      stone: r.stone ?? "",
+      stonesPerPc: n("stones_per_pc"),
+      qty: n("qty_pcs") || n("qty"),
+      value: n("order_value_inr") || n("value"),
+      orderDate: isDate(r.order_date ?? "") ? r.order_date : todayIso(),
+      dueDate: due,
+      stageNo: n("stage_no") || 1,
+      unit: r.unit ?? "",
+      status: ORDER_STATUSES.includes(st) ? st : "On track",
+      notes: r.notes ?? "",
+    });
+    return true;
+  },
+  weekly: (r, db) => {
+    const n = (k: string) => Number((r[k] ?? "").replace(/[,\s]/g, "")) || 0;
+    if (!isDate(r.week_start ?? "")) return false;
+    db.weekly = db.weekly.filter((w) => w.weekStart !== r.week_start);
+    db.weekly.push({
+      id: newId("w"),
+      weekStart: r.week_start,
+      cast: n("cast_pcs"),
+      set: n("set_pcs"),
+      qcPassed: n("qc_passed_pcs"),
+      qcRejected: n("qc_rejected_pcs"),
+      dispatched: n("dispatched_pcs"),
+    });
+    return true;
+  },
+  stones: (r, db) => {
+    const n = (k: string) => Number((r[k] ?? "").replace(/[,\s]/g, "")) || 0;
+    const name = r.stone ?? r.name ?? "";
+    if (!name) return false;
+    db.stones = db.stones.filter((s) => s.name.toLowerCase() !== name.toLowerCase());
+    db.stones.push({ id: newId("s"), name, roughIn: n("rough_carats_in"), polishedOut: n("polished_carats_out"), stock: n("stock_pcs") });
+    return true;
+  },
+  qc: (r, db) => {
+    const pcs = Number((r.pcs ?? r.pcs_last_4_weeks ?? "").replace(/[,\s]/g, "")) || 0;
+    if (!r.defect || !pcs) return false;
+    db.qc.push({
+      id: newId("q"),
+      date: isDate(r.date ?? "") ? r.date : todayIso(),
+      defect: r.defect,
+      stage: r.stage ?? r.caused_at ?? "",
+      pcs,
+      orderId: r.order_id ?? "",
+      note: r.note ?? "",
+    });
+    return true;
+  },
+  tasks: (r, db) => {
+    const phone = cleanPhone(r.contact_number ?? r.phone ?? "");
+    if (!phone || !(r.naam ?? r.name)) return false;
+    const t: Task = {
+      id: newId("t"),
+      phone,
+      name: r.naam ?? r.name ?? "",
+      task: r.kaam ?? r.task ?? "",
+      deadline: r.deadline ?? "",
+      lastUpdate: r.pichla_update ?? r.last_update ?? "",
+      status: "Pending",
+      createdAt: todayIso(),
+    };
+    db.tasks.push(t);
+    return true;
+  },
+};
+
+export async function importCsv(collection: SampleCollection, fd: FormData): Promise<Result> {
+  if (!SAMPLE_COLLECTIONS.includes(collection)) return { error: "Unknown list." };
+  const file = fd.get("file");
+  if (!(file instanceof File) || file.size === 0) return { error: "Choose a CSV file." };
+  if (file.size > 5_000_000) return { error: "That file is too big (over 5 MB)." };
+  const replace = fd.get("mode") === "replace";
+  const rows = parseCsvObjects(await file.text());
+  if (!rows.length) return { error: "The file has no rows." };
+  const { added, skipped } = await updateDb((db) => {
+    if (replace) {
+      (db[collection] as unknown[]) = [];
+      if (collection === "stones") db.stoneMoves = [];
+    }
+    let added = 0;
+    let skipped = 0;
+    for (const r of rows) {
+      if (IMPORTERS[collection](r, db)) added++;
+      else skipped++;
+    }
+    if (added) db.meta.sample[collection] = false;
+    return { added, skipped };
+  });
+  done();
+  if (!added) return { error: `No rows could be read. Check the column names match the template (${skipped} skipped).` };
+  return { message: `Imported ${added} row${added === 1 ? "" : "s"}${skipped ? `, skipped ${skipped}` : ""}.` };
+}

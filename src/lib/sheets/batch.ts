@@ -1,0 +1,258 @@
+import { toNumber } from "../csv";
+
+/**
+ * Parser for an order-batch tab (Silver and Brass sheets).
+ * Tabs come in two layouts (header on row 4 with BRAND SKU..., or on row 6 with SKU...),
+ * so every column is found by its header name, never by position.
+ */
+
+export const BATCH_STEPS = [
+  "Wax injection",
+  "Tree cleaning",
+  "Casting",
+  "Handover 1",
+  "Filing",
+  "Polishing",
+  "Plating",
+  "Stone setting",
+  "QC",
+  "Handover 2",
+  "Barcode",
+  "Packaging",
+  "Shipped",
+] as const;
+
+export type BatchSku = {
+  key: string;
+  sku: string;
+  innovSku: string;
+  collection: string;
+  product: string;
+  metal: string;
+  dye: string;
+  parts: number;
+  pieces: number;
+  /** index into BATCH_STEPS, -1 = not started */
+  furthest: number;
+  lastEntry: string;
+  done: boolean[];
+  castWt: number;
+  shippedWt: number;
+  shippedQty: number;
+};
+
+export type Finding = { name: string; qty: number | null; weight: number | null };
+
+export type BatchData = {
+  steps: { name: string; tracked: boolean; skusReached: number; piecesReached: number; skusHere: number }[];
+  skus: BatchSku[];
+  lines: number;
+  pieces: number;
+  notStarted: number;
+  shippedSkus: number;
+  refErrors: number;
+  excludedOtherMetal: number;
+  weights: { cast: number; shipped: number; runner: number; dust: number; loss: number };
+  findings: Finding[];
+};
+
+const norm = (s: string | undefined) => (s ?? "").replace(/\s+/g, " ").trim().toUpperCase();
+const EMPTY = new Set(["", "0", "-", "--", "FALSE", "N/A", "NA"]);
+const isEntry = (v: string | undefined) => {
+  const t = (v ?? "").trim();
+  return !EMPTY.has(t.toUpperCase()) && !t.startsWith("#");
+};
+
+export function parseBatch(rows: string[][], opts: { metalFilter?: string } = {}): BatchData {
+  const hi = rows.findIndex(
+    (r, i) => i < 15 && r.some((c) => norm(c) === "ORDER") && r.some((c) => norm(c).includes("WAX")) && r.some((c) => norm(c).includes("DYE")),
+  );
+  if (hi < 0) throw new Error("Could not find the header row (ORDER, DYE NO, WAX - INJECTING) in this tab.");
+  const H = rows[hi].map(norm);
+  const find = (pred: (h: string) => boolean, from = 0) => H.findIndex((h, i) => i >= from && pred(h));
+
+  const col = {
+    sku: find((h) => h === "BRAND SKU" || h === "SKU"),
+    innovSku: find((h) => h.startsWith("INNOV CREAT")),
+    collection: find((h) => h === "COLLECTION"),
+    product: find((h) => h === "PRODUCT"),
+    metal: find((h) => h === "METAL"),
+    dye: find((h) => h === "DYE NO"),
+    order: find((h) => h === "ORDER"),
+  };
+  const wax = find((h) => h.startsWith("WAX - INJECT") || h.startsWith("WAX INJECT") || h === "WAX-INJECTING");
+  const after = (pred: (h: string) => boolean) => (wax >= 0 ? find(pred, wax) : -1);
+
+  const castingHdr = after((h) => h === "CASTING");
+  const castQty = after((h) => h === "CASTING QTY") >= 0 ? after((h) => h === "CASTING QTY") : castingHdr >= 0 ? find((h) => h === "QTY", castingHdr) : -1;
+  const castWt =
+    after((h) => h === "CASTING WEIGHT") >= 0 ? after((h) => h === "CASTING WEIGHT") : castingHdr >= 0 ? find((h) => h === "WEIGHT", castingHdr) : -1;
+  const castDate = after((h) => h === "DATE");
+  const shippedWt = after((h) => h === "SHIPPED WT" || h === "SHIPPED GM");
+  const shippedQty = after((h) => h === "SHIPPED QTY" || h === "SHIPPED PCS");
+
+  const stepCols: number[][] = [
+    [wax],
+    [after((h) => h.includes("CLEANING") || h.includes("TREE"))],
+    [castQty, castWt, castingHdr, castDate],
+    [after((h) => h.includes("HANDOVER 1"))],
+    [after((h) => h.includes("FILLING") || h.includes("FILING"))],
+    [after((h) => h === "POLISHING")],
+    [after((h) => h === "PLATING")],
+    [after((h) => h === "STONE")],
+    [after((h) => h === "QC")],
+    [after((h) => h.startsWith("HANDOVER 2"))],
+    [after((h) => h === "BARCODE")],
+    [after((h) => h === "PACKAGING")],
+    [shippedQty, shippedWt],
+  ].map((cols) => cols.filter((c) => c >= 0));
+
+  const runner = after((h) => h === "RUNNER");
+  const dust = after((h) => h === "DUST");
+  const loss = after((h) => h === "LOSS");
+
+  const skus = new Map<string, BatchSku>();
+  let lines = 0;
+  let refErrors = 0;
+  let excludedOtherMetal = 0;
+  let prevKey = "";
+  let prevMetal = "";
+  const weights = { cast: 0, shipped: 0, runner: 0, dust: 0, loss: 0 };
+  const cell = (r: string[], c: number) => (c >= 0 ? (r[c] ?? "").trim() : "");
+
+  for (const r of rows.slice(hi + 1)) {
+    const orderRaw = cell(r, col.order);
+    const sku = cell(r, col.sku);
+    const innovSku = cell(r, col.innovSku);
+    const dye = cell(r, col.dye);
+    const ownKey = sku || innovSku;
+    const key = ownKey || (dye && !prevKey ? `dye:${dye}` : prevKey);
+    if (!key) continue;
+    const metalCell = norm(cell(r, col.metal));
+    const metal = metalCell || (key === prevKey ? prevMetal : "");
+    prevKey = key;
+    prevMetal = metal;
+
+    if (orderRaw.startsWith("#")) {
+      refErrors++;
+      continue;
+    }
+    const order = toNumber(orderRaw);
+    if (!order || order <= 0) continue;
+    if (opts.metalFilter && col.metal >= 0 && metal !== opts.metalFilter) {
+      excludedOtherMetal++;
+      continue;
+    }
+    lines++;
+
+    let s = skus.get(key);
+    if (!s) {
+      s = {
+        key,
+        sku: sku || innovSku || dye,
+        innovSku,
+        collection: cell(r, col.collection),
+        product: cell(r, col.product),
+        metal,
+        dye,
+        parts: 0,
+        pieces: 0,
+        furthest: -1,
+        lastEntry: "",
+        done: BATCH_STEPS.map(() => false),
+        castWt: 0,
+        shippedWt: 0,
+        shippedQty: 0,
+      };
+      skus.set(key, s);
+    }
+    s.parts++;
+    s.pieces = Math.max(s.pieces, order);
+    if (!s.collection) s.collection = cell(r, col.collection);
+    if (!s.product) s.product = cell(r, col.product);
+    if (!s.dye) s.dye = dye;
+
+    stepCols.forEach((cols, step) => {
+      for (const c of cols) {
+        const v = cell(r, c);
+        if (isEntry(v)) {
+          s.done[step] = true;
+          if (step >= s.furthest) {
+            s.furthest = step;
+            s.lastEntry = v;
+          }
+          break;
+        }
+      }
+    });
+
+    const cw = toNumber(cell(r, castWt)) ?? 0;
+    const sw = toNumber(cell(r, shippedWt)) ?? 0;
+    s.castWt += cw;
+    s.shippedWt += sw;
+    s.shippedQty += toNumber(cell(r, shippedQty)) ?? 0;
+    weights.cast += cw;
+    weights.shipped += sw;
+    weights.runner += toNumber(cell(r, runner)) ?? 0;
+    weights.dust += toNumber(cell(r, dust)) ?? 0;
+    weights.loss += toNumber(cell(r, loss)) ?? 0;
+  }
+
+  const list = [...skus.values()];
+  const steps = BATCH_STEPS.map((name, i) => {
+    const reached = list.filter((s) => s.furthest >= i);
+    return {
+      name,
+      tracked: stepCols[i].length > 0,
+      skusReached: reached.length,
+      piecesReached: reached.reduce((a, s) => a + s.pieces, 0),
+      skusHere: list.filter((s) => s.furthest === i).length,
+    };
+  });
+
+  return {
+    steps,
+    skus: list,
+    lines,
+    pieces: list.reduce((a, s) => a + s.pieces, 0),
+    notStarted: list.filter((s) => s.furthest < 0).length,
+    shippedSkus: list.filter((s) => s.furthest === BATCH_STEPS.length - 1).length,
+    refErrors,
+    excludedOtherMetal,
+    weights,
+    findings: parseFindings(rows, hi, H, Math.max(loss, shippedQty, shippedWt, dust)),
+  };
+}
+
+/** Findings (locks, push backs, chains, balls...) needed, from the totals row at the top of the tab. */
+function parseFindings(rows: string[][], hi: number, H: string[], lastStepCol: number): Finding[] {
+  if (lastStepCol < 0) return [];
+  const unitRow = (rows[hi + 1] ?? []).map(norm);
+  const totals = rows.slice(0, hi).find((r) => r.slice(lastStepCol + 1).some((c) => toNumber(c) !== null)) ?? [];
+  const out: Finding[] = [];
+  const isWt = (i: number) => (H[i].includes("WT") && !H[i].includes("QTY")) || unitRow[i] === "WT";
+  for (let i = lastStepCol + 1; i < H.length; i++) {
+    if (!H[i]) continue;
+    const j = i + 1;
+    const pairable = j < H.length && H[j] && (H[j] === H[i] || H[j].includes("QTY") || H[i].includes("WT"));
+    let wCol = i;
+    let qCol = -1;
+    if (pairable) {
+      qCol = j;
+      if (isWt(j) && !isWt(i)) [wCol, qCol] = [j, i];
+      i = j;
+    }
+    const name = (H[wCol].includes("WT") ? H[wCol] : H[qCol >= 0 ? qCol : wCol])
+      .replace(/\s*\b(WT|QTY)\b\.?\s*$/i, "")
+      .trim();
+    const weight = toNumber(totals[wCol]);
+    const qty = qCol >= 0 ? toNumber(totals[qCol]) : null;
+    if (!weight && !qty) continue;
+    out.push({ name: titleCase(name), qty, weight });
+  }
+  return out;
+}
+
+function titleCase(s: string) {
+  return s.toLowerCase().replace(/\b([a-z])/g, (m) => m.toUpperCase()).replace(/\b(Mm)\b/g, "mm");
+}
