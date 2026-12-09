@@ -1,37 +1,100 @@
 import "server-only";
 import { promises as fs } from "fs";
+import os from "os";
 import path from "path";
 import { connection } from "next/server";
 import { createSeed } from "./seed";
 import type { DB } from "./types";
 
 /**
- * A small JSON-file store. Good for one office machine; swap this file for a
- * real database (SQLite, Postgres) before running the dashboard on a server
- * with several people editing at once.
+ * Where the dashboard keeps your entries:
+ *
+ * - "database":  an Upstash Redis database (Vercel → Storage → Upstash Redis sets
+ *                KV_REST_API_URL / KV_REST_API_TOKEN). Needed online; also works on
+ *                the office computer if you copy the same two values into .env.local,
+ *                so both share one set of data.
+ * - "file":      data/db.json on this computer (the default when running locally).
+ * - "temporary": online without a database. Pages work, but changes can disappear
+ *                whenever Vercel restarts the app.
  */
-const DATA_DIR = process.env.DATA_DIR ?? path.join(process.cwd(), "data");
-const DB_FILE = path.join(DATA_DIR, "db.json");
+export type StorageMode = "database" | "file" | "temporary";
+
+const KV_URL = process.env.KV_REST_API_URL ?? process.env.UPSTASH_REDIS_REST_URL ?? "";
+const KV_TOKEN = process.env.KV_REST_API_TOKEN ?? process.env.UPSTASH_REDIS_REST_TOKEN ?? "";
+const KV_KEY = process.env.DB_KEY ?? "innov-dashboard:db";
+
+const LOCAL_DIR = process.env.DATA_DIR ?? path.join(process.cwd(), "data");
+const TEMP_DIR = path.join(os.tmpdir(), "innov-dashboard-data");
+let useTemp = !process.env.DATA_DIR && !!process.env.VERCEL;
+
+export function storageMode(): StorageMode {
+  if (KV_URL && KV_TOKEN) return "database";
+  return useTemp ? "temporary" : "file";
+}
+
+/** Folder for local files (photos). Temporary online, data/ on the office computer. */
+export function dataDir() {
+  return useTemp ? TEMP_DIR : LOCAL_DIR;
+}
+
+/* ---------- Upstash Redis over its REST API (no extra package needed) ---------- */
+
+async function redis(command: string[]): Promise<unknown> {
+  const res = await fetch(KV_URL, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${KV_TOKEN}`, "Content-Type": "application/json" },
+    body: JSON.stringify(command),
+    cache: "no-store",
+  });
+  const body = (await res.json().catch(() => ({}))) as { result?: unknown; error?: string };
+  if (!res.ok || body.error) throw new Error(`Database error (${res.status}): ${body.error ?? res.statusText}`);
+  return body.result;
+}
+
+/* ---------- File storage ---------- */
+
+const dbFile = () => path.join(dataDir(), "db.json");
+
+async function writeFile(db: DB) {
+  try {
+    await fs.mkdir(dataDir(), { recursive: true });
+    const tmp = `${dbFile()}.${process.pid}.${Date.now()}.tmp`;
+    await fs.writeFile(tmp, JSON.stringify(db, null, 1), "utf8");
+    await fs.rename(tmp, dbFile());
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    // Read-only disk (e.g. Vercel): keep going in the temporary folder.
+    if (!useTemp && (code === "EROFS" || code === "EPERM" || code === "EACCES")) {
+      useTemp = true;
+      return writeFile(db);
+    }
+    throw err;
+  }
+}
+
+/* ---------- Common ---------- */
 
 let writeChain: Promise<unknown> = Promise.resolve();
 
 async function readRaw(): Promise<DB> {
-  try {
-    const text = await fs.readFile(DB_FILE, "utf8");
-    return JSON.parse(text) as DB;
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
-    const fresh = createSeed();
-    await writeRaw(fresh);
-    return fresh;
+  if (storageMode() === "database") {
+    const value = await redis(["GET", KV_KEY]);
+    if (typeof value === "string" && value) return JSON.parse(value) as DB;
+  } else {
+    try {
+      return JSON.parse(await fs.readFile(dbFile(), "utf8")) as DB;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+    }
   }
+  const fresh = createSeed();
+  await writeRaw(fresh);
+  return fresh;
 }
 
 async function writeRaw(db: DB) {
-  await fs.mkdir(DATA_DIR, { recursive: true });
-  const tmp = `${DB_FILE}.${process.pid}.${Date.now()}.tmp`;
-  await fs.writeFile(tmp, JSON.stringify(db, null, 1), "utf8");
-  await fs.rename(tmp, DB_FILE);
+  if (storageMode() === "database") await redis(["SET", KV_KEY, JSON.stringify(db)]);
+  else await writeFile(db);
 }
 
 /** Read the whole store. Marks the page as rendered per request. */
@@ -41,7 +104,7 @@ export async function getDb(): Promise<DB> {
   return readRaw();
 }
 
-/** Apply a change to the store. Changes run one at a time. */
+/** Apply a change to the store. Changes run one at a time (per server instance). */
 export function updateDb<T>(fn: (db: DB) => T | Promise<T>): Promise<T> {
   const run = writeChain.then(async () => {
     const db = await readRaw();

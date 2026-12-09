@@ -41,8 +41,14 @@ clear the samples.
 
 ## Where the data lives
 
-- `data/db.json`: everything you enter in the dashboard. Back this file up.
-- `data/photos/` and `data/photos.json`: product photos saved by "Sync photos".
+- Everything you enter in the dashboard is kept in one of two places:
+  - **On the office computer:** `data/db.json`. Back this file up.
+  - **Online, with a database connected:** an Upstash Redis database (see
+    [Put it online](#put-it-online)). Copy the same `KV_REST_API_URL` and
+    `KV_REST_API_TOKEN` into `.env.local` and the office computer uses that database
+    too, so both show the same entries.
+- `data/photos/` and `data/photos.json`: product photos saved by "Sync photos". This only
+  works on the office computer for now.
 - Google Sheets are read live and never written to. They must be shared as
   **"Anyone with the link can view"**. Figures refresh every 5 minutes, or straight away
   with **Refresh**.
@@ -58,10 +64,25 @@ clear the samples.
 - Photos come from Google's Excel export, which keeps pictures pasted into cells. Each
   photo is matched to its row's SKU (batch tabs) or Sr number (job-work tab).
 
-## Before putting it online
+## Put it online
 
-This version is made for one office computer. Before hosting it for several people:
+These steps are for Vercel.
 
-1. Add a login. Anyone who can open the address can change the data.
-2. Move `data/db.json` to a real database (the file store is in `src/lib/db.ts`).
-   Hosts like Vercel don't keep files between requests.
+1. **Import the project from GitHub.** Under **Settings → Environment Variables**, add the
+   four `SHEET_` links from your `.env.local`.
+2. **Set a password.** Add `DASHBOARD_PASSWORD` with a password of your choice.
+   Everyone then signs in once per device, for 30 days. Changing the password signs
+   everyone out. Online, the dashboard stays locked until this is set, because its pages
+   show job workers' phone numbers and payments.
+3. **Connect a database.** Go to **Storage → Create → Upstash (Redis)**, choose the free
+   plan, and connect it to this project. This adds `KV_REST_API_URL` and
+   `KV_REST_API_TOKEN`. Without a database, pages still load, but they show a warning
+   that changes are not being kept.
+4. **Redeploy.** Go to **Deployments → ⋯ → Redeploy**. Environment variables only take
+   effect on a new deployment.
+5. **Optional: turn off Vercel's own login.** Under **Settings → Deployment Protection**,
+   turn off **Vercel Authentication** so staff without a Vercel account can open the site.
+   The dashboard password above still protects it.
+
+Photo sync downloads more than 100 MB per sheet and stores the pictures on disk, so it
+stays on the office computer. The online site shows every other page live.

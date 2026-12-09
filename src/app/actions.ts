@@ -2,7 +2,9 @@
 
 import { revalidatePath, updateTag } from "next/cache";
 import { getDb, newId, updateDb } from "@/lib/db";
-import { syncPhotos } from "@/lib/photos";
+import { photoSyncAvailable, syncPhotos } from "@/lib/photos";
+import { cookies } from "next/headers";
+import { AUTH_COOKIE, isSignedIn } from "@/lib/auth";
 import { nextOrderId } from "@/lib/derive";
 import { parseCsvObjects } from "@/lib/csv";
 import { todayIso } from "@/lib/format";
@@ -30,6 +32,11 @@ const numOr = (fd: FormData, k: string, fallback = 0) => {
 };
 const isDate = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s);
 
+/** Every action checks the password cookie itself, not only the proxy in front of the pages. */
+async function requireSignIn() {
+  if (!(await isSignedIn((await cookies()).get(AUTH_COOKIE)?.value))) throw new Error("Please sign in again.");
+}
+
 function done() {
   revalidatePath("/", "layout");
 }
@@ -37,6 +44,7 @@ function done() {
 /* ---------------- Google Sheets ---------------- */
 
 export async function refreshSheets(): Promise<Result> {
+  await requireSignIn();
   updateTag(SHEETS_TAG);
   done();
   return { message: "Reloaded from Google Sheets." };
@@ -44,6 +52,10 @@ export async function refreshSheets(): Promise<Result> {
 
 /** Download each linked sheet as Excel and save the product photos from its IMAGE column. */
 export async function syncPhotosAction(): Promise<Result> {
+  await requireSignIn();
+  if (!photoSyncAvailable()) {
+    return { error: "Photo sync runs on the office computer only. Open the dashboard there (npm run dev) and press Sync photos." };
+  }
   try {
     const r = await syncPhotos(await getDb());
     done();
@@ -57,6 +69,7 @@ export async function syncPhotosAction(): Promise<Result> {
 /* ---------------- Orders ---------------- */
 
 export async function saveOrder(fd: FormData): Promise<Result> {
+  await requireSignIn();
   const id = str(fd, "id", 40);
   const status = str(fd, "status") as OrderStatus;
   const order: Omit<Order, "id"> = {
@@ -91,6 +104,7 @@ export async function saveOrder(fd: FormData): Promise<Result> {
 }
 
 export async function deleteOrder(id: string): Promise<Result> {
+  await requireSignIn();
   await updateDb((db) => {
     db.orders = db.orders.filter((o) => o.id !== id);
   });
@@ -99,6 +113,7 @@ export async function deleteOrder(id: string): Promise<Result> {
 
 /** Move an order to its next production stage; past the last stage it becomes Dispatched. */
 export async function advanceOrder(id: string): Promise<Result> {
+  await requireSignIn();
   await updateDb((db) => {
     const o = db.orders.find((x) => x.id === id);
     if (!o || o.status === "Dispatched") return;
@@ -113,6 +128,7 @@ export async function advanceOrder(id: string): Promise<Result> {
 /* ---------------- Stages & weekly output ---------------- */
 
 export async function saveStage(fd: FormData): Promise<Result> {
+  await requireSignIn();
   const no = numOr(fd, "no", -1);
   const cap = str(fd, "capacity");
   await updateDb((db) => {
@@ -129,6 +145,7 @@ export async function saveStage(fd: FormData): Promise<Result> {
 }
 
 export async function saveWeekly(fd: FormData): Promise<Result> {
+  await requireSignIn();
   const id = str(fd, "id", 40);
   const weekStart = str(fd, "weekStart", 10);
   if (!isDate(weekStart)) return { error: "Pick the week's start date." };
@@ -149,6 +166,7 @@ export async function saveWeekly(fd: FormData): Promise<Result> {
 }
 
 export async function deleteWeekly(id: string): Promise<Result> {
+  await requireSignIn();
   await updateDb((db) => {
     db.weekly = db.weekly.filter((w) => w.id !== id);
   });
@@ -158,6 +176,7 @@ export async function deleteWeekly(id: string): Promise<Result> {
 /* ---------------- Stones ---------------- */
 
 export async function saveStone(fd: FormData): Promise<Result> {
+  await requireSignIn();
   const id = str(fd, "id", 40);
   const name = str(fd, "name", 60);
   if (!name) return { error: "Stone name is required." };
@@ -174,6 +193,7 @@ export async function saveStone(fd: FormData): Promise<Result> {
 }
 
 export async function moveStone(fd: FormData): Promise<Result> {
+  await requireSignIn();
   const stoneId = str(fd, "stoneId", 40);
   const kind = str(fd, "kind");
   const pcs = Math.abs(numOr(fd, "pcs"));
@@ -199,6 +219,7 @@ export async function moveStone(fd: FormData): Promise<Result> {
 }
 
 export async function deleteStone(id: string): Promise<Result> {
+  await requireSignIn();
   await updateDb((db) => {
     db.stones = db.stones.filter((s) => s.id !== id);
     db.stoneMoves = db.stoneMoves.filter((m) => m.stoneId !== id);
@@ -209,6 +230,7 @@ export async function deleteStone(id: string): Promise<Result> {
 /* ---------------- Quality ---------------- */
 
 export async function saveQc(fd: FormData): Promise<Result> {
+  await requireSignIn();
   const id = str(fd, "id", 40);
   const entry = {
     date: str(fd, "date", 10),
@@ -231,6 +253,7 @@ export async function saveQc(fd: FormData): Promise<Result> {
 }
 
 export async function deleteQc(id: string): Promise<Result> {
+  await requireSignIn();
   await updateDb((db) => {
     db.qc = db.qc.filter((q) => q.id !== id);
   });
@@ -249,6 +272,7 @@ function cleanPhone(raw: string) {
 }
 
 export async function saveTask(fd: FormData): Promise<Result> {
+  await requireSignIn();
   const id = str(fd, "id", 40);
   const phone = cleanPhone(str(fd, "phone", 20));
   if (!phone) return { error: "Enter a 10-digit mobile number (or one starting with +91)." };
@@ -272,6 +296,7 @@ export async function saveTask(fd: FormData): Promise<Result> {
 }
 
 export async function setTaskStatus(id: string, status: TaskStatus): Promise<Result> {
+  await requireSignIn();
   await updateDb((db) => {
     const t = db.tasks.find((x) => x.id === id);
     if (t && TASK_STATUSES.includes(status)) t.status = status;
@@ -280,6 +305,7 @@ export async function setTaskStatus(id: string, status: TaskStatus): Promise<Res
 }
 
 export async function deleteTask(id: string): Promise<Result> {
+  await requireSignIn();
   await updateDb((db) => {
     db.tasks = db.tasks.filter((t) => t.id !== id);
   });
@@ -288,6 +314,7 @@ export async function deleteTask(id: string): Promise<Result> {
 
 /** Read a Bolna batch report and copy each person's answer into "last update". */
 export async function importCallResults(fd: FormData): Promise<Result> {
+  await requireSignIn();
   const file = fd.get("file");
   if (!(file instanceof File) || file.size === 0) return { error: "Choose the CSV from Bolna's Reports page." };
   if (file.size > 5_000_000) return { error: "That file is too big (over 5 MB)." };
@@ -318,6 +345,7 @@ export async function importCallResults(fd: FormData): Promise<Result> {
 /* ---------------- Open items ---------------- */
 
 export async function addOpenItem(fd: FormData): Promise<Result> {
+  await requireSignIn();
   const text = str(fd, "text", 400);
   if (!text) return { error: "Write the item first." };
   await updateDb((db) => {
@@ -327,6 +355,7 @@ export async function addOpenItem(fd: FormData): Promise<Result> {
 }
 
 export async function toggleOpenItem(id: string): Promise<Result> {
+  await requireSignIn();
   await updateDb((db) => {
     const it = db.openItems.find((x) => x.id === id);
     if (it) it.done = !it.done;
@@ -335,6 +364,7 @@ export async function toggleOpenItem(id: string): Promise<Result> {
 }
 
 export async function deleteOpenItem(id: string): Promise<Result> {
+  await requireSignIn();
   await updateDb((db) => {
     db.openItems = db.openItems.filter((x) => x.id !== id);
   });
@@ -344,6 +374,7 @@ export async function deleteOpenItem(id: string): Promise<Result> {
 /* ---------------- Sources ---------------- */
 
 export async function addSource(fd: FormData): Promise<Result> {
+  await requireSignIn();
   const spreadsheetId = spreadsheetIdFromUrl(str(fd, "url", 300));
   const kind = str(fd, "kind") as SourceKind;
   if (!spreadsheetId) return { error: "Paste a Google Sheets link (https://docs.google.com/spreadsheets/d/...)." };
@@ -373,6 +404,7 @@ export async function addSource(fd: FormData): Promise<Result> {
 }
 
 export async function setSourceTabs(sourceId: string, fd: FormData): Promise<Result> {
+  await requireSignIn();
   const picked = fd.getAll("tab").map(String);
   const names = Object.fromEntries(picked.map((gid) => [gid, String(fd.get(`name-${gid}`) ?? gid)]));
   await updateDb((db) => {
@@ -387,6 +419,7 @@ export async function setSourceTabs(sourceId: string, fd: FormData): Promise<Res
 }
 
 export async function deleteSource(id: string): Promise<Result> {
+  await requireSignIn();
   await updateDb((db) => {
     db.sources = db.sources.filter((s) => s.id !== id);
   });
@@ -396,6 +429,7 @@ export async function deleteSource(id: string): Promise<Result> {
 /* ---------------- Sample data, import ---------------- */
 
 export async function clearSample(collection: SampleCollection): Promise<Result> {
+  await requireSignIn();
   if (!SAMPLE_COLLECTIONS.includes(collection)) return { error: "Unknown list." };
   await updateDb((db) => {
     (db[collection] as unknown[]) = [];
@@ -406,6 +440,7 @@ export async function clearSample(collection: SampleCollection): Promise<Result>
 }
 
 export async function restoreDemo(): Promise<Result> {
+  await requireSignIn();
   await updateDb((db) => {
     const seed = createSeed();
     const keep = { sources: db.sources, openItems: db.openItems };
@@ -496,6 +531,7 @@ const IMPORTERS: Record<SampleCollection, (r: Record<string, string>, db: DB) =>
 };
 
 export async function importCsv(collection: SampleCollection, fd: FormData): Promise<Result> {
+  await requireSignIn();
   if (!SAMPLE_COLLECTIONS.includes(collection)) return { error: "Unknown list." };
   const file = fd.get("file");
   if (!(file instanceof File) || file.size === 0) return { error: "Choose a CSV file." };

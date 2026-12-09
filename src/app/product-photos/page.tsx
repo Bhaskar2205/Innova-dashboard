@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db";
-import { readPhotoIndex } from "@/lib/photos";
+import { photoSyncAvailable, readPhotoIndex } from "@/lib/photos";
 import { date } from "@/lib/format";
 import { Card, Empty, PageHeader, SourceBadge } from "@/components/ui";
 import { ActionButton } from "@/components/client";
@@ -37,9 +37,11 @@ export default async function ProductPhotosPage() {
         badge={<SourceBadge kind="live" />}
         subtitle="Photos from the IMAGE column of your linked sheets, matched to each SKU and job-work line. Sync again after adding new SKUs."
         actions={
-          <ActionButton action={syncPhotosAction} className="btn btn-primary" confirmText="Download the linked sheets as Excel and save their photos? This can take a minute or two.">
-            Sync photos from sheets
-          </ActionButton>
+          photoSyncAvailable() && (
+            <ActionButton action={syncPhotosAction} className="btn btn-primary" confirmText="Download the linked sheets as Excel and save their photos? This can take a minute or two.">
+              Sync photos from sheets
+            </ActionButton>
+          )
         }
       />
       {idx && <p className="-mt-3 mb-4 text-xs text-ink-3">Last synced {date(idx.updatedAt.slice(0, 10))} at {idx.updatedAt.slice(11, 16)} UTC</p>}
@@ -47,6 +49,10 @@ export default async function ProductPhotosPage() {
         <Card>
           <PhotoGrid items={items} groups={groups} />
         </Card>
+      ) : !photoSyncAvailable() ? (
+        <Empty>
+          Photos are synced on the office computer and are not available on the online dashboard yet. Every other page here reads your sheets live.
+        </Empty>
       ) : (
         <Empty>
           No photos yet. Click <strong>Sync photos from sheets</strong>. The dashboard downloads each linked sheet as Excel (which keeps pictures pasted in

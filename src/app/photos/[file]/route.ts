@@ -1,6 +1,6 @@
 import { promises as fs } from "fs";
 import path from "path";
-import { PHOTO_DIR } from "@/lib/photos";
+import { photoDir } from "@/lib/photos";
 
 const TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp" };
 
@@ -10,7 +10,7 @@ export async function GET(_req: Request, ctx: RouteContext<"/photos/[file]">) {
   const m = /^([a-f0-9]{16})\.(png|jpe?g|gif|webp)$/.exec(file);
   if (!m) return new Response("Not found", { status: 404 });
   try {
-    const bytes = await fs.readFile(path.join(PHOTO_DIR, file));
+    const bytes = await fs.readFile(path.join(photoDir(), file));
     return new Response(new Uint8Array(bytes), {
       headers: { "Content-Type": TYPES[m[2]], "Cache-Control": "public, max-age=31536000, immutable" },
     });

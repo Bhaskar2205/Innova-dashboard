@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { logout } from "@/app/login/actions";
 
 const groups: { title: string; items: { href: string; label: string; live?: boolean }[] }[] = [
   { title: "", items: [{ href: "/", label: "Overview" }] },
@@ -27,8 +28,9 @@ const groups: { title: string; items: { href: string; label: string; live?: bool
   { title: "Setup", items: [{ href: "/setup", label: "Data & setup" }] },
 ];
 
-export function Nav() {
+export function Nav({ signOut }: { signOut: boolean }) {
   const pathname = usePathname();
+  if (pathname === "/login") return null;
   const isActive = (href: string) => (href === "/" ? pathname === "/" : pathname.startsWith(href));
 
   return (
@@ -58,6 +60,13 @@ export function Nav() {
             ))}
           </div>
         ))}
+        {signOut && (
+          <form action={logout} className="md:mt-auto">
+            <button type="submit" className="whitespace-nowrap rounded-md px-2.5 py-1.5 text-left text-sm text-ink-2 hover:bg-surface-2 hover:text-ink md:w-full">
+              Sign out
+            </button>
+          </form>
+        )}
       </nav>
     </aside>
   );

@@ -3,6 +3,7 @@ import { createHash } from "crypto";
 import { promises as fs } from "fs";
 import path from "path";
 import { strFromU8, unzipSync } from "fflate";
+import { dataDir } from "./db";
 import { fetchTabRows } from "./sheets/fetch";
 import type { DB, Source } from "./types";
 
@@ -16,9 +17,11 @@ import type { DB, Source } from "./types";
  * named by a hash of their bytes, in data/photos/.
  */
 
-const DATA_DIR = process.env.DATA_DIR ?? path.join(process.cwd(), "data");
-export const PHOTO_DIR = path.join(DATA_DIR, "photos");
-const INDEX_FILE = path.join(DATA_DIR, "photos.json");
+export const photoDir = () => path.join(dataDir(), "photos");
+const indexFile = () => path.join(dataDir(), "photos.json");
+
+/** Online (Vercel) there is no lasting disk for 80 MB of pictures, so sync runs on the office computer. */
+export const photoSyncAvailable = () => !process.env.VERCEL;
 
 export type SkuPhoto = { url: string; sku: string; collection: string; product: string; dye: string; metal: string; tabs: string[] };
 export type PhotoIndex = {
@@ -32,7 +35,7 @@ const norm = (s: string | undefined) => (s ?? "").replace(/\s+/g, " ").trim().to
 
 export async function readPhotoIndex(): Promise<PhotoIndex | null> {
   try {
-    return JSON.parse(await fs.readFile(INDEX_FILE, "utf8")) as PhotoIndex;
+    return JSON.parse(await fs.readFile(indexFile(), "utf8")) as PhotoIndex;
   } catch {
     return null;
   }
@@ -124,7 +127,7 @@ function findHeader(rows: string[][], want: (h: string[]) => boolean) {
 }
 
 export async function syncPhotos(db: DB): Promise<{ photos: number; skus: number; lines: number; notes: string[] }> {
-  await fs.mkdir(PHOTO_DIR, { recursive: true });
+  await fs.mkdir(photoDir(), { recursive: true });
   const index: PhotoIndex = { updatedAt: new Date().toISOString(), skus: {}, jobwork: {} };
   const notes: string[] = [];
   const written = new Set<string>();
@@ -224,7 +227,7 @@ export async function syncPhotos(db: DB): Promise<{ photos: number; skus: number
       const ext = (path.posix.extname(mediaPath).slice(1) || "png").toLowerCase();
       const file = `${createHash("sha1").update(bytes).digest("hex").slice(0, 16)}.${ext === "jpeg" ? "jpg" : ext}`;
       if (!written.has(file)) {
-        await fs.writeFile(path.join(PHOTO_DIR, file), bytes);
+        await fs.writeFile(path.join(photoDir(), file), bytes);
         written.add(file);
       }
       const url = `/photos/${file}`;
@@ -239,6 +242,6 @@ export async function syncPhotos(db: DB): Promise<{ photos: number; skus: number
   for (const [k, v] of Object.entries(index.skus)) if (!v.url) delete index.skus[k];
   for (const [k, v] of Object.entries(index.jobwork)) if (!v.url) delete index.jobwork[k];
 
-  await fs.writeFile(INDEX_FILE, JSON.stringify(index), "utf8");
+  await fs.writeFile(indexFile(), JSON.stringify(index), "utf8");
   return { photos: written.size, skus: Object.keys(index.skus).length, lines: Object.keys(index.jobwork).length, notes };
 }
