@@ -1,14 +1,16 @@
 import { getDb } from "@/lib/db";
-import { photoSyncAvailable, readPhotoIndex } from "@/lib/photos";
-import { date } from "@/lib/format";
+import { photosOnline, photoStatus, photoSyncAvailable, readPhotoIndex } from "@/lib/photos";
 import { Card, Empty, PageHeader, SourceBadge } from "@/components/ui";
 import { ActionButton } from "@/components/client";
 import { PhotoGrid, type GalleryItem } from "@/components/photo-grid";
+import { SheetPhotoLine } from "@/components/photo-status";
 import { syncPhotosAction } from "../actions";
 
 export default async function ProductPhotosPage() {
-  await getDb();
-  const idx = await readPhotoIndex();
+  const db = await getDb();
+  const [idx, status] = await Promise.all([readPhotoIndex(), photoStatus(db)]);
+  const online = photosOnline();
+  const sheets = Object.values(status);
 
   const items: GalleryItem[] = [
     ...Object.entries(idx?.skus ?? {}).map(([k, p]) => ({
@@ -36,23 +38,47 @@ export default async function ProductPhotosPage() {
         eyebrow="Live from Google Sheets"
         title="Product photos"
         badge={<SourceBadge kind="live" />}
-        subtitle="Photos from the IMAGE column of your linked sheets, matched to each SKU and job-work line. Sync again after adding new SKUs."
+        subtitle={
+          online
+            ? "Photos from the IMAGE column of your linked sheets, matched to each SKU and job-work line. Fetched automatically once a day; new SKUs appear after the next fetch."
+            : "Photos from the IMAGE column of your linked sheets, matched to each SKU and job-work line. Sync again after adding new SKUs."
+        }
         actions={
           photoSyncAvailable() && (
-            <ActionButton action={syncPhotosAction} className="btn btn-primary" confirmText="Download the linked sheets as Excel and save their photos? This can take a minute or two.">
-              Sync photos from sheets
+            <ActionButton
+              action={syncPhotosAction}
+              className="btn btn-primary"
+              confirmText={
+                online
+                  ? "Fetch the photos again from all linked sheets? It runs in the background and takes a few minutes."
+                  : "Download the linked sheets as Excel and save their photos? This can take a few minutes."
+              }
+            >
+              {online ? "Fetch photos now" : "Sync photos from sheets"}
             </ActionButton>
           )
         }
       />
-      {idx && <p className="-mt-3 mb-4 text-xs text-ink-3">Last synced {date(idx.updatedAt.slice(0, 10))} at {idx.updatedAt.slice(11, 16)} UTC</p>}
+      {sheets.length > 0 && photoSyncAvailable() && (
+        <ul className="-mt-3 mb-4 flex flex-wrap gap-x-5 gap-y-1 text-xs text-ink-3">
+          {sheets.map((s) => (
+            <li key={s.label}>
+              <span className="text-ink-2">{s.label}</span>: <SheetPhotoLine s={s} />
+            </li>
+          ))}
+        </ul>
+      )}
       {items.length ? (
         <Card>
           <PhotoGrid items={items} groups={groups} />
         </Card>
       ) : !photoSyncAvailable() ? (
         <Empty>
-          Photos are synced on the office computer and are not available on the online dashboard yet. Every other page here reads your sheets live.
+          Photos need the online database. On Vercel, open Storage, connect Upstash Redis to this project, then redeploy. Every other page here reads your sheets live.
+        </Empty>
+      ) : online ? (
+        <Empty>
+          Photos are being fetched from your linked sheets, about a minute per sheet. Open this page again in a few minutes.
         </Empty>
       ) : (
         <Empty>

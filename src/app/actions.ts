@@ -1,8 +1,9 @@
 "use server";
 
 import { revalidatePath, updateTag } from "next/cache";
+import { after } from "next/server";
 import { getDb, newId, updateDb } from "@/lib/db";
-import { photoSyncAvailable, syncPhotos } from "@/lib/photos";
+import { askPhotoRefresh, photosOnline, photoSyncAvailable, runPhotoSync } from "@/lib/photos";
 import { cookies } from "next/headers";
 import { AUTH_COOKIE, isSignedIn } from "@/lib/auth";
 import { nextOrderId } from "@/lib/derive";
@@ -54,13 +55,21 @@ export async function refreshSheets(): Promise<Result> {
 export async function syncPhotosAction(): Promise<Result> {
   await requireSignIn();
   if (!photoSyncAvailable()) {
-    return { error: "Photo sync runs on the office computer only. Open the dashboard there (npm run dev) and press Sync photos." };
+    return { error: "Photos need the online database. On Vercel, open Storage, connect Upstash Redis to this project, then redeploy." };
+  }
+  const db = await getDb();
+  if (photosOnline()) {
+    // Too slow for one request online (about a minute per sheet): mark all sheets due and fetch in the background.
+    await askPhotoRefresh();
+    after(() => runPhotoSync(db).catch((e) => console.error("Photo sync failed:", e)));
+    return { message: "Fetching photos from your linked sheets in the background, about a minute per sheet. Open this page again in a few minutes." };
   }
   try {
-    const r = await syncPhotos(await getDb());
+    const r = await runPhotoSync(db, { all: true });
+    if (r.busy) return { error: "Photos are already being fetched. Try again in a few minutes." };
     done();
-    const base = `Saved ${r.photos} photos: ${r.skus} SKUs, ${r.lines} job-work lines.`;
-    return { message: r.notes.length ? `${base} ${r.notes.join(" ")}` : base };
+    const problems = r.fetched.filter((f) => f.error || f.note).map((f) => `${f.label}: ${f.error ?? f.note}.`);
+    return { message: [`Photos ready for ${r.skus} SKUs and ${r.lines} job-work lines.`, ...problems].join(" ") };
   } catch (e) {
     return { error: `Photo sync failed: ${e instanceof Error ? e.message : String(e)}` };
   }

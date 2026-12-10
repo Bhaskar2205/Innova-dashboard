@@ -39,7 +39,10 @@ export function dataDir() {
 
 /* ---------- Upstash Redis over its REST API (no extra package needed) ---------- */
 
-async function redis(command: string[]): Promise<unknown> {
+/** Prefix for every key this app keeps in the database. */
+export const KEY_PREFIX = KV_KEY.replace(/:db$/, "");
+
+export async function redis(command: string[]): Promise<unknown> {
   const res = await fetch(KV_URL, {
     method: "POST",
     headers: { Authorization: `Bearer ${KV_TOKEN}`, "Content-Type": "application/json" },
@@ -49,6 +52,22 @@ async function redis(command: string[]): Promise<unknown> {
   const body = (await res.json().catch(() => ({}))) as { result?: unknown; error?: string };
   if (!res.ok || body.error) throw new Error(`Database error (${res.status}): ${body.error ?? res.statusText}`);
   return body.result;
+}
+
+/** Several commands in one request (Upstash's /pipeline endpoint). */
+export async function redisPipeline(commands: string[][]): Promise<unknown[]> {
+  if (!commands.length) return [];
+  const res = await fetch(`${KV_URL.replace(/\/$/, "")}/pipeline`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${KV_TOKEN}`, "Content-Type": "application/json" },
+    body: JSON.stringify(commands),
+    cache: "no-store",
+  });
+  const body = (await res.json().catch(() => null)) as { result?: unknown; error?: string }[] | { error?: string } | null;
+  if (!res.ok || !Array.isArray(body)) throw new Error(`Database error (${res.status}): ${(body && !Array.isArray(body) && body.error) || res.statusText}`);
+  const failed = body.find((b) => b.error);
+  if (failed) throw new Error(`Database error: ${failed.error}`);
+  return body.map((b) => b.result);
 }
 
 /* ---------- File storage ---------- */

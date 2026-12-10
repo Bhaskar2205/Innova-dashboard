@@ -1,4 +1,6 @@
 import { getDb } from "@/lib/db";
+import { photoStatus, photoSyncAvailable, type SheetPhotoStatus } from "@/lib/photos";
+import { SheetPhotoLine } from "@/components/photo-status";
 import { discoverTabs, sheetUrl } from "@/lib/sheets/fetch";
 import { num } from "@/lib/format";
 import { SAMPLE_COLLECTIONS, type SampleCollection, type Source } from "@/lib/types";
@@ -44,6 +46,7 @@ export default async function SetupPage() {
     }),
   );
   const disc = Object.fromEntries(discovered.map((d) => [d.id, d]));
+  const photos = photoSyncAvailable() ? await photoStatus(db) : {};
 
   return (
     <>
@@ -80,7 +83,7 @@ export default async function SetupPage() {
       >
         <div className="divide-y divide-line">
           {db.sources.map((s) => (
-            <SourceRow key={s.id} source={s} found={disc[s.id]} />
+            <SourceRow key={s.id} source={s} found={disc[s.id]} photos={photos[s.spreadsheetId]} />
           ))}
         </div>
       </Card>
@@ -166,7 +169,7 @@ export default async function SetupPage() {
             <li>A SKU&apos;s furthest step is the last of the 13 step columns with anything written in it, for any part.</li>
             <li>Payment due is the sheet&apos;s own TOTAL row, so it includes each job worker&apos;s old balance.</li>
             <li>Findings needed come from the totals row at the top of each batch tab.</li>
-            <li>SKU photos can&apos;t be read: images pasted into cells are not exported by Google.</li>
+            <li>SKU photos come from each sheet&apos;s Excel download (the only export that keeps pictures pasted into cells), once a day.</li>
           </ul>
           <div className="mt-4 border-t border-line pt-4">
             <ActionButton
@@ -183,7 +186,15 @@ export default async function SetupPage() {
   );
 }
 
-function SourceRow({ source: s, found }: { source: Source; found?: { title: string; tabs: { gid: string; name: string }[]; error: string | null } }) {
+function SourceRow({
+  source: s,
+  found,
+  photos,
+}: {
+  source: Source;
+  found?: { title: string; tabs: { gid: string; name: string }[]; error: string | null };
+  photos?: SheetPhotoStatus;
+}) {
   const picked = new Set(s.tabs.map((t) => t.gid));
   return (
     <div className="flex flex-wrap items-start justify-between gap-3 px-5 py-4">
@@ -206,6 +217,11 @@ function SourceRow({ source: s, found }: { source: Source; found?: { title: stri
             <StatusPill tone="warning">No tabs picked yet</StatusPill>
           )}
         </div>
+        {photos && s.kind !== "sampling" && (
+          <div className="mt-1 text-[12.5px] text-ink-3">
+            Photos: <SheetPhotoLine s={photos} />
+          </div>
+        )}
         {found?.error && (
           <div className="mt-1.5">
             <StatusPill tone="critical">{found.error}</StatusPill>
