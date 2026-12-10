@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { logout } from "@/app/login/actions";
 import { BrandMark, Icon } from "./icons";
+import { Lozenge } from "./jewel";
 
 type Item = { href: string; label: string; icon: string; live?: boolean };
 
@@ -38,19 +39,28 @@ export function Nav({ signOut }: { signOut: boolean }) {
   const isActive = (href: string) => (href === "/" ? pathname === "/" : pathname.startsWith(href));
 
   return (
-    <aside className="bg-side text-side-ink md:sticky md:top-0 md:flex md:h-screen md:w-64 md:shrink-0 md:flex-col">
-      <div className="flex items-center gap-3 px-5 py-4 md:px-6 md:pb-6 md:pt-7">
-        <BrandMark />
-        <div className="leading-tight">
-          <div className="font-display text-[17px] font-semibold text-white">Innov Creaton</div>
-          <div className="text-[11.5px] tracking-wide text-side-ink-2">Jaipur · Production</div>
+    <aside className="relative overflow-hidden bg-side text-side-ink md:sticky md:top-0 md:flex md:h-screen md:w-[264px] md:shrink-0 md:flex-col md:border-r md:border-side-line">
+      <div
+        className="jaali pointer-events-none absolute inset-x-0 bottom-0 hidden h-64 opacity-[0.22] md:block"
+        style={{ maskImage: "linear-gradient(to top, black, transparent)", WebkitMaskImage: "linear-gradient(to top, black, transparent)" }}
+        aria-hidden
+      />
+      <div className="relative flex items-center gap-3 px-5 py-4 md:px-6 md:pb-5 md:pt-7">
+        <BrandMark size={36} />
+        <div className="min-w-0 leading-tight">
+          <div className="font-display text-gold-leaf whitespace-nowrap text-[16px] font-semibold uppercase tracking-[0.1em]">Innov Creaton</div>
+          <div className="mt-0.5 whitespace-nowrap text-[8.5px] font-medium uppercase tracking-[0.2em] text-side-ink-2">Fine jewellery · Jaipur</div>
         </div>
       </div>
-      <nav className="flex gap-1 overflow-x-auto px-3 pb-3 md:flex-1 md:flex-col md:gap-0 md:overflow-y-auto md:px-4 md:pb-4">
+      <div className="hairline-gold relative mx-6 mb-4 hidden h-px opacity-40 md:block" aria-hidden />
+      <nav className="relative flex gap-1 overflow-x-auto px-3 pb-3 md:flex-1 md:flex-col md:gap-0 md:overflow-y-auto md:px-4 md:pb-4">
         {groups.map((g) => (
           <div key={g.title || "home"} className="flex gap-1 md:mb-4 md:flex-col md:gap-0.5">
             {g.title && (
-              <div className="hidden px-3 pb-1.5 pt-1 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-side-ink-2/80 md:block">{g.title}</div>
+              <div className="hidden items-center gap-2 px-3 pb-1.5 pt-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-side-ink-2/80 md:flex">
+                <Lozenge size={5} className="text-gold/70" />
+                {g.title}
+              </div>
             )}
             {g.items.map((it) => {
               const active = isActive(it.href);
@@ -60,7 +70,9 @@ export function Nav({ signOut }: { signOut: boolean }) {
                   href={it.href}
                   aria-current={active ? "page" : undefined}
                   className={`group relative flex items-center gap-3 whitespace-nowrap rounded-lg px-3 py-2 text-[13.5px] transition-colors ${
-                    active ? "bg-side-2 font-medium text-white" : "text-side-ink-2 hover:bg-side-2/60 hover:text-side-ink"
+                    active
+                      ? "bg-[linear-gradient(90deg,rgba(216,174,99,0.18),rgba(216,174,99,0.04))] font-medium text-gold-1"
+                      : "text-side-ink-2 hover:bg-side-2/70 hover:text-side-ink"
                   }`}
                 >
                   {active && <span className="absolute inset-y-1.5 left-0 hidden w-[3px] rounded-full bg-gold md:block" aria-hidden />}
@@ -74,7 +86,7 @@ export function Nav({ signOut }: { signOut: boolean }) {
         ))}
       </nav>
       {signOut && (
-        <form action={logout} className="hidden border-t border-side-line px-4 py-3 md:block">
+        <form action={logout} className="relative hidden border-t border-side-line px-4 py-3 md:block">
           <button
             type="submit"
             className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-[13.5px] text-side-ink-2 transition-colors hover:bg-side-2/60 hover:text-side-ink"

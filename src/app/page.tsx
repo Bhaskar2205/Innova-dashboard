@@ -6,13 +6,19 @@ import { isOpen, isOverdue, rejectionRate, stageLoad, stoneNeeds, weeklySorted }
 import { date, inr, inrShort, num, pct, todayIso } from "@/lib/format";
 import { BarList, Card, Meter, SectionTitle, SourceBadge, StatTile, StatusPill } from "@/components/ui";
 import { Icon } from "@/components/icons";
+import { Lozenge } from "@/components/jewel";
+import { readPhotoIndex } from "@/lib/photos";
 import { LineChart } from "@/components/line-chart";
 import { ActionButton } from "@/components/client";
 import { refreshSheets, toggleOpenItem } from "./actions";
 
 export default async function Overview() {
   const db = await getDb();
-  const [jw, sampling] = await Promise.all([loadJobWork(db), loadSampling(db)]);
+  const [jw, sampling, photoIndex] = await Promise.all([loadJobWork(db), loadSampling(db), readPhotoIndex()]);
+  // A spread of designs from the photo library (only where photos have been synced).
+  const allPhotos = Object.values(photoIndex?.skus ?? {}).filter((p) => p.url);
+  const step = Math.max(1, Math.floor(allPhotos.length / 6));
+  const showcase = allPhotos.filter((_, i) => i % step === 0).slice(0, 6);
   const today = todayIso();
   const trackerTab = sampling?.tabs.find((t) => t.ok && t.tab.kind === "tracker");
   const samples = trackerTab?.ok && trackerTab.tab.kind === "tracker" ? summarise(trackerTab.tab.data, today) : null;
@@ -44,30 +50,61 @@ export default async function Overview() {
 
   return (
     <>
-      <section className="hero relative mb-2 overflow-hidden rounded-3xl border border-border px-6 py-7 shadow-card md:px-9 md:py-9">
-        <svg className="pointer-events-none absolute -bottom-24 right-40 hidden h-[240px] w-[240px] text-gold opacity-[0.2] lg:block" viewBox="0 0 100 100" aria-hidden>
-          <path d="M28 22h44l14 19L50 86 14 41z" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />
-          <path d="M14 41h72M39 22l-6 19 17 45 17-45-6-19M33 41L50 22l17 19" fill="none" stroke="currentColor" strokeWidth="0.8" strokeLinejoin="round" />
+      <section className="onyx-panel relative mb-2 overflow-hidden rounded-3xl px-6 py-8 shadow-lift md:px-10 md:py-10">
+        <div
+          className="jaali pointer-events-none absolute inset-0 opacity-[0.13]"
+          style={{ maskImage: "linear-gradient(100deg, transparent 30%, black 75%)", WebkitMaskImage: "linear-gradient(100deg, transparent 30%, black 75%)" }}
+          aria-hidden
+        />
+        <svg className="pointer-events-none absolute right-10 top-1/2 hidden h-[230px] w-[230px] -translate-y-1/2 lg:block xl:right-20" viewBox="0 0 120 120" aria-hidden>
+          <defs>
+            <linearGradient id="hero-gold" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" stopColor="#f7e8c4" />
+              <stop offset="0.5" stopColor="#d8ae63" />
+              <stop offset="1" stopColor="#a3762a" />
+            </linearGradient>
+            <linearGradient id="hero-facet" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stopColor="#d8ae63" stopOpacity="0.32" />
+              <stop offset="1" stopColor="#d8ae63" stopOpacity="0.02" />
+            </linearGradient>
+          </defs>
+          <g fill="none" stroke="url(#hero-gold)" strokeLinejoin="round">
+            <path d="M34 34h52l18 24-44 50-44-50z" strokeWidth="1.6" fill="url(#hero-facet)" />
+            <path d="M16 58h88" strokeWidth="1.2" />
+            <path d="M47 34l-8 24 21 50 21-50-8-24M39 58L60 34l21 24M34 34l5 24M86 34l-5 24" strokeWidth="0.9" />
+          </g>
+          <g fill="#f7e8c4">
+            <path d="M100 18l1.6 4.4L106 24l-4.4 1.6L100 30l-1.6-4.4L94 24l4.4-1.6z" />
+            <path d="M22 86l1 2.8 2.8 1-2.8 1-1 2.8-1-2.8-2.8-1 2.8-1z" opacity="0.8" />
+            <path d="M108 80l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z" opacity="0.7" />
+          </g>
         </svg>
-        <div className="relative flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <div className="text-[12px] font-semibold uppercase tracking-[0.12em] text-accent">{longDate} · Jaipur</div>
-            <h1 className="font-display mt-2 text-[32px] font-semibold leading-tight md:text-[40px]">{greeting}</h1>
-            <p className="mt-1.5 max-w-xl text-[14.5px] text-ink-2">Here is where production, sampling and job work stand today.</p>
+        <div className="relative max-w-2xl">
+          <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.22em] text-gold-2">
+            <Lozenge size={6} />
+            {longDate} · Jaipur
           </div>
-          <ActionButton action={refreshSheets}>Refresh sheets</ActionButton>
+          <h1 className="font-display mt-3 text-[40px] font-semibold leading-[1.05] text-onyx-ink md:text-[54px]">
+            {greeting}<span className="text-gold-leaf">.</span>
+          </h1>
+          <p className="mt-2 max-w-xl text-[14.5px] leading-relaxed text-onyx-ink-2">Here is where sampling, production and job work stand at Innov Creaton today.</p>
+          <div className="mt-6 flex flex-wrap gap-2">
+            {chips.map((c) => (
+              <Link
+                key={c.href}
+                href={c.href}
+                className="inline-flex items-center gap-2 rounded-full border border-[rgba(216,174,99,0.35)] bg-[rgba(255,255,255,0.04)] px-3.5 py-1.5 text-[13px] font-medium text-onyx-ink transition-colors hover:border-gold-2 hover:bg-[rgba(216,174,99,0.12)]"
+              >
+                <Icon name={c.icon} size={15} className="text-gold-2" />
+                {c.text}
+              </Link>
+            ))}
+          </div>
         </div>
-        <div className="relative mt-6 flex flex-wrap gap-2">
-          {chips.map((c) => (
-            <Link
-              key={c.href}
-              href={c.href}
-              className="inline-flex items-center gap-2 rounded-full border border-border bg-surface/80 px-3.5 py-1.5 text-[13px] font-medium backdrop-blur transition-colors hover:bg-surface"
-            >
-              <Icon name={c.icon} size={15} className="text-accent" />
-              {c.text}
-            </Link>
-          ))}
+        <div className="relative mt-6 md:absolute md:right-8 md:top-8 md:mt-0">
+          <ActionButton action={refreshSheets} className="btn btn-gold btn-sm">
+            Refresh sheets
+          </ActionButton>
         </div>
       </section>
 
@@ -103,14 +140,40 @@ export default async function Overview() {
         )}
       </div>
 
+      {showcase.length > 0 && (
+        <>
+          <SectionTitle aside={<Link href="/product-photos" className="text-[13px] font-medium text-accent hover:underline">View all {num(allPhotos.length)} designs →</Link>}>
+            From the design library
+          </SectionTitle>
+          <div className="grid grid-cols-3 gap-3 sm:grid-cols-6">
+            {showcase.map((p) => (
+              <Link
+                key={p.sku}
+                href="/product-photos"
+                className="group overflow-hidden rounded-2xl border border-border bg-surface shadow-card transition-[box-shadow,transform] duration-200 hover:-translate-y-0.5 hover:shadow-lift"
+              >
+                <div className="aspect-square bg-white p-3">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={p.url} alt={p.sku} loading="lazy" className="h-full w-full object-contain transition-transform duration-300 group-hover:scale-[1.04]" />
+                </div>
+                <div className="border-t border-line px-3 py-2">
+                  <div className="truncate text-[12.5px] font-medium">{p.sku}</div>
+                  <div className="truncate text-[11.5px] text-ink-3">{p.collection || p.product || (p.metal === "BRASS" ? "Brass" : "Silver")}</div>
+                </div>
+              </Link>
+            ))}
+          </div>
+        </>
+      )}
+
       <SectionTitle aside={anySample ? <SourceBadge kind="sample" /> : <SourceBadge kind="yours" />}>Orders and production</SectionTitle>
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatTile icon="orders" label="Open orders" value={num(open.length)} note={`${num(open.reduce((a, o) => a + o.qty, 0))} pcs · ${inrShort(bookValue)}`} href="/orders" />
         <StatTile
           icon="alert"
           label="Late or at risk"
-          value={`${late.length} late · ${atRisk.length} at risk`}
-          note={late.length ? "needs attention" : "none late"}
+          value={`${late.length} late`}
+          note={`${atRisk.length} more at risk${late.length ? " · needs attention" : ""}`}
           tone={late.length ? "critical" : "good"}
           href="/orders?status=attention"
         />
@@ -124,7 +187,7 @@ export default async function Overview() {
         />
         <StatTile
           icon="quality"
-          label="QC rejection, last 4 weeks"
+          label="QC rejection, 4 weeks"
           value={pct(rejectionRate(db), 1)}
           note={short.length ? `${short.length} stone${short.length > 1 ? "s" : ""} short for open orders` : "stone stock covers open orders"}
           tone={short.length ? "warning" : undefined}

@@ -9,6 +9,7 @@ import { BarList, Card, Empty, ErrorBox, PageHeader, SourceBadge, StatTile, Tabs
 import { ActionButton } from "@/components/client";
 import { ColumnChart } from "@/components/column-chart";
 import { SampleTable, type SampleRow } from "@/components/sample-table";
+import { StoneShape } from "@/components/jewel";
 import { refreshSheets } from "../actions";
 
 const MONTH = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -169,7 +170,21 @@ function StonesView({ summary, details }: { summary: StoneNeed[]; details: Sampl
 
       <div className="mt-5 grid gap-5 lg:grid-cols-[1fr_1.2fr]">
         <Card title="Stones needed by shape" subtitle="All sizes added together, from STONE Summary">
-          {shapes.length ? <BarList rows={shapes.map(([shape, qty]) => ({ label: nice(shape), value: qty }))} /> : <p className="text-sm text-ink-2">No STONE Summary tab picked.</p>}
+          {shapes.length ? (
+            <BarList
+              rows={shapes.map(([shape, qty]) => ({
+                label: (
+                  <span className="inline-flex items-center gap-2">
+                    <StoneShape shape={shape} className="text-ink-3" />
+                    {nice(shape)}
+                  </span>
+                ),
+                value: qty,
+              }))}
+            />
+          ) : (
+            <p className="text-sm text-ink-2">No STONE Summary tab picked.</p>
+          )}
         </Card>
         <Card title="By shape and size" pad={false}>
           <div className="max-h-[440px] overflow-auto">
@@ -186,7 +201,12 @@ function StonesView({ summary, details }: { summary: StoneNeed[]; details: Sampl
                   .sort((a, b) => a.shape.localeCompare(b.shape) || b.qty - a.qty)
                   .map((x, i) => (
                     <tr key={i}>
-                      <td>{x.shape}</td>
+                      <td>
+                        <span className="inline-flex items-center gap-2">
+                          <StoneShape shape={x.shape} className="text-ink-3" />
+                          {x.shape}
+                        </span>
+                      </td>
                       <td className="tnum text-ink-2">{x.size}</td>
                       <td className="num">{num(x.qty)}</td>
                     </tr>
@@ -221,7 +241,8 @@ function StonesView({ summary, details }: { summary: StoneNeed[]; details: Sampl
                     <td>
                       <div className="flex flex-wrap gap-1.5">
                         {d.stones.map((st, i) => (
-                          <span key={i} className="inline-flex items-center gap-1 rounded-md border border-border bg-surface-2 px-2 py-0.5 text-[12px]">
+                          <span key={i} className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface px-2.5 py-0.5 text-[12px]">
+                            <StoneShape shape={`${st.shape} ${st.name}`} size={13} className="text-ink-3" />
                             {st.name && <span>{st.name}</span>}
                             <span className="text-ink-2">
                               {st.shape} {st.size}

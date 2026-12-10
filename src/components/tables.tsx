@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import type { JobLine, VendorLine } from "@/lib/sheets/jobwork";
 import type { BatchSku } from "@/lib/sheets/batch";
-import { Thumb } from "./photo-grid";
+import { Lightbox, Thumb } from "./photo-grid";
 
 const fmt = (n: number | null | undefined) => (n === null || n === undefined ? "" : n.toLocaleString("en-IN", { maximumFractionDigits: 2 }));
 const inr = (n: number) => `₹${Math.round(n).toLocaleString("en-IN")}`;
@@ -138,6 +138,7 @@ export function SkuTable({ skus, steps, photos = {} }: { skus: BatchSku[]; steps
   const [step, setStep] = useState<string>("");
   const [notShipped, setNotShipped] = useState(false);
   const [q, setQ] = useState("");
+  const [viewing, setViewing] = useState<number | null>(null);
   const last = steps.length - 1;
   const shown = skus.filter(
     (s) =>
@@ -145,6 +146,13 @@ export function SkuTable({ skus, steps, photos = {} }: { skus: BatchSku[]; steps
       (!notShipped || s.furthest < last) &&
       (!q || `${s.sku} ${s.innovSku} ${s.collection} ${s.product} ${s.dye}`.toLowerCase().includes(q.toLowerCase())),
   );
+  // Photos of the SKUs in the list as filtered, in table order, for the viewer.
+  const withPhoto = shown.filter((s) => photos[s.key]);
+  const viewerItems = withPhoto.map((s) => ({
+    url: photos[s.key],
+    title: s.sku,
+    lines: [s.collection, s.product, s.furthest >= 0 ? `At: ${steps[s.furthest]}` : "Not started", `${fmt(s.pieces)} pcs`],
+  }));
   return (
     <div>
       <div className="flex flex-wrap items-center gap-2 px-5 pb-3">
@@ -183,8 +191,8 @@ export function SkuTable({ skus, steps, photos = {} }: { skus: BatchSku[]; steps
           <tbody>
             {shown.map((s) => (
               <tr key={s.key}>
-                <td className="py-1">
-                  <Thumb url={photos[s.key]} alt={s.sku} />
+                <td className="py-1.5">
+                  <Thumb url={photos[s.key]} alt={s.sku} size={48} onOpen={() => setViewing(withPhoto.indexOf(s))} />
                 </td>
                 <td className="whitespace-nowrap font-medium">
                   {s.sku}
@@ -215,6 +223,7 @@ export function SkuTable({ skus, steps, photos = {} }: { skus: BatchSku[]; steps
           </tbody>
         </table>
       </div>
+      {viewing !== null && viewing >= 0 && <Lightbox items={viewerItems} index={viewing} onIndex={setViewing} onClose={() => setViewing(null)} />}
     </div>
   );
 }

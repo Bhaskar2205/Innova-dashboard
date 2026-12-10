@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { Thumb } from "./photo-grid";
+import { GemChips, Metal } from "./jewel";
 
 export type SampleRow = {
   key: string;
@@ -107,6 +108,7 @@ export function SampleTable({ rows, steps, brands, initialBrand = "" }: { rows: 
     () => Object.fromEntries(VIEWS.map((v) => [v.key, rows.filter((r) => (!brand || r.brand === brand) && v.match(r)).length])),
     [rows, brand],
   );
+  const anyPhoto = rows.some((r) => r.photo);
   const needle = q.trim().toLowerCase();
   const shown = rows.filter(
     (r) =>
@@ -150,7 +152,7 @@ export function SampleTable({ rows, steps, brands, initialBrand = "" }: { rows: 
           <table className="table">
             <thead>
               <tr>
-                <th className="w-12" aria-label="Photo" />
+                {anyPhoto && <th className="w-12" aria-label="Photo" />}
                 <th>Sample</th>
                 <th>Brand</th>
                 <th>Product</th>
@@ -163,9 +165,11 @@ export function SampleTable({ rows, steps, brands, initialBrand = "" }: { rows: 
             <tbody>
               {shown.slice(0, limit).map((r) => (
                 <tr key={r.key}>
-                  <td>
-                    <Thumb url={r.photo} alt={r.sku} />
-                  </td>
+                  {anyPhoto && (
+                    <td>
+                      <Thumb url={r.photo} alt={r.sku} />
+                    </td>
+                  )}
                   <td className="whitespace-nowrap">
                     <div className="font-medium">{r.sku || "–"}</div>
                     {r.vendorSku && <div className="text-[12px] text-ink-3">{r.vendorSku}</div>}
@@ -176,12 +180,18 @@ export function SampleTable({ rows, steps, brands, initialBrand = "" }: { rows: 
                   </td>
                   <td className="min-w-[150px] max-w-[260px]">
                     <div>{r.product}</div>
-                    <div className="line-clamp-2 text-[12px] text-ink-3" title={r.size || undefined}>
-                      {[r.metal, r.plating && `${r.plating} plating`, r.size].filter(Boolean).join(" · ")}
+                    <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[12px] text-ink-2">
+                      {r.metal && <Metal name={r.metal} />}
+                      {r.plating && <Metal name={r.plating}>{r.plating} plating</Metal>}
                     </div>
+                    {r.size && (
+                      <div className="line-clamp-2 text-[12px] text-ink-3" title={r.size}>
+                        {r.size}
+                      </div>
+                    )}
                   </td>
-                  <td className="min-w-[140px] max-w-[220px] text-[13px] text-ink-2">
-                    <div className="line-clamp-3">{r.stones || "–"}</div>
+                  <td className="min-w-[160px] max-w-[260px]">
+                    <GemChips text={r.stones} />
                   </td>
                   <td>
                     <Track row={r} steps={steps} />

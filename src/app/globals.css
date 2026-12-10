@@ -2,30 +2,35 @@
 
 :root {
   color-scheme: light;
-  /* warm ivory neutrals, gold accent for brand chrome only (never for data) */
-  --page: #f6f3ee;
-  --surface: #ffffff;
-  --surface-2: #f5f1ea;
-  --ink: #1d1a16;
-  --ink-2: #5d564d;
-  --ink-3: #8b8277;
-  --line: #ece6dd;
-  --axis: #c9c1b5;
-  --border: rgba(70, 52, 28, 0.11);
-  --accent: #94661c;
-  --accent-soft: #f6ebd6;
-  --gold: #c99a4b;
-  --hero-from: #fdf9f1;
-  --hero-to: #f3e5c9;
-  --elev-1: 0 1px 2px rgba(60, 42, 20, 0.04), 0 6px 20px -12px rgba(60, 42, 20, 0.14);
-  --elev-2: 0 2px 4px rgba(60, 42, 20, 0.05), 0 14px 32px -14px rgba(60, 42, 20, 0.22);
+  /* ivory and champagne neutrals; gold is for brand chrome only, never for data */
+  --page: #f6f1e8;
+  --surface: #fffdf9;
+  --surface-2: #f6efe3;
+  --ink: #1b1611;
+  --ink-2: #5c5246;
+  --ink-3: #8c8072;
+  --line: #ece3d4;
+  --axis: #cbbfac;
+  --border: rgba(150, 108, 40, 0.17);
+  --accent: #93661b;
+  --accent-soft: #f5e8cf;
+  --gold: #c9a05a;
+  --gold-1: #f7e8c4;
+  --gold-2: #d8ae63;
+  --gold-3: #a3762a;
+  --onyx: #16120e;
+  --onyx-2: #241d16;
+  --onyx-ink: #f3ece1;
+  --onyx-ink-2: #b4a894;
+  --elev-1: 0 1px 2px rgba(80, 55, 20, 0.05), 0 8px 24px -14px rgba(80, 55, 20, 0.18);
+  --elev-2: 0 2px 6px rgba(80, 55, 20, 0.06), 0 18px 40px -18px rgba(80, 55, 20, 0.3);
 
-  /* sidebar stays dark in both themes */
-  --side: #1c1814;
-  --side-2: #2a241e;
-  --side-ink: #ede6dc;
-  --side-ink-2: #a2988b;
-  --side-line: rgba(255, 240, 215, 0.08);
+  /* sidebar stays onyx in both themes */
+  --side: #16120e;
+  --side-2: #262019;
+  --side-ink: #efe7da;
+  --side-ink-2: #a89c89;
+  --side-line: rgba(216, 174, 99, 0.16);
 
   /* chart series (validated: slots 1-3 of the reference palette) */
   --series-1: #257de0;
@@ -46,24 +51,24 @@
 @media (prefers-color-scheme: dark) {
   :root {
     color-scheme: dark;
-    --page: #0f0d0b;
-    --surface: #1a1714;
-    --surface-2: #24201b;
-    --ink: #f1ece4;
-    --ink-2: #b3aa9e;
-    --ink-3: #857c71;
-    --line: #2f2a24;
-    --axis: #4a433b;
-    --border: rgba(255, 240, 220, 0.09);
-    --accent: #e2bd78;
-    --accent-soft: #2e2516;
-    --gold: #d9b26a;
-    --hero-from: #1d1913;
-    --hero-to: #2b2215;
-    --elev-1: 0 1px 2px rgba(0, 0, 0, 0.3);
-    --elev-2: 0 8px 24px -12px rgba(0, 0, 0, 0.6);
-    --side: #131110;
-    --side-2: #221e1a;
+    --page: #0e0c09;
+    --surface: #18140f;
+    --surface-2: #221c15;
+    --ink: #f3ece1;
+    --ink-2: #b6aa98;
+    --ink-3: #877b6b;
+    --line: #2e271f;
+    --axis: #4d4438;
+    --border: rgba(216, 174, 99, 0.15);
+    --accent: #e3bf7c;
+    --accent-soft: #2d2414;
+    --gold: #d8ae63;
+    --onyx: #1a1510;
+    --onyx-2: #2a2219;
+    --elev-1: 0 1px 2px rgba(0, 0, 0, 0.35);
+    --elev-2: 0 10px 28px -14px rgba(0, 0, 0, 0.7);
+    --side: #110e0b;
+    --side-2: #221c15;
     --series-1: #338ced;
     --series-2: #e76624;
     --series-3: #00a888;
@@ -87,6 +92,13 @@
   --color-accent: var(--accent);
   --color-accent-soft: var(--accent-soft);
   --color-gold: var(--gold);
+  --color-gold-1: var(--gold-1);
+  --color-gold-2: var(--gold-2);
+  --color-gold-3: var(--gold-3);
+  --color-onyx: var(--onyx);
+  --color-onyx-2: var(--onyx-2);
+  --color-onyx-ink: var(--onyx-ink);
+  --color-onyx-ink-2: var(--onyx-ink-2);
   --color-side: var(--side);
   --color-side-2: var(--side-2);
   --color-side-ink: var(--side-ink);
@@ -106,7 +118,7 @@
   --color-critical: var(--critical);
   --color-critical-ink: var(--critical-ink);
   --font-sans: var(--font-jakarta), system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --font-display: var(--font-fraunces), Georgia, serif;
+  --font-display: var(--font-cormorant), "Cormorant Garamond", Georgia, serif;
 }
 
 body {
@@ -118,8 +130,42 @@ body {
 
 .font-display {
   font-family: var(--font-display);
-  font-optical-sizing: auto;
-  letter-spacing: -0.01em;
+  font-variant-numeric: lining-nums;
+}
+.num-display {
+  font-family: var(--font-display);
+  font-variant-numeric: lining-nums tabular-nums;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+}
+
+/* gold leaf: text and fills */
+.text-gold-leaf {
+  background: linear-gradient(120deg, var(--gold-1) 0%, var(--gold-2) 45%, var(--gold-3) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.bg-gold-leaf {
+  background: linear-gradient(135deg, var(--gold-1) 0%, var(--gold-2) 48%, var(--gold-3) 100%);
+}
+.hairline-gold {
+  background: linear-gradient(90deg, transparent, var(--gold-2) 20%, var(--gold-2) 80%, transparent);
+}
+
+/* Jaipur jaali: a quiet lattice for onyx surfaces */
+.jaali {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='56' viewBox='0 0 56 56'%3E%3Cg fill='none' stroke='%23d8ae63' stroke-width='0.7'%3E%3Ccircle cx='0' cy='0' r='28'/%3E%3Ccircle cx='56' cy='0' r='28'/%3E%3Ccircle cx='0' cy='56' r='28'/%3E%3Ccircle cx='56' cy='56' r='28'/%3E%3Cpath d='M28 22l6 6-6 6-6-6z'/%3E%3C/g%3E%3C/svg%3E");
+  background-size: 56px 56px;
+}
+
+/* the onyx greeting panel */
+.onyx-panel {
+  background:
+    radial-gradient(70% 120% at 85% 10%, rgba(216, 174, 99, 0.28) 0%, rgba(216, 174, 99, 0) 60%),
+    radial-gradient(60% 90% at 0% 100%, rgba(216, 174, 99, 0.12) 0%, rgba(216, 174, 99, 0) 60%),
+    var(--onyx);
+  color: var(--onyx-ink);
 }
 
 .tnum {
@@ -173,13 +219,23 @@ body {
   outline-offset: 2px;
 }
 .btn-primary {
-  background: var(--ink);
-  color: var(--surface);
-  border-color: var(--ink);
+  background: var(--onyx);
+  color: var(--gold-1);
+  border-color: var(--onyx);
 }
 .btn-primary:hover {
-  background: var(--ink);
-  opacity: 0.88;
+  background: var(--onyx-2);
+  border-color: var(--gold-3);
+}
+.btn-gold {
+  background: linear-gradient(135deg, var(--gold-1) 0%, var(--gold-2) 50%, var(--gold-3) 100%);
+  color: #1b1611;
+  border-color: rgba(120, 84, 25, 0.5);
+  font-weight: 600;
+}
+.btn-gold:hover {
+  background: linear-gradient(135deg, var(--gold-1) 0%, var(--gold-2) 70%, var(--gold-3) 100%);
+  opacity: 0.94;
 }
 .btn-sm {
   padding: 4px 10px;
@@ -202,13 +258,13 @@ body {
 }
 .table th {
   text-align: left;
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 600;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--ink-3);
-  padding: 9px 12px;
-  border-bottom: 1px solid var(--line);
+  color: var(--accent);
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
   white-space: nowrap;
   position: sticky;
   top: 0;
@@ -250,7 +306,3 @@ dialog.modal::backdrop {
   backdrop-filter: blur(2px);
 }
 
-/* subtle facet pattern used behind the overview greeting */
-.hero {
-  background: radial-gradient(120% 140% at 100% 0%, var(--hero-to) 0%, var(--hero-from) 55%);
-}

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { Icon } from "./icons";
+import { Lozenge } from "./jewel";
 
 export function PageHeader({
   title,
@@ -18,9 +19,14 @@ export function PageHeader({
   return (
     <header className="mb-7 flex flex-wrap items-end justify-between gap-4">
       <div className="min-w-0">
-        {eyebrow && <div className="mb-1.5 text-[11.5px] font-semibold uppercase tracking-[0.12em] text-accent">{eyebrow}</div>}
+        {eyebrow && (
+          <div className="mb-1 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-accent">
+            <Lozenge size={6} />
+            {eyebrow}
+          </div>
+        )}
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="font-display text-[28px] font-semibold leading-tight md:text-[32px]">{title}</h1>
+          <h1 className="font-display text-[34px] font-semibold leading-[1.1] md:text-[42px]">{title}</h1>
           {badge}
         </div>
         {subtitle && <p className="mt-1.5 max-w-3xl text-[14px] leading-relaxed text-ink-2">{subtitle}</p>}
@@ -33,9 +39,10 @@ export function PageHeader({
 /** A small heading between groups of tiles or cards. */
 export function SectionTitle({ children, aside }: { children: ReactNode; aside?: ReactNode }) {
   return (
-    <div className="mb-3 mt-8 flex items-center gap-3 first:mt-0">
-      <h2 className="text-[12px] font-semibold uppercase tracking-[0.1em] text-ink-3">{children}</h2>
-      <div className="h-px flex-1 bg-line" />
+    <div className="mb-3.5 mt-9 flex items-center gap-3 first:mt-0">
+      <Lozenge size={7} className="text-gold" />
+      <h2 className="font-display text-[20px] font-semibold leading-none">{children}</h2>
+      <div className="h-px flex-1 bg-[linear-gradient(90deg,var(--gold-2),transparent)] opacity-50" />
       {aside}
     </div>
   );
@@ -105,26 +112,27 @@ export function StatTile({
 }) {
   const body = (
     <>
-      <div className="flex items-start justify-between gap-2">
-        <div className="text-[13px] font-medium text-ink-2">{label}</div>
+      <span className="hairline-gold absolute inset-x-5 top-0 h-px opacity-60" aria-hidden />
+      <div className="flex min-h-8 items-center justify-between gap-2">
+        <div className="text-[11px] font-semibold uppercase leading-[1.3] tracking-[0.07em] text-ink-3">{label}</div>
         {icon && (
-          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-accent-soft text-accent">
-            <Icon name={icon} size={16} />
+          <span className="bg-gold-leaf grid h-8 w-8 shrink-0 place-items-center rounded-full text-[#1b1611] shadow-[0_2px_6px_-2px_rgba(120,84,25,0.5)]">
+            <Icon name={icon} size={15} />
           </span>
         )}
       </div>
-      <div className="tnum mt-1.5 text-[22px] font-semibold leading-tight tracking-tight sm:text-[28px]">{value}</div>
+      <div className="num-display mt-1 text-[30px] leading-tight sm:text-[38px]">{value}</div>
       {note && (
-        <div className="mt-1.5 flex items-center gap-1.5 text-[12.5px] text-ink-2">
+        <div className="mt-1 flex items-center gap-1.5 text-[12.5px] text-ink-2">
           {tone && <StatusIcon tone={tone} />}
           <span>{note}</span>
         </div>
       )}
     </>
   );
-  const cls = "block rounded-2xl border border-border bg-surface px-4 py-4 shadow-card sm:px-5";
+  const cls = "relative block overflow-hidden rounded-2xl border border-border bg-surface px-4 pb-4 pt-4 shadow-card sm:px-5";
   return href ? (
-    <Link href={href} className={`${cls} transition-[box-shadow,transform] duration-150 hover:-translate-y-px hover:shadow-lift`}>
+    <Link href={href} className={`${cls} transition-[box-shadow,transform,border-color] duration-200 hover:-translate-y-0.5 hover:border-gold/50 hover:shadow-lift`}>
       {body}
     </Link>
   ) : (
@@ -240,7 +248,7 @@ export function Tabs({ items }: { items: { href: string; label: ReactNode; activ
           scroll={false}
           aria-current={t.active ? "page" : undefined}
           className={`rounded-full border px-3.5 py-1.5 text-[13px] font-medium transition-colors ${
-            t.active ? "border-ink bg-ink text-surface shadow-card" : "border-border bg-surface text-ink-2 hover:border-axis hover:text-ink"
+            t.active ? "border-onyx bg-onyx text-gold-1 shadow-card" : "border-border bg-surface text-ink-2 hover:border-gold/60 hover:text-ink"
           }`}
         >
           {t.label}

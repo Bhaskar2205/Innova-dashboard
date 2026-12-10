@@ -13,7 +13,7 @@ export function LoginForm({ from }: { from: string }) {
         <input className="input" type="password" name="password" required autoFocus autoComplete="current-password" />
       </label>
       {state?.error && <p className="text-sm text-critical-ink">{state.error}</p>}
-      <button type="submit" className="btn btn-primary w-full justify-center" disabled={pending}>
+      <button type="submit" className="btn btn-gold w-full justify-center" disabled={pending}>
         {pending ? "Signing in…" : "Sign in"}
       </button>
     </form>
