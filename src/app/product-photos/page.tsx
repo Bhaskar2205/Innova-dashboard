@@ -29,6 +29,14 @@ export default async function ProductPhotosPage() {
       group: "Job work",
       extra: `Job-work sheet, Sr ${sr}`,
     })),
+    ...Object.entries(idx?.samples ?? {}).map(([k, p]) => ({
+      key: `sample-${k}`,
+      url: p.url,
+      title: p.sku,
+      sub: p.tab,
+      group: "Samples",
+      extra: `Sampling sheet, ${p.tab}`,
+    })),
   ];
   const groups = [...new Set(items.map((i) => i.group))];
 

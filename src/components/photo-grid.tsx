@@ -32,7 +32,7 @@ export function PhotoGrid({ items, groups }: { items: GalleryItem[]; groups: str
               onClick={() => (setGroup(g), setColl(""), setLimit(96))}
               className={`rounded-lg px-3 py-1.5 text-[13px] font-medium transition-colors ${group === g ? "bg-surface text-ink shadow-card" : "text-ink-2 hover:text-ink"}`}
             >
-              {g ? <Metal name={g === "Job work" ? "brass" : g}>{g}</Metal> : "All designs"}
+              {g ? <Metal name={g === "Job work" ? "brass" : g === "Samples" ? "gold" : g}>{g}</Metal> : "All designs"}
             </button>
           ))}
         </div>
@@ -57,7 +57,7 @@ export function PhotoGrid({ items, groups }: { items: GalleryItem[]; groups: str
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={i.url} alt={i.title} loading="lazy" className="h-full w-full object-contain p-3 transition-transform duration-300 group-hover:scale-[1.05]" />
               <span className="absolute left-2 top-2 rounded-full border border-border bg-surface/90 px-2 py-0.5 text-[10.5px] font-medium text-ink-2 backdrop-blur">
-                <Metal name={i.group === "Job work" ? "brass" : i.group}>{i.group}</Metal>
+                <Metal name={i.group === "Job work" ? "brass" : i.group === "Samples" ? "gold" : i.group}>{i.group}</Metal>
               </span>
             </div>
             <div className="border-t border-line px-3 py-2.5">

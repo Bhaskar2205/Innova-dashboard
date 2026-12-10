@@ -217,7 +217,7 @@ function SourceRow({
             <StatusPill tone="warning">No tabs picked yet</StatusPill>
           )}
         </div>
-        {photos && s.kind !== "sampling" && (
+        {photos && (
           <div className="mt-1 text-[12.5px] text-ink-3">
             Photos: <SheetPhotoLine s={photos} />
           </div>

@@ -17,6 +17,12 @@ import type { DB, Source } from "./types";
  * row's SKU (batch tabs) or Sr number (job-work tab). Pictures are shrunk to web
  * size (WebP, at most 1000 px) and stored once, named by a hash of the original.
  *
+ * The sampling sheet is read differently: its Excel export is over 500 MB, but
+ * Google's per-tab web view (htmlview/sheet) lists each in-cell picture as a link
+ * on its row, so those pictures are downloaded one by one. The links change over
+ * time, so a daily run only downloads samples that have no picture yet; all are
+ * downloaded again once a week, or when someone presses Fetch photos now.
+ *
  * Where they live: data/photos/ on the office computer, or the Upstash database
  * online. Each spreadsheet is fetched on its own (an Excel export is 50–140 MB and
  * takes about a minute), so online the work is spread over several requests:
@@ -39,13 +45,16 @@ export const photosOnline = () => storageMode() === "database";
 /** A sheet is fetched again after this long, or after an hour if it failed. */
 const REFRESH_MS = 20 * 3600_000;
 const RETRY_MS = 3600_000;
+const FULL_MS = 7 * 24 * 3600_000;
 
 export type SkuPhoto = { url: string; sku: string; collection: string; product: string; dye: string; metal: string; tabs: string[] };
 export type JobPhoto = { url: string; design: string; collection: string };
+export type SamplePhoto = { url: string; sku: string; tab: string };
 export type PhotoIndex = {
   updatedAt: string;
   skus: Record<string, SkuPhoto>;
   jobwork: Record<string, JobPhoto>;
+  samples: Record<string, SamplePhoto>;
 };
 
 /** What one spreadsheet gave. Kept per sheet so sheets can be fetched one at a time. */
@@ -55,8 +64,13 @@ type SheetPhotos = {
   triedAt: string;
   error?: string;
   note?: string;
+  /** Some pictures were left for the next run (out of time); try again within the hour. */
+  partial?: boolean;
   skus: Record<string, SkuPhoto>;
   jobwork: Record<string, JobPhoto>;
+  samples?: Record<string, SamplePhoto>;
+  /** Sampling sheet: when every picture was last downloaded afresh. */
+  fullAt?: string;
 };
 type PhotoStore = { sheets: Record<string, SheetPhotos> };
 /** The single index written before photos were kept per sheet. */
@@ -84,7 +98,7 @@ async function readStore(strict = false): Promise<PhotoStore> {
   if (!raw || typeof raw !== "object") return { sheets: {} };
   if ("sheets" in raw) return raw as PhotoStore;
   const old = raw as PhotoIndex;
-  return { sheets: { [LEGACY]: { label: "Earlier sync", updatedAt: old.updatedAt, triedAt: old.updatedAt, skus: old.skus ?? {}, jobwork: old.jobwork ?? {} } } };
+  return { sheets: { [LEGACY]: { label: "Earlier sync", updatedAt: old.updatedAt, triedAt: old.updatedAt, skus: old.skus ?? {}, jobwork: old.jobwork ?? {}, samples: {} } } };
 }
 
 async function writeStore(store: PhotoStore) {
@@ -104,6 +118,7 @@ function referencedFiles(store: PhotoStore) {
   for (const part of Object.values(store.sheets)) {
     for (const p of Object.values(part.skus)) out.add(fileOf(p.url));
     for (const p of Object.values(part.jobwork)) out.add(fileOf(p.url));
+    for (const p of Object.values(part.samples ?? {})) out.add(fileOf(p.url));
   }
   return out;
 }
@@ -157,11 +172,11 @@ export async function readPhoto(file: string): Promise<Uint8Array | null> {
 
 type SheetGroup = { id: string; label: string; sources: Source[] };
 
-/** Linked spreadsheets that can hold photos. The sampling sheet's export is over 500 MB, too big to download. */
+/** Linked spreadsheets that can hold photos. */
 function photoSheets(db: DB): SheetGroup[] {
   const bySheet = new Map<string, Source[]>();
   for (const s of db.sources) {
-    if (s.kind === "sampling" || !s.tabs.length) continue;
+    if (!s.tabs.length) continue;
     bySheet.set(s.spreadsheetId, [...(bySheet.get(s.spreadsheetId) ?? []), s]);
   }
   return [...bySheet].map(([id, sources]) => ({ id, label: sources[0].label, sources }));
@@ -173,7 +188,7 @@ function dueSheets(groups: SheetGroup[], store: PhotoStore, now: number, askedAt
       const p = store.sheets[g.id];
       if (!p) return true;
       const tried = time(p.triedAt);
-      return tried < askedAt || now - tried > (p.error ? RETRY_MS : REFRESH_MS);
+      return tried < askedAt || now - tried > (p.error || p.partial ? RETRY_MS : REFRESH_MS);
     })
     .sort((a, b) => time(store.sheets[a.id]?.triedAt) - time(store.sheets[b.id]?.triedAt));
 }
@@ -192,7 +207,7 @@ export async function askPhotoRefresh() {
 
 function flatten(store: PhotoStore, order: string[]): PhotoIndex {
   const ids = [...order.filter((id) => store.sheets[id]), ...Object.keys(store.sheets).filter((id) => !order.includes(id))];
-  const index: PhotoIndex = { updatedAt: "", skus: {}, jobwork: {} };
+  const index: PhotoIndex = { updatedAt: "", skus: {}, jobwork: {}, samples: {} };
   for (const id of ids) {
     const part = store.sheets[id];
     if (part.updatedAt && part.updatedAt > index.updatedAt) index.updatedAt = part.updatedAt;
@@ -206,6 +221,7 @@ function flatten(store: PhotoStore, order: string[]): PhotoIndex {
       if (v.metal === "BRASS") have.metal = "BRASS";
     }
     for (const [k, v] of Object.entries(part.jobwork)) index.jobwork[k] ??= v;
+    for (const [k, v] of Object.entries(part.samples ?? {})) index.samples[k] ??= v;
   }
   return index;
 }
@@ -231,6 +247,7 @@ export async function photoMaps() {
   return {
     skus: Object.fromEntries(Object.entries(idx?.skus ?? {}).map(([k, v]) => [k, v.url])),
     jobwork: Object.fromEntries(Object.entries(idx?.jobwork ?? {}).map(([k, v]) => [k, v.url])),
+    samples: Object.fromEntries(Object.entries(idx?.samples ?? {}).map(([k, v]) => [k, v.url])),
   };
 }
 
@@ -242,6 +259,7 @@ export type SheetPhotoStatus = {
   note?: string;
   skus: number;
   lines: number;
+  samples: number;
   /** Not fetched on its own yet, but covered by the earlier all-sheets sync of this date. */
   earlierSync?: string;
 };
@@ -263,7 +281,8 @@ export async function photoStatus(db: DB): Promise<Record<string, SheetPhotoStat
           note: p?.note,
           skus: Object.keys(p?.skus ?? {}).length,
           lines: Object.keys(p?.jobwork ?? {}).length,
-          earlierSync: p ? undefined : earlier,
+          samples: Object.keys(p?.samples ?? {}).length,
+          earlierSync: p || g.sources[0].kind === "sampling" ? undefined : earlier,
         },
       ];
     }),
@@ -328,7 +347,7 @@ function errText(e: unknown) {
 }
 
 /** Fetch with a hard time limit that holds even if the body keeps trickling in. */
-async function fetchBytes(url: string, timeoutMs: number): Promise<Uint8Array> {
+async function fetchBytes(url: string, timeoutMs: number, opts: { html?: boolean } = {}): Promise<Uint8Array> {
   const ctrl = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
@@ -340,7 +359,7 @@ async function fetchBytes(url: string, timeoutMs: number): Promise<Uint8Array> {
   });
   const work = (async () => {
     const res = await fetch(url, { cache: "no-store", signal: ctrl.signal });
-    if (!res.ok || (res.headers.get("content-type") ?? "").includes("text/html")) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok || (!opts.html && (res.headers.get("content-type") ?? "").includes("text/html"))) throw new Error(`HTTP ${res.status}`);
     return new Uint8Array(await res.arrayBuffer());
   })();
   work.catch(() => undefined); // if the timer wins, the download's own rejection is not needed
@@ -389,7 +408,8 @@ function findHeader(rows: string[][], want: (h: string[]) => boolean) {
 }
 
 /** Download one spreadsheet and file the picture in each row's IMAGE column. Throws if it can't be downloaded. */
-async function syncSheet(group: SheetGroup, known: Set<string>, deadline: number) {
+async function syncSheet(group: SheetGroup, known: Set<string>, deadline: number, prev: SheetPhotos | undefined, full: boolean) {
+  if (group.sources[0].kind === "sampling") return syncSamplingSheet(group, known, deadline, prev, full);
   const skus: Record<string, SkuPhoto> = {};
   const jobwork: Record<string, JobPhoto> = {};
   const buf = await downloadXlsx(group.id, deadline);
@@ -497,7 +517,91 @@ async function syncSheet(group: SheetGroup, known: Set<string>, deadline: number
   for (const [k, v] of Object.entries(jobwork)) if (!v.url) delete jobwork[k];
 
   const note = !wanted.size && !matched ? "no pictures found in the IMAGE column of the picked tabs" : undefined;
-  return { skus, jobwork, saved: toSave.length, note };
+  return { skus, jobwork, samples: {}, fullAt: undefined, partial: false, saved: toSave.length, note };
+}
+
+/** Sheet row (0-based, as in the CSV) -> first picture link on that row, from the tab's web view. */
+function rowPictures(html: string): Map<number, string> {
+  const out = new Map<number, string>();
+  for (const m of html.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/g)) {
+    const row = /<th\b[^>]*\bid="\d+R(\d+)"/.exec(m[1]);
+    const img = /<img\b[^>]*\bsrc="(https:\/\/docs\.google\.com\/sheets-images-rt\/[^"]+)"/.exec(m[1]);
+    if (row && img && !out.has(Number(row[1]))) out.set(Number(row[1]), decodeXml(img[1]));
+  }
+  return out;
+}
+
+async function eachLimit<T>(items: T[], limit: number, fn: (item: T) => Promise<void>) {
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) await fn(items[next++]);
+  }));
+}
+
+/**
+ * Pictures in the sampling sheet's IMAGE columns, filed under each row's SKU.
+ * Unless `full`, a SKU that already has a stored picture keeps it without downloading.
+ */
+async function syncSamplingSheet(group: SheetGroup, known: Set<string>, deadline: number, prev: SheetPhotos | undefined, full: boolean) {
+  const samples: Record<string, SamplePhoto> = {};
+  const wanted = new Map<string, string[]>(); // picture link -> SKU keys
+  let pages = 0;
+
+  for (const source of group.sources) {
+    for (const tab of source.tabs) {
+      const url = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(group.id)}/htmlview/sheet?headers=true&gid=${encodeURIComponent(tab.gid)}`;
+      const html = new TextDecoder().decode(await fetchBytes(url, 60_000, { html: true }));
+      pages++;
+      const pics = rowPictures(html);
+      if (!pics.size) continue;
+      const rows = await fetchTabRows(group.id, tab.gid).catch(() => null);
+      if (!rows) continue;
+      const hi = findHeader(rows, (h) => h.includes("SKU"));
+      if (hi < 0) continue;
+      const cSku = rows[hi].map(norm).indexOf("SKU");
+      for (const [r, src] of pics) {
+        if (r <= hi) continue;
+        const sku = (rows[r]?.[cSku] ?? "").trim();
+        if (!sku) continue;
+        const key = skuKey(sku);
+        if (samples[key]) continue;
+        samples[key] = { url: "", sku, tab: tab.name.trim() };
+        wanted.set(src, [...(wanted.get(src) ?? []), key]);
+      }
+    }
+  }
+  if (!pages) throw new Error("no tabs could be read");
+
+  const toSave: [string, Uint8Array][] = [];
+  const named = new Set<string>();
+  let left = 0;
+  await eachLimit([...wanted.keys()], 8, async (src) => {
+    const keys = wanted.get(src)!;
+    const old = keys.map((k) => prev?.samples?.[k]?.url).find((u) => u && known.has(fileOf(u)));
+    const assign = (url: string) => keys.forEach((k) => (samples[k].url = url));
+    if (old && !full) return assign(old);
+    const bytes = Date.now() < deadline - 25_000 ? await fetchBytes(src, 30_000).catch(() => null) : null;
+    if (!bytes) {
+      if (old) assign(old); // keep the earlier picture
+      else left++;
+      return;
+    }
+    const hash = createHash("sha1").update(bytes).digest("hex").slice(0, 16);
+    let file = `${hash}.webp`;
+    if (!known.has(file) && !named.has(file)) {
+      const small = await webImage(bytes);
+      if (small) toSave.push([file, small]);
+      else toSave.push([(file = `${hash}.png`), bytes]);
+      named.add(file);
+    }
+    assign(`/photos/${file}`);
+  });
+  await savePhotos(toSave);
+  for (const [k, v] of Object.entries(samples)) if (!v.url) delete samples[k];
+
+  const note = !wanted.size ? "no pictures found next to a SKU" : left ? `${left} pictures left for the next run` : undefined;
+  const fullAt = full && !left ? new Date().toISOString() : prev?.fullAt;
+  return { skus: {}, jobwork: {}, samples, fullAt, partial: left > 0, saved: toSave.length, note };
 }
 
 let localLock = false;
@@ -516,10 +620,11 @@ async function releaseLock() {
 
 export type PhotoSyncReport = {
   busy?: boolean;
-  fetched: { label: string; saved: number; skus: number; lines: number; error?: string; note?: string }[];
+  fetched: { label: string; saved: number; skus: number; lines: number; samples: number; error?: string; note?: string }[];
   waiting: number;
   skus: number;
   lines: number;
+  samples: number;
 };
 
 /**
@@ -534,11 +639,12 @@ export async function runPhotoSync(db: DB, opts: { all?: boolean; budgetMs?: num
   const deadline = online ? started + 280_000 : Infinity;
   const groups = photoSheets(db);
 
-  if (!(await takeLock())) return { busy: true, fetched: [], waiting: 0, skus: 0, lines: 0 };
+  if (!(await takeLock())) return { busy: true, fetched: [], waiting: 0, skus: 0, lines: 0, samples: 0 };
   try {
     const store = await readStore(true);
     const before = referencedFiles(store);
-    const due = opts.all ? groups : dueSheets(groups, store, started, await askedAt());
+    const asked = await askedAt();
+    const due = opts.all ? groups : dueSheets(groups, store, started, asked);
     const fetched: PhotoSyncReport["fetched"] = [];
     let n = 0;
     for (; n < due.length; n++) {
@@ -546,13 +652,33 @@ export async function runPhotoSync(db: DB, opts: { all?: boolean; budgetMs?: num
       const g = due[n];
       const now = () => new Date().toISOString();
       try {
-        const r = await syncSheet(g, referencedFiles(store), deadline);
-        store.sheets[g.id] = { label: g.label, updatedAt: now(), triedAt: now(), note: r.note, skus: r.skus, jobwork: r.jobwork };
-        fetched.push({ label: g.label, saved: r.saved, skus: Object.keys(r.skus).length, lines: Object.keys(r.jobwork).length, note: r.note });
+        const prev = store.sheets[g.id];
+        const lastFull = time(prev?.fullAt);
+        const full = !!opts.all || !lastFull || started - lastFull > FULL_MS || asked > lastFull;
+        const r = await syncSheet(g, referencedFiles(store), deadline, prev, full);
+        store.sheets[g.id] = {
+          label: g.label,
+          updatedAt: now(),
+          triedAt: now(),
+          note: r.note,
+          partial: r.partial || undefined,
+          skus: r.skus,
+          jobwork: r.jobwork,
+          samples: r.samples,
+          fullAt: r.fullAt,
+        };
+        fetched.push({
+          label: g.label,
+          saved: r.saved,
+          skus: Object.keys(r.skus).length,
+          lines: Object.keys(r.jobwork).length,
+          samples: Object.keys(r.samples).length,
+          note: r.note,
+        });
       } catch (e) {
         const prev = store.sheets[g.id];
         store.sheets[g.id] = { ...(prev ?? { skus: {}, jobwork: {} }), label: g.label, triedAt: now(), error: `could not download (${errText(e)})` };
-        fetched.push({ label: g.label, saved: 0, skus: 0, lines: 0, error: store.sheets[g.id].error });
+        fetched.push({ label: g.label, saved: 0, skus: 0, lines: 0, samples: 0, error: store.sheets[g.id].error });
       }
       await writeStore(store); // keep progress even if this run is stopped later
     }
@@ -566,7 +692,13 @@ export async function runPhotoSync(db: DB, opts: { all?: boolean; budgetMs?: num
     await removePhotos([...before].filter((f) => !still.has(f)));
 
     const index = flatten(store, groups.map((g) => g.id));
-    return { fetched, waiting: due.length - n, skus: Object.keys(index.skus).length, lines: Object.keys(index.jobwork).length };
+    return {
+      fetched,
+      waiting: due.length - n,
+      skus: Object.keys(index.skus).length,
+      lines: Object.keys(index.jobwork).length,
+      samples: Object.keys(index.samples).length,
+    };
   } finally {
     await releaseLock();
   }

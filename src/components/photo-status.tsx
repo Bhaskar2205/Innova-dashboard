@@ -4,7 +4,7 @@ import type { SheetPhotoStatus } from "@/lib/photos";
 export function SheetPhotoLine({ s }: { s: SheetPhotoStatus }) {
   const when = (iso: string) =>
     new Date(iso).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Kolkata" });
-  const count = s.skus + s.lines;
+  const count = s.skus + s.lines + s.samples;
   if (s.error && !s.fetchedAt) return <span className="text-critical-ink">not fetched yet: {s.error}. Trying again within the hour.</span>;
   if (!s.fetchedAt && s.earlierSync) return <span>from the last sync, {when(s.earlierSync)}</span>;
   if (!s.fetchedAt) return <span>waiting to be fetched</span>;

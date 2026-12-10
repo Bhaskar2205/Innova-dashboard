@@ -82,7 +82,9 @@ export default async function SamplingPage({ searchParams }: PageProps<"/samplin
 async function SamplesView({ data, brand }: { data: TrackerData; brand: string }) {
   const today = todayIso();
   const s = summarise(data, today);
-  const photos = (await photoMaps()).skus;
+  const maps = await photoMaps();
+  // The sampling sheet's own picture first, else the same SKU's picture from a batch sheet.
+  const photoFor = (sku: string) => maps.samples[skuKey(sku)] ?? maps.skus[skuKey(sku)];
   const queue = [...s.waiting].sort((a, b) => b.count - a.count)[0];
   const activeBrands = s.brands.filter((b) => b.inProgress + b.ready > 0);
 
@@ -104,7 +106,7 @@ async function SamplesView({ data, brand }: { data: TrackerData; brand: string }
     state: x.state,
     deliveredOn: x.deliveredOn ? date(x.deliveredOn, true) : "",
     updates: x.updates,
-    photo: x.sku ? photos[skuKey(x.sku)] : undefined,
+    photo: x.sku ? photoFor(x.sku) : undefined,
   }));
   // In progress first (furthest along first), then ready, delivered (newest first), then the rest.
   const order = { ready: 0, "in-progress": 1, delivered: 2, cancelled: 3, ignored: 4, hidden: 5 };

@@ -69,7 +69,7 @@ export async function syncPhotosAction(): Promise<Result> {
     if (r.busy) return { error: "Photos are already being fetched. Try again in a few minutes." };
     done();
     const problems = r.fetched.filter((f) => f.error || f.note).map((f) => `${f.label}: ${f.error ?? f.note}.`);
-    return { message: [`Photos ready for ${r.skus} SKUs and ${r.lines} job-work lines.`, ...problems].join(" ") };
+    return { message: [`Photos ready for ${r.skus} SKUs, ${r.samples} samples and ${r.lines} job-work lines.`, ...problems].join(" ") };
   } catch (e) {
     return { error: `Photo sync failed: ${e instanceof Error ? e.message : String(e)}` };
   }

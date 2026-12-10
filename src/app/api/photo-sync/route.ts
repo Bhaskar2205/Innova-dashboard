@@ -15,7 +15,7 @@ export async function GET() {
   if (!photosOnline()) return Response.json({ error: "Photos are fetched here only when the online database is connected." }, { status: 503 });
   const r = await runPhotoSync(await getDb());
   return Response.json(
-    { busy: !!r.busy, fetched: r.fetched, waiting: r.waiting, skus: r.skus, lines: r.lines },
+    { busy: !!r.busy, fetched: r.fetched, waiting: r.waiting, skus: r.skus, lines: r.lines, samples: r.samples },
     { headers: { "Cache-Control": "no-store" } },
   );
 }
