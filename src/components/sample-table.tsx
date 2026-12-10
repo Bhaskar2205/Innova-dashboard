@@ -1,0 +1,228 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import { Thumb } from "./photo-grid";
+
+export type SampleRow = {
+  key: string;
+  sku: string;
+  vendorSku: string;
+  brand: string;
+  collection: string;
+  product: string;
+  metal: string;
+  size: string;
+  plating: string;
+  stones: string;
+  /** one letter per step: d done, w being worked on, t to do, s skipped, c cancelled */
+  track: string;
+  done: number;
+  total: number;
+  next: string;
+  state: "in-progress" | "ready" | "delivered" | "cancelled" | "ignored" | "hidden";
+  deliveredOn: string;
+  updates: string;
+  photo?: string;
+};
+
+const VIEWS = [
+  { key: "open", label: "In progress", match: (s: SampleRow) => s.state === "in-progress" },
+  { key: "ready", label: "Ready to ship", match: (s: SampleRow) => s.state === "ready" },
+  { key: "delivered", label: "Delivered", match: (s: SampleRow) => s.state === "delivered" },
+  { key: "closed", label: "Cancelled or hidden", match: (s: SampleRow) => ["cancelled", "ignored", "hidden"].includes(s.state) },
+  { key: "all", label: "All", match: () => true },
+] as const;
+
+const STEP_FILL: Record<string, string> = {
+  d: "var(--series-1)",
+  w: "color-mix(in srgb, var(--series-1) 45%, var(--surface))",
+  t: "var(--series-1-track)",
+  s: "transparent",
+  c: "var(--axis)",
+};
+
+function Track({ row, steps }: { row: SampleRow; steps: string[] }) {
+  const label = `${row.done} of ${row.total} steps done${row.next ? `, next: ${row.next}` : ""}`;
+  return (
+    <div className="flex items-center gap-2" title={steps.map((n, i) => `${n}: ${{ d: "done", w: "in work", t: "to do", s: "not needed", c: "cancelled" }[row.track[i]] ?? ""}`).join("\n")}>
+      <div className="flex gap-[3px]" role="img" aria-label={label}>
+        {row.track.split("").map((c, i) => (
+          <span
+            key={i}
+            className="h-[7px] w-[9px] rounded-[2px]"
+            style={{ background: STEP_FILL[c], outline: c === "s" ? "1px dashed var(--axis)" : undefined, outlineOffset: -1 }}
+          />
+        ))}
+      </div>
+      <span className="tnum text-[12px] text-ink-3">
+        {row.done}/{row.total}
+      </span>
+    </div>
+  );
+}
+
+function StateCell({ row }: { row: SampleRow }) {
+  if (row.state === "in-progress")
+    return (
+      <span className="text-[13px]">
+        <span className="text-ink-3">Next: </span>
+        {row.next || "–"}
+      </span>
+    );
+  if (row.state === "ready")
+    return (
+      <span className="inline-flex items-center gap-1.5 text-[13px]">
+        <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden>
+          <circle cx="8" cy="8" r="7" fill="var(--good)" />
+          <path d="M4.8 8.2l2.1 2.1 4.3-4.4" stroke="#fff" strokeWidth="1.8" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+        Ready to ship
+      </span>
+    );
+  if (row.state === "delivered")
+    return (
+      <span className="inline-flex items-center gap-1.5 text-[13px]">
+        <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden>
+          <circle cx="8" cy="8" r="7" fill="var(--good)" />
+          <path d="M4.8 8.2l2.1 2.1 4.3-4.4" stroke="#fff" strokeWidth="1.8" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+        Delivered{row.deliveredOn ? ` ${row.deliveredOn}` : ""}
+      </span>
+    );
+  return (
+    <span className="inline-flex items-center gap-1.5 text-[13px] text-ink-2">
+      <span className="h-2 w-2 rounded-full bg-axis" aria-hidden />
+      {{ cancelled: "Cancelled", ignored: "Ignored", hidden: "Hidden in sheet" }[row.state]}
+    </span>
+  );
+}
+
+export function SampleTable({ rows, steps, brands, initialBrand = "" }: { rows: SampleRow[]; steps: string[]; brands: string[]; initialBrand?: string }) {
+  const [view, setView] = useState<(typeof VIEWS)[number]["key"]>("open");
+  const [brand, setBrand] = useState(brands.includes(initialBrand) ? initialBrand : "");
+  const [q, setQ] = useState("");
+  const [limit, setLimit] = useState(60);
+
+  const counts = useMemo(
+    () => Object.fromEntries(VIEWS.map((v) => [v.key, rows.filter((r) => (!brand || r.brand === brand) && v.match(r)).length])),
+    [rows, brand],
+  );
+  const needle = q.trim().toLowerCase();
+  const shown = rows.filter(
+    (r) =>
+      VIEWS.find((v) => v.key === view)!.match(r) &&
+      (!brand || r.brand === brand) &&
+      (!needle || `${r.sku} ${r.vendorSku} ${r.collection} ${r.product} ${r.stones} ${r.updates}`.toLowerCase().includes(needle)),
+  );
+
+  return (
+    <div>
+      <div className="flex flex-wrap items-center gap-2 px-5 pb-4 md:px-6">
+        <div className="flex flex-wrap gap-1 rounded-xl border border-border bg-surface-2 p-1">
+          {VIEWS.map((v) => (
+            <button
+              key={v.key}
+              type="button"
+              onClick={() => {
+                setView(v.key);
+                setLimit(60);
+              }}
+              aria-pressed={view === v.key}
+              className={`rounded-lg px-3 py-1.5 text-[13px] font-medium transition-colors ${
+                view === v.key ? "bg-surface text-ink shadow-card" : "text-ink-2 hover:text-ink"
+              }`}
+            >
+              {v.label} <span className="tnum text-ink-3">{counts[v.key]}</span>
+            </button>
+          ))}
+        </div>
+        <select className="input max-w-[180px]" value={brand} onChange={(e) => setBrand(e.target.value)} aria-label="Brand">
+          <option value="">All brands</option>
+          {brands.map((b) => (
+            <option key={b}>{b}</option>
+          ))}
+        </select>
+        <input className="input max-w-[240px]" placeholder="Search SKU, stone, note…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search samples" />
+      </div>
+
+      {shown.length ? (
+        <div className="overflow-x-auto">
+          <table className="table">
+            <thead>
+              <tr>
+                <th className="w-12" aria-label="Photo" />
+                <th>Sample</th>
+                <th>Brand</th>
+                <th>Product</th>
+                <th>Stones</th>
+                <th>Progress</th>
+                <th>Status</th>
+                <th>Changes asked</th>
+              </tr>
+            </thead>
+            <tbody>
+              {shown.slice(0, limit).map((r) => (
+                <tr key={r.key}>
+                  <td>
+                    <Thumb url={r.photo} alt={r.sku} />
+                  </td>
+                  <td className="whitespace-nowrap">
+                    <div className="font-medium">{r.sku || "–"}</div>
+                    {r.vendorSku && <div className="text-[12px] text-ink-3">{r.vendorSku}</div>}
+                  </td>
+                  <td className="whitespace-nowrap">
+                    <div>{r.brand}</div>
+                    {r.collection && <div className="text-[12px] text-ink-3">{r.collection}</div>}
+                  </td>
+                  <td className="min-w-[150px] max-w-[260px]">
+                    <div>{r.product}</div>
+                    <div className="line-clamp-2 text-[12px] text-ink-3" title={r.size || undefined}>
+                      {[r.metal, r.plating && `${r.plating} plating`, r.size].filter(Boolean).join(" · ")}
+                    </div>
+                  </td>
+                  <td className="min-w-[140px] max-w-[220px] text-[13px] text-ink-2">
+                    <div className="line-clamp-3">{r.stones || "–"}</div>
+                  </td>
+                  <td>
+                    <Track row={r} steps={steps} />
+                  </td>
+                  <td className="whitespace-nowrap">
+                    <StateCell row={r} />
+                  </td>
+                  <td className="min-w-[140px] max-w-[240px] text-[13px] text-ink-2">
+                    <div className="line-clamp-3" title={r.updates || undefined}>
+                      {r.updates}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <p className="px-6 pb-6 text-sm text-ink-2">No samples match.</p>
+      )}
+      {shown.length > limit && (
+        <div className="border-t border-line px-6 py-3 text-center">
+          <button type="button" className="btn btn-sm" onClick={() => setLimit((l) => l + 120)}>
+            Show more ({shown.length - limit} left)
+          </button>
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-4 border-t border-line px-6 py-3 text-[12px] text-ink-3">
+        <span>Steps: {steps.join(" → ")}</span>
+        {[
+          ["d", "Done"],
+          ["w", "Being worked on"],
+          ["t", "To do"],
+          ["s", "Not needed"],
+        ].map(([c, l]) => (
+          <span key={c} className="inline-flex items-center gap-1.5">
+            <span className="h-[7px] w-[9px] rounded-[2px]" style={{ background: STEP_FILL[c], outline: c === "s" ? "1px dashed var(--axis)" : undefined, outlineOffset: -1 }} />
+            {l}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}

@@ -16,6 +16,7 @@ export default async function ProductionPage() {
   return (
     <>
       <PageHeader
+        eyebrow="Manage"
         title="Production"
         badge={<SourceBadge kind={db.meta.sample.orders ? "sample" : "yours"} />}
         subtitle="The 10 manufacturing stages, from design to dispatch. Pieces here now come from open orders at each stage; set each stage's weekly capacity to see where work is piling up."

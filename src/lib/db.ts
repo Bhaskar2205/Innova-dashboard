@@ -3,7 +3,7 @@ import { promises as fs } from "fs";
 import os from "os";
 import path from "path";
 import { connection } from "next/server";
-import { createSeed } from "./seed";
+import { createSeed, envSources } from "./seed";
 import type { DB } from "./types";
 
 /**
@@ -76,13 +76,26 @@ async function writeFile(db: DB) {
 
 let writeChain: Promise<unknown> = Promise.resolve();
 
+/**
+ * Sheets added to the environment after the data was first created (for example
+ * SHEET_SAMPLING) are linked automatically, unless they were removed on Data & setup.
+ */
+function withNewSheets(db: DB): DB {
+  const removed = new Set(db.meta.removedSources ?? []);
+  for (const src of envSources()) {
+    if (removed.has(src.id) || db.sources.some((s) => s.id === src.id || (s.kind === src.kind && s.spreadsheetId === src.spreadsheetId))) continue;
+    db.sources.push(src);
+  }
+  return db;
+}
+
 async function readRaw(): Promise<DB> {
   if (storageMode() === "database") {
     const value = await redis(["GET", KV_KEY]);
-    if (typeof value === "string" && value) return JSON.parse(value) as DB;
+    if (typeof value === "string" && value) return withNewSheets(JSON.parse(value) as DB);
   } else {
     try {
-      return JSON.parse(await fs.readFile(dbFile(), "utf8")) as DB;
+      return withNewSheets(JSON.parse(await fs.readFile(dbFile(), "utf8")) as DB);
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
     }

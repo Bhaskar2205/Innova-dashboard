@@ -1,6 +1,6 @@
-# Innov Creation · Production dashboard
+# Innov Creaton · Production dashboard
 
-A Next.js dashboard for Innov Creation (jewellery manufacturing, Jaipur), built from the
+A Next.js dashboard for Innov Creaton (jewellery manufacturing, Jaipur), built from the
 "Innov Creation chat history" (3 to 9 Dec 2026). It brings the Google Sheets you already
 keep into one place and lets you manage orders, production, stones, quality checks and
 follow-up calls.
@@ -24,6 +24,7 @@ For everyday use on the office computer, `npm run build && npm start` is faster.
 | Page | Data | What you can do |
 | --- | --- | --- |
 | Overview | Mixed | Headline figures, weekly output, job workers, stage load, late orders, open items |
+| Sampling | Live: Google Sheets | Samples in progress per brand and step, ready to ship, delivered each month, stones needed, and the sheet's other tabs |
 | Silver batches | Live: Google Sheets | Pick a batch tab: progress through the 13 steps, weights and loss, findings needed, SKU list with photos |
 | Brass batches | Live: Google Sheets | The same, counting only rows marked BRASS |
 | Job workers | Live: Google Sheets | Totals, one tab per job worker, payment due incl. old balance, every line with photos, "Add call" |
@@ -62,14 +63,20 @@ clear the samples.
 - Payment due is the sheet's own TOTAL row, so it includes each job worker's old balance.
 - "Still with job workers" is the net of the sheet's *Pending To Receive* column.
 - Photos come from Google's Excel export, which keeps pictures pasted into cells. Each
-  photo is matched to its row's SKU (batch tabs) or Sr number (job-work tab).
+  photo is matched to its row's SKU (batch tabs) or Sr number (job-work tab). The
+  sampling sheet is skipped: its Excel export is over 500 MB.
+- Sampling: a sample is *delivered* when DELIVERY says DELIVERED; *cancelled*, *ignored* or
+  *hidden* for CANCEL, IGNORE or HIDE; otherwise it is *ready to ship* when every step
+  column (CAD … ENAMEL) says READY or NA, and *in progress* until then. A name in a step
+  column (a designer or vendor) means that step is being worked on. Delivery dates
+  without a year are taken as the latest such date up to today.
 
 ## Put it online
 
 These steps are for Vercel.
 
 1. **Import the project from GitHub.** Under **Settings → Environment Variables**, add the
-   four `SHEET_` links from your `.env.local`.
+   five `SHEET_` links from your `.env.local` (job work, two silver sheets, brass, sampling).
 2. **Set a password.** Add `DASHBOARD_PASSWORD` with a password of your choice.
    Everyone then signs in once per device, for 30 days. Changing the password signs
    everyone out. Online, the dashboard stays locked until this is set, because its pages

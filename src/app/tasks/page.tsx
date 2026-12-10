@@ -44,6 +44,7 @@ export default async function TasksPage({ searchParams }: PageProps<"/tasks">) {
   return (
     <>
       <PageHeader
+        eyebrow="Manage"
         title="Follow-up calls"
         badge={<SourceBadge kind={db.meta.sample.tasks ? "sample" : "yours"} />}
         subtitle="Who to call about which job. Download the list for your Bolna AI calling agent, then upload Bolna's report to bring everyone's answers back here."

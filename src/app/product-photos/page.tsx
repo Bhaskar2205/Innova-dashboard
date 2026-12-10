@@ -33,6 +33,7 @@ export default async function ProductPhotosPage() {
   return (
     <>
       <PageHeader
+        eyebrow="Live from Google Sheets"
         title="Product photos"
         badge={<SourceBadge kind="live" />}
         subtitle="Photos from the IMAGE column of your linked sheets, matched to each SKU and job-work line. Sync again after adding new SKUs."

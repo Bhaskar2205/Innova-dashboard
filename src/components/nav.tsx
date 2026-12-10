@@ -3,29 +3,33 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { logout } from "@/app/login/actions";
+import { BrandMark, Icon } from "./icons";
 
-const groups: { title: string; items: { href: string; label: string; live?: boolean }[] }[] = [
-  { title: "", items: [{ href: "/", label: "Overview" }] },
+type Item = { href: string; label: string; icon: string; live?: boolean };
+
+const groups: { title: string; items: Item[] }[] = [
+  { title: "", items: [{ href: "/", label: "Overview", icon: "overview" }] },
   {
     title: "Live from Google Sheets",
     items: [
-      { href: "/silver", label: "Silver batches", live: true },
-      { href: "/brass", label: "Brass batches", live: true },
-      { href: "/job-workers", label: "Job workers", live: true },
-      { href: "/product-photos", label: "Product photos", live: true },
+      { href: "/sampling", label: "Sampling", icon: "sampling", live: true },
+      { href: "/silver", label: "Silver batches", icon: "silver", live: true },
+      { href: "/brass", label: "Brass batches", icon: "brass", live: true },
+      { href: "/job-workers", label: "Job workers", icon: "workers", live: true },
+      { href: "/product-photos", label: "Product photos", icon: "photos", live: true },
     ],
   },
   {
     title: "Manage",
     items: [
-      { href: "/orders", label: "Orders" },
-      { href: "/production", label: "Production" },
-      { href: "/stones", label: "Stones" },
-      { href: "/quality", label: "Quality" },
-      { href: "/tasks", label: "Follow-up calls" },
+      { href: "/orders", label: "Orders", icon: "orders" },
+      { href: "/production", label: "Production", icon: "production" },
+      { href: "/stones", label: "Stones", icon: "stones" },
+      { href: "/quality", label: "Quality", icon: "quality" },
+      { href: "/tasks", label: "Follow-up calls", icon: "calls" },
     ],
   },
-  { title: "Setup", items: [{ href: "/setup", label: "Data & setup" }] },
+  { title: "Setup", items: [{ href: "/setup", label: "Data & setup", icon: "setup" }] },
 ];
 
 export function Nav({ signOut }: { signOut: boolean }) {
@@ -34,40 +38,59 @@ export function Nav({ signOut }: { signOut: boolean }) {
   const isActive = (href: string) => (href === "/" ? pathname === "/" : pathname.startsWith(href));
 
   return (
-    <aside className="border-b border-line bg-surface md:sticky md:top-0 md:h-screen md:w-60 md:shrink-0 md:border-b-0 md:border-r">
-      <div className="flex items-center gap-2.5 px-5 py-4 md:py-5">
-        <div className="grid h-8 w-8 place-items-center rounded-lg bg-accent-soft text-[13px] font-bold text-accent">IC</div>
+    <aside className="bg-side text-side-ink md:sticky md:top-0 md:flex md:h-screen md:w-64 md:shrink-0 md:flex-col">
+      <div className="flex items-center gap-3 px-5 py-4 md:px-6 md:pb-6 md:pt-7">
+        <BrandMark />
         <div className="leading-tight">
-          <div className="text-[15px] font-semibold">Innov Creation</div>
-          <div className="text-xs text-ink-3">Production dashboard</div>
+          <div className="font-display text-[17px] font-semibold text-white">Innov Creaton</div>
+          <div className="text-[11.5px] tracking-wide text-side-ink-2">Jaipur · Production</div>
         </div>
       </div>
-      <nav className="flex gap-1 overflow-x-auto px-3 pb-3 md:flex-col md:gap-0 md:overflow-visible md:pb-6">
+      <nav className="flex gap-1 overflow-x-auto px-3 pb-3 md:flex-1 md:flex-col md:gap-0 md:overflow-y-auto md:px-4 md:pb-4">
         {groups.map((g) => (
-          <div key={g.title || "home"} className="flex gap-1 md:mb-3 md:flex-col md:gap-0.5">
-            {g.title && <div className="hidden px-2 pb-1 pt-2 text-[11px] font-medium uppercase tracking-wide text-ink-3 md:block">{g.title}</div>}
-            {g.items.map((it) => (
-              <Link
-                key={it.href}
-                href={it.href}
-                className={`flex items-center justify-between whitespace-nowrap rounded-md px-2.5 py-1.5 text-sm ${
-                  isActive(it.href) ? "bg-surface-2 font-medium text-ink" : "text-ink-2 hover:bg-surface-2 hover:text-ink"
-                }`}
-              >
-                {it.label}
-                {it.live && <span className="ml-2 h-1.5 w-1.5 rounded-full bg-good" aria-label="live" />}
-              </Link>
-            ))}
+          <div key={g.title || "home"} className="flex gap-1 md:mb-4 md:flex-col md:gap-0.5">
+            {g.title && (
+              <div className="hidden px-3 pb-1.5 pt-1 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-side-ink-2/80 md:block">{g.title}</div>
+            )}
+            {g.items.map((it) => {
+              const active = isActive(it.href);
+              return (
+                <Link
+                  key={it.href}
+                  href={it.href}
+                  aria-current={active ? "page" : undefined}
+                  className={`group relative flex items-center gap-3 whitespace-nowrap rounded-lg px-3 py-2 text-[13.5px] transition-colors ${
+                    active ? "bg-side-2 font-medium text-white" : "text-side-ink-2 hover:bg-side-2/60 hover:text-side-ink"
+                  }`}
+                >
+                  {active && <span className="absolute inset-y-1.5 left-0 hidden w-[3px] rounded-full bg-gold md:block" aria-hidden />}
+                  <Icon name={it.icon} className={active ? "text-gold" : "text-side-ink-2 group-hover:text-side-ink"} />
+                  <span className="flex-1">{it.label}</span>
+                  {it.live && <span className="ml-1 h-1.5 w-1.5 rounded-full bg-good shadow-[0_0_0_3px_rgba(10,172,35,0.18)]" aria-label="live" />}
+                </Link>
+              );
+            })}
           </div>
         ))}
-        {signOut && (
-          <form action={logout} className="md:mt-auto">
-            <button type="submit" className="whitespace-nowrap rounded-md px-2.5 py-1.5 text-left text-sm text-ink-2 hover:bg-surface-2 hover:text-ink md:w-full">
-              Sign out
-            </button>
-          </form>
-        )}
       </nav>
+      {signOut && (
+        <form action={logout} className="hidden border-t border-side-line px-4 py-3 md:block">
+          <button
+            type="submit"
+            className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-[13.5px] text-side-ink-2 transition-colors hover:bg-side-2/60 hover:text-side-ink"
+          >
+            <Icon name="logout" />
+            Sign out
+          </button>
+        </form>
+      )}
+      {signOut && (
+        <form action={logout} className="px-3 pb-3 md:hidden">
+          <button type="submit" className="rounded-lg px-3 py-1.5 text-[13px] text-side-ink-2 hover:text-side-ink">
+            Sign out
+          </button>
+        </form>
+      )}
     </aside>
   );
 }

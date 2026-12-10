@@ -133,7 +133,8 @@ export async function syncPhotos(db: DB): Promise<{ photos: number; skus: number
   const written = new Set<string>();
 
   const bySheet = new Map<string, Source[]>();
-  for (const s of db.sources) bySheet.set(s.spreadsheetId, [...(bySheet.get(s.spreadsheetId) ?? []), s]);
+  // The sampling sheet's Excel export is over 500 MB, too big to download for pictures.
+  for (const s of db.sources.filter((x) => x.kind !== "sampling")) bySheet.set(s.spreadsheetId, [...(bySheet.get(s.spreadsheetId) ?? []), s]);
 
   for (const [spreadsheetId, sources] of bySheet) {
     const label = sources[0].label;

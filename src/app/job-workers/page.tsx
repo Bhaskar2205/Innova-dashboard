@@ -16,6 +16,7 @@ export default async function JobWorkersPage({ searchParams }: PageProps<"/job-w
 
   const header = (
     <PageHeader
+      eyebrow="Live from Google Sheets"
       title="Job workers"
       badge={<SourceBadge kind="live" />}
       subtitle="Outside job work from the BRASS JOB-WORK tab: pieces issued, received back, rejected and still out, and what each job worker is owed."

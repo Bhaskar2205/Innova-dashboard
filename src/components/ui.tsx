@@ -1,28 +1,43 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { Icon } from "./icons";
 
 export function PageHeader({
   title,
   subtitle,
   badge,
   actions,
+  eyebrow,
 }: {
   title: string;
   subtitle?: ReactNode;
   badge?: ReactNode;
   actions?: ReactNode;
+  eyebrow?: ReactNode;
 }) {
   return (
-    <header className="mb-6 flex flex-wrap items-end justify-between gap-3">
+    <header className="mb-7 flex flex-wrap items-end justify-between gap-4">
       <div className="min-w-0">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
+        {eyebrow && <div className="mb-1.5 text-[11.5px] font-semibold uppercase tracking-[0.12em] text-accent">{eyebrow}</div>}
+        <div className="flex flex-wrap items-center gap-3">
+          <h1 className="font-display text-[28px] font-semibold leading-tight md:text-[32px]">{title}</h1>
           {badge}
         </div>
-        {subtitle && <p className="mt-1 max-w-3xl text-sm text-ink-2">{subtitle}</p>}
+        {subtitle && <p className="mt-1.5 max-w-3xl text-[14px] leading-relaxed text-ink-2">{subtitle}</p>}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
     </header>
+  );
+}
+
+/** A small heading between groups of tiles or cards. */
+export function SectionTitle({ children, aside }: { children: ReactNode; aside?: ReactNode }) {
+  return (
+    <div className="mb-3 mt-8 flex items-center gap-3 first:mt-0">
+      <h2 className="text-[12px] font-semibold uppercase tracking-[0.1em] text-ink-3">{children}</h2>
+      <div className="h-px flex-1 bg-line" />
+      {aside}
+    </div>
   );
 }
 
@@ -33,7 +48,7 @@ export function SourceBadge({ kind }: { kind: "live" | "sample" | "yours" }) {
     yours: { dot: "bg-series-1", text: "Your data" },
   }[kind];
   return (
-    <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface px-2.5 py-0.5 text-xs text-ink-2">
+    <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface px-2.5 py-1 text-[11.5px] font-medium text-ink-2">
       <span className={`h-1.5 w-1.5 rounded-full ${map.dot}`} aria-hidden />
       {map.text}
     </span>
@@ -47,6 +62,7 @@ export function Card({
   children,
   className = "",
   pad = true,
+  id,
 }: {
   title?: ReactNode;
   subtitle?: ReactNode;
@@ -54,19 +70,20 @@ export function Card({
   children: ReactNode;
   className?: string;
   pad?: boolean;
+  id?: string;
 }) {
   return (
-    <section className={`rounded-xl border border-border bg-surface ${className}`}>
+    <section id={id} className={`rounded-2xl border border-border bg-surface shadow-card ${className}`}>
       {(title || actions) && (
-        <div className="flex flex-wrap items-start justify-between gap-2 px-5 pt-4">
-          <div>
-            {title && <h2 className="text-[15px] font-semibold">{title}</h2>}
+        <div className="flex items-start justify-between gap-3 px-5 pt-5 md:px-6">
+          <div className="min-w-0 flex-1">
+            {title && <h2 className="text-[15.5px] font-semibold">{title}</h2>}
             {subtitle && <p className="mt-0.5 text-[13px] text-ink-2">{subtitle}</p>}
           </div>
-          {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+          {actions && <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">{actions}</div>}
         </div>
       )}
-      <div className={pad ? "p-5" : "pt-3"}>{children}</div>
+      <div className={pad ? "p-5 md:px-6" : "pt-3"}>{children}</div>
     </section>
   );
 }
@@ -77,28 +94,37 @@ export function StatTile({
   note,
   href,
   tone,
+  icon,
 }: {
   label: string;
   value: ReactNode;
   note?: ReactNode;
   href?: string;
   tone?: "critical" | "warning" | "good";
+  icon?: string;
 }) {
   const body = (
     <>
-      <div className="text-[13px] text-ink-2">{label}</div>
-      <div className="mt-1 text-[21px] font-semibold leading-tight tracking-tight sm:text-[26px]">{value}</div>
+      <div className="flex items-start justify-between gap-2">
+        <div className="text-[13px] font-medium text-ink-2">{label}</div>
+        {icon && (
+          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-accent-soft text-accent">
+            <Icon name={icon} size={16} />
+          </span>
+        )}
+      </div>
+      <div className="tnum mt-1.5 text-[22px] font-semibold leading-tight tracking-tight sm:text-[28px]">{value}</div>
       {note && (
-        <div className="mt-1 flex items-center gap-1.5 text-[13px] text-ink-2">
+        <div className="mt-1.5 flex items-center gap-1.5 text-[12.5px] text-ink-2">
           {tone && <StatusIcon tone={tone} />}
           <span>{note}</span>
         </div>
       )}
     </>
   );
-  const cls = "block rounded-xl border border-border bg-surface px-4 py-3.5";
+  const cls = "block rounded-2xl border border-border bg-surface px-4 py-4 shadow-card sm:px-5";
   return href ? (
-    <Link href={href} className={`${cls} hover:bg-surface-2`}>
+    <Link href={href} className={`${cls} transition-[box-shadow,transform] duration-150 hover:-translate-y-px hover:shadow-lift`}>
       {body}
     </Link>
   ) : (
@@ -153,12 +179,12 @@ export function Meter({ value, max, label }: { value: number; max: number; label
 }
 
 export function Empty({ children }: { children: ReactNode }) {
-  return <div className="rounded-lg border border-dashed border-border px-4 py-8 text-center text-sm text-ink-2">{children}</div>;
+  return <div className="rounded-2xl border border-dashed border-border bg-surface/60 px-4 py-10 text-center text-sm text-ink-2">{children}</div>;
 }
 
 export function ErrorBox({ title, message }: { title: string; message: string }) {
   return (
-    <div className="flex gap-3 rounded-xl border border-border bg-surface p-5">
+    <div className="flex gap-3 rounded-2xl border border-border bg-surface p-5 shadow-card">
       <StatusIcon tone="critical" />
       <div>
         <div className="font-medium">{title}</div>
@@ -206,14 +232,15 @@ export function BarList({
 
 export function Tabs({ items }: { items: { href: string; label: ReactNode; active: boolean }[] }) {
   return (
-    <div className="mb-5 flex flex-wrap gap-1.5">
+    <div className="mb-6 flex flex-wrap gap-1.5">
       {items.map((t) => (
         <Link
           key={t.href}
           href={t.href}
           scroll={false}
-          className={`rounded-full border px-3 py-1 text-sm ${
-            t.active ? "border-ink bg-ink text-surface" : "border-border bg-surface text-ink-2 hover:text-ink"
+          aria-current={t.active ? "page" : undefined}
+          className={`rounded-full border px-3.5 py-1.5 text-[13px] font-medium transition-colors ${
+            t.active ? "border-ink bg-ink text-surface shadow-card" : "border-border bg-surface text-ink-2 hover:border-axis hover:text-ink"
           }`}
         >
           {t.label}

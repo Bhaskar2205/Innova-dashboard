@@ -18,6 +18,7 @@ export default async function StonesPage() {
   return (
     <>
       <PageHeader
+        eyebrow="Manage"
         title="Stones"
         badge={<SourceBadge kind={db.meta.sample.stones ? "sample" : "yours"} />}
         subtitle="Stone stock against what open orders still need. “Needed” counts orders that haven't passed stone setting: pieces × stones per piece."

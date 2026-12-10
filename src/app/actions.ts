@@ -378,29 +378,35 @@ export async function addSource(fd: FormData): Promise<Result> {
   const spreadsheetId = spreadsheetIdFromUrl(str(fd, "url", 300));
   const kind = str(fd, "kind") as SourceKind;
   if (!spreadsheetId) return { error: "Paste a Google Sheets link (https://docs.google.com/spreadsheets/d/...)." };
-  if (!["silver", "brass", "jobwork"].includes(kind)) return { error: "Choose what the sheet is for." };
+  if (!["silver", "brass", "jobwork", "sampling"].includes(kind)) return { error: "Choose what the sheet is for." };
   let title = "";
+  let found: { gid: string; name: string }[] = [];
   try {
-    title = (await discoverTabs(spreadsheetId)).title;
+    ({ title, tabs: found } = await discoverTabs(spreadsheetId));
   } catch (e) {
     return { error: e instanceof Error ? e.message : String(e) };
   }
   const exists = await updateDb((db) => {
     if (db.sources.some((s) => s.spreadsheetId === spreadsheetId && s.kind === kind)) return true;
-    if (kind === "jobwork") db.sources = db.sources.filter((s) => s.kind !== "jobwork");
+    if (kind === "jobwork" || kind === "sampling") {
+      const replaced = db.sources.filter((s) => s.kind === kind).map((s) => s.id);
+      db.sources = db.sources.filter((s) => s.kind !== kind);
+      db.meta.removedSources = [...new Set([...(db.meta.removedSources ?? []), ...replaced])];
+    }
     db.sources.push({
       id: newId("src"),
       label: str(fd, "label", 100) || title || "Google Sheet",
       kind,
       spreadsheetId,
-      tabs: kind === "jobwork" ? [{ gid: "0", name: "First tab" }] : [],
+      tabs: kind === "jobwork" ? [{ gid: "0", name: "First tab" }] : kind === "sampling" ? found : [],
       metalFilter: kind === "brass" ? "BRASS" : undefined,
     });
     return false;
   });
   if (exists) return { error: "That sheet is already linked for this purpose." };
   done();
-  return { message: kind === "jobwork" ? "Linked. Pick the job-work tab below." : "Linked. Now tick the batch tabs to show." };
+  const next = { jobwork: "Pick the job-work tab below.", sampling: "Every tab is shown on Sampling; untick any you don't need.", silver: "Now tick the batch tabs to show.", brass: "Now tick the batch tabs to show." }[kind];
+  return { message: `Linked. ${next}` };
 }
 
 export async function setSourceTabs(sourceId: string, fd: FormData): Promise<Result> {
@@ -422,6 +428,8 @@ export async function deleteSource(id: string): Promise<Result> {
   await requireSignIn();
   await updateDb((db) => {
     db.sources = db.sources.filter((s) => s.id !== id);
+    // Built-in links would otherwise come back from the environment on the next read.
+    db.meta.removedSources = [...new Set([...(db.meta.removedSources ?? []), id])];
   });
   done();
 }

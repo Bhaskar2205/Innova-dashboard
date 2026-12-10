@@ -46,6 +46,7 @@ export default async function OrdersPage({ searchParams }: PageProps<"/orders">)
   return (
     <>
       <PageHeader
+        eyebrow="Manage"
         title="Orders"
         badge={<SourceBadge kind={db.meta.sample.orders ? "sample" : "yours"} />}
         subtitle="Every client order with its current production stage. Use “Next stage” as work moves along; it feeds the stage load on Production and the stone needs on Stones."

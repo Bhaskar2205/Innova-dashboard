@@ -88,7 +88,7 @@ export type OpenItem = {
 
 export type SheetTab = { gid: string; name: string };
 
-export type SourceKind = "jobwork" | "silver" | "brass";
+export type SourceKind = "jobwork" | "silver" | "brass" | "sampling";
 
 export type Source = {
   id: string;
@@ -117,5 +117,7 @@ export type DB = {
   meta: {
     createdAt: string;
     sample: Record<SampleCollection, boolean>;
+    /** Built-in sheet links the user removed on Data & setup, so they are not added back. */
+    removedSources?: string[];
   };
 };

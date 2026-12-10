@@ -18,6 +18,7 @@ export default async function QualityPage() {
   return (
     <>
       <PageHeader
+        eyebrow="Manage"
         title="Quality"
         badge={<SourceBadge kind={db.meta.sample.qc ? "sample" : "yours"} />}
         subtitle="Log QC rejects as they happen, with the cause and the stage that caused them. The chart adds up the last four weeks."

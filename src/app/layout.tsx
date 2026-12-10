@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { Fraunces, Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
 import { Nav } from "@/components/nav";
 import { StatusIcon } from "@/components/ui";
@@ -6,20 +7,23 @@ import { passwordEnabled } from "@/lib/auth";
 import { storageMode } from "@/lib/db";
 
 export const metadata: Metadata = {
-  title: "Innov Creation · Production dashboard",
-  description: "Manage orders, production, job work, stones, quality and follow-up calls for Innov Creation.",
+  title: "Innov Creaton · Production dashboard",
+  description: "Manage orders, production, job work, stones, quality and follow-up calls for Innov Creaton.",
 };
+
+const jakarta = Plus_Jakarta_Sans({ subsets: ["latin"], variable: "--font-jakarta", display: "swap" });
+const fraunces = Fraunces({ subsets: ["latin"], variable: "--font-fraunces", axes: ["opsz"], display: "swap" });
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" className="h-full antialiased">
+    <html lang="en" className={`h-full antialiased ${jakarta.variable} ${fraunces.variable}`}>
       <body className="min-h-full">
         <div className="flex min-h-screen flex-col md:flex-row">
           <Nav signOut={passwordEnabled()} />
-          <main className="min-w-0 flex-1 px-4 py-6 md:px-8 md:py-8">
+          <main className="min-w-0 flex-1 px-4 py-6 md:px-10 md:py-9">
             <div className="mx-auto max-w-[1280px]">
               {storageMode() === "temporary" && (
-                <div role="status" className="mb-5 flex gap-2.5 rounded-lg border border-border bg-surface px-4 py-3 text-sm">
+                <div role="status" className="mb-6 flex gap-2.5 rounded-xl border border-border bg-surface px-4 py-3 text-sm shadow-card">
                   <span className="mt-0.5">
                     <StatusIcon tone="warning" />
                   </span>

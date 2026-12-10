@@ -21,6 +21,7 @@ const SHEETS = {
   attribute: sheetId(process.env.SHEET_SILVER_ATTRIBUTE),
   silverOrder: sheetId(process.env.SHEET_SILVER_ORDER),
   brass: sheetId(process.env.SHEET_BRASS),
+  sampling: sheetId(process.env.SHEET_SAMPLING),
 };
 
 const defaultSources: Source[] = [
@@ -68,7 +69,27 @@ const defaultSources: Source[] = [
       { gid: "815130224", name: "FNB" },
     ],
   },
+  {
+    id: "sampling",
+    label: "Innov Creaton sampling sheet",
+    kind: "sampling",
+    spreadsheetId: SHEETS.sampling,
+    tabs: [
+      { gid: "0", name: "INNOV SAMPLING" },
+      { gid: "1958387927", name: "STONE Summary" },
+      { gid: "768503335", name: "STONE DETAILS" },
+      { gid: "1870795986", name: "LUCRUM SAMPLING" },
+      { gid: "328337732", name: "SHAYA NEW SAMPLING (DAINTY JEWELLERY)" },
+      { gid: "502924097", name: "SAMPLING PRINT" },
+      { gid: "961270514", name: "AT STONES WITH ZODIACS" },
+    ],
+  },
 ];
+
+/** Built-in sheets whose link is set in the environment (.env.local or Vercel). */
+export function envSources(): Source[] {
+  return defaultSources.filter((src) => src.spreadsheetId).map((src) => structuredClone(src));
+}
 
 const openItemTexts = [
   "Confirm the outside-orders link: the linked sheet is a copy (\"Copy of NEW MASTER Outside orders Status\"). If the team works in the original, link that one on the Data & setup page",
@@ -95,7 +116,7 @@ export function createSeed(): DB {
     qc: seed.qc,
     tasks: seed.tasks.map((t) => ({ ...t, status: "Pending" as const })),
     openItems,
-    sources: defaultSources.filter((src) => src.spreadsheetId),
+    sources: envSources(),
     meta: {
       createdAt: now,
       sample: { orders: true, weekly: true, stones: true, qc: true, tasks: true },

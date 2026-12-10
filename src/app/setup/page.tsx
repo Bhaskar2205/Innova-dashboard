@@ -18,7 +18,7 @@ import {
   toggleOpenItem,
 } from "../actions";
 
-const KIND_LABEL = { jobwork: "Job workers page", silver: "Silver batches page", brass: "Brass batches page" } as const;
+const KIND_LABEL = { jobwork: "Job workers page", silver: "Silver batches page", brass: "Brass batches page", sampling: "Sampling page" } as const;
 
 const COLLECTION_INFO: Record<SampleCollection, { label: string; columns: string; page: string }> = {
   orders: {
@@ -48,6 +48,7 @@ export default async function SetupPage() {
   return (
     <>
       <PageHeader
+        eyebrow="Setup"
         title="Data & setup"
         subtitle="Which Google Sheets feed the live pages, your own records (import, export, clear the samples), and the open items from the chat history."
         actions={<ActionButton action={refreshSheets}>Refresh sheets</ActionButton>}
@@ -68,6 +69,7 @@ export default async function SetupPage() {
                   { value: "silver", label: "Silver batches (order batch tabs)" },
                   { value: "brass", label: "Brass batches (order batch tabs)" },
                   { value: "jobwork", label: "Job workers (replaces the current job-work sheet)" },
+                  { value: "sampling", label: "Sampling (replaces the current sampling sheet)" },
                 ]}
               />
               <Field label="Name to show (optional)" name="label" span2 />
@@ -216,7 +218,13 @@ function SourceRow({ source: s, found }: { source: Source; found?: { title: stri
             trigger="Choose tabs"
             triggerClassName="btn btn-sm"
             title={`Tabs to show from ${s.label}`}
-            description={s.kind === "jobwork" ? "Pick the one job-work tab (BRASS JOB-WORK layout)." : "Tick each order batch tab to list in the batch dropdown. New tabs appear here as soon as they are added to the sheet."}
+            description={
+              s.kind === "jobwork"
+                ? "Pick the one job-work tab (BRASS JOB-WORK layout)."
+                : s.kind === "sampling"
+                  ? "Tick the tabs to show on the Sampling page. The INNOV SAMPLING tracker and the stone tabs get their own views; others show as tables."
+                  : "Tick each order batch tab to list in the batch dropdown. New tabs appear here as soon as they are added to the sheet."
+            }
             action={setSourceTabs.bind(null, s.id)}
           >
             <div className="space-y-1.5">

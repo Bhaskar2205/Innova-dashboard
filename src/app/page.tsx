@@ -1,17 +1,26 @@
 import Link from "next/link";
 import { getDb } from "@/lib/db";
-import { loadJobWork } from "@/lib/live";
+import { loadJobWork, loadSampling } from "@/lib/live";
+import { summarise } from "@/lib/sheets/sampling";
 import { isOpen, isOverdue, rejectionRate, stageLoad, stoneNeeds, weeklySorted } from "@/lib/derive";
 import { date, inr, inrShort, num, pct, todayIso } from "@/lib/format";
-import { BarList, Card, Meter, PageHeader, SourceBadge, StatTile, StatusPill } from "@/components/ui";
+import { BarList, Card, Meter, SectionTitle, SourceBadge, StatTile, StatusPill } from "@/components/ui";
+import { Icon } from "@/components/icons";
 import { LineChart } from "@/components/line-chart";
 import { ActionButton } from "@/components/client";
 import { refreshSheets, toggleOpenItem } from "./actions";
 
 export default async function Overview() {
   const db = await getDb();
-  const jw = await loadJobWork(db);
+  const [jw, sampling] = await Promise.all([loadJobWork(db), loadSampling(db)]);
   const today = todayIso();
+  const trackerTab = sampling?.tabs.find((t) => t.ok && t.tab.kind === "tracker");
+  const samples = trackerTab?.ok && trackerTab.tab.kind === "tracker" ? summarise(trackerTab.tab.data, today) : null;
+  const now = new Date();
+  const hour = Number(new Intl.DateTimeFormat("en-IN", { hour: "numeric", hourCycle: "h23", timeZone: "Asia/Kolkata" }).format(now));
+  const greeting = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
+  const longDate = new Intl.DateTimeFormat("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Kolkata" }).format(now);
+  const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
   const open = db.orders.filter(isOpen);
   const late = open.filter((o) => o.status === "Late" || isOverdue(o, today));
@@ -26,58 +35,87 @@ export default async function Overview() {
   const openItems = db.openItems.filter((i) => !i.done);
   const anySample = Object.values(db.meta.sample).some(Boolean);
 
+  const chips = [
+    samples && { href: "/sampling", icon: "sampling", text: `${num(samples.inProgress)} samples in progress` },
+    jw.ok && { href: "/job-workers", icon: "workers", text: `${num(jw.data.totals.pending)} pieces with job workers` },
+    { href: "/tasks", icon: "calls", text: `${pendingCalls.length} follow-up call${pendingCalls.length === 1 ? "" : "s"} pending` },
+    openItems.length > 0 && { href: "#open-items", icon: "check", text: `${openItems.length} open item${openItems.length === 1 ? "" : "s"}` },
+  ].filter(Boolean) as { href: string; icon: string; text: string }[];
+
   return (
     <>
-      <PageHeader
-        title="Overview"
-        subtitle={
-          <>
-            Innov Creation, Jaipur · {date(today)}.{" "}
-            {anySample && "Orders, production, stones and quality still hold the demo's sample figures until you replace them."}
-          </>
-        }
-        actions={<ActionButton action={refreshSheets}>Refresh sheets</ActionButton>}
-      />
+      <section className="hero relative mb-2 overflow-hidden rounded-3xl border border-border px-6 py-7 shadow-card md:px-9 md:py-9">
+        <svg className="pointer-events-none absolute -bottom-24 right-40 hidden h-[240px] w-[240px] text-gold opacity-[0.2] lg:block" viewBox="0 0 100 100" aria-hidden>
+          <path d="M28 22h44l14 19L50 86 14 41z" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />
+          <path d="M14 41h72M39 22l-6 19 17 45 17-45-6-19M33 41L50 22l17 19" fill="none" stroke="currentColor" strokeWidth="0.8" strokeLinejoin="round" />
+        </svg>
+        <div className="relative flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <div className="text-[12px] font-semibold uppercase tracking-[0.12em] text-accent">{longDate} · Jaipur</div>
+            <h1 className="font-display mt-2 text-[32px] font-semibold leading-tight md:text-[40px]">{greeting}</h1>
+            <p className="mt-1.5 max-w-xl text-[14.5px] text-ink-2">Here is where production, sampling and job work stand today.</p>
+          </div>
+          <ActionButton action={refreshSheets}>Refresh sheets</ActionButton>
+        </div>
+        <div className="relative mt-6 flex flex-wrap gap-2">
+          {chips.map((c) => (
+            <Link
+              key={c.href}
+              href={c.href}
+              className="inline-flex items-center gap-2 rounded-full border border-border bg-surface/80 px-3.5 py-1.5 text-[13px] font-medium backdrop-blur transition-colors hover:bg-surface"
+            >
+              <Icon name={c.icon} size={15} className="text-accent" />
+              {c.text}
+            </Link>
+          ))}
+        </div>
+      </section>
 
+      <SectionTitle>Live from your sheets</SectionTitle>
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        {jw.ok ? (
+        {samples ? (
           <>
+            <StatTile icon="sampling" label="Samples in progress" value={num(samples.inProgress)} note={`${num(samples.ready)} ready to ship`} href="/sampling" />
             <StatTile
-              label="Pieces with job workers"
-              value={num(jw.data.totals.pending)}
-              note={`${jw.data.vendors.length} job workers · live`}
-              href="/job-workers"
-            />
-            <StatTile
-              label="Payment due to job workers"
-              value={inr(jw.data.totals.due)}
-              note={`incl. ${inr(jw.data.totals.oldBalance)} old balance`}
-              href="/job-workers"
+              icon="truck"
+              label={`Samples delivered in ${MONTHS[Number(today.slice(5, 7)) - 1]}`}
+              value={num(samples.thisMonth)}
+              note={`${num(samples.delivered)} delivered in all`}
+              href="/sampling"
             />
           </>
         ) : (
-          <div className="col-span-2 rounded-xl border border-border bg-surface px-4 py-3.5 text-sm">
+          <div className="col-span-2 rounded-2xl border border-border bg-surface px-5 py-4 text-sm shadow-card">
+            <StatusPill tone="warning">Sampling sheet not linked</StatusPill>
+            <p className="mt-1 text-ink-2">Add SHEET_SAMPLING to the settings or link it on Data &amp; setup.</p>
+          </div>
+        )}
+        {jw.ok ? (
+          <>
+            <StatTile icon="workers" label="Pieces with job workers" value={num(jw.data.totals.pending)} note={`${jw.data.vendors.length} job workers`} href="/job-workers" />
+            <StatTile icon="rupee" label="Payment due to job workers" value={inr(jw.data.totals.due)} note={`incl. ${inr(jw.data.totals.oldBalance)} old balance`} href="/job-workers" />
+          </>
+        ) : (
+          <div className="col-span-2 rounded-2xl border border-border bg-surface px-5 py-4 text-sm shadow-card">
             <StatusPill tone="critical">Job-work sheet could not be read</StatusPill>
             <p className="mt-1 text-ink-2">{jw.error}</p>
           </div>
         )}
+      </div>
+
+      <SectionTitle aside={anySample ? <SourceBadge kind="sample" /> : <SourceBadge kind="yours" />}>Orders and production</SectionTitle>
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <StatTile icon="orders" label="Open orders" value={num(open.length)} note={`${num(open.reduce((a, o) => a + o.qty, 0))} pcs · ${inrShort(bookValue)}`} href="/orders" />
         <StatTile
-          label="Open orders"
-          value={num(open.length)}
-          note={`${num(open.reduce((a, o) => a + o.qty, 0))} pcs · ${inrShort(bookValue)}`}
-          href="/orders"
-        />
-        <StatTile
+          icon="alert"
           label="Late or at risk"
           value={`${late.length} late · ${atRisk.length} at risk`}
           note={late.length ? "needs attention" : "none late"}
           tone={late.length ? "critical" : "good"}
           href="/orders?status=attention"
         />
-      </div>
-
-      <div className="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatTile
+          icon="gauge"
           label="Busiest stage"
           value={busiest ? pct(busiest.ratio) : "–"}
           note={busiest ? `${busiest.stage.name} of weekly capacity` : "add capacities"}
@@ -85,30 +123,24 @@ export default async function Overview() {
           href="/production"
         />
         <StatTile
-          label="Dispatched last week"
-          value={lastWeek ? num(lastWeek.dispatched) : "–"}
-          note={lastWeek ? `week of ${date(lastWeek.weekStart, true)}` : "log weekly output"}
-          href="/production"
-        />
-        <StatTile
+          icon="quality"
           label="QC rejection, last 4 weeks"
           value={pct(rejectionRate(db), 1)}
           note={short.length ? `${short.length} stone${short.length > 1 ? "s" : ""} short for open orders` : "stone stock covers open orders"}
           tone={short.length ? "warning" : undefined}
           href={short.length ? "/stones" : "/quality"}
         />
-        <StatTile
-          label="Follow-up calls pending"
-          value={num(pendingCalls.length)}
-          note={`${openItems.length} open item${openItems.length === 1 ? "" : "s"} on setup`}
-          href="/tasks"
-        />
       </div>
+      {anySample && <p className="mt-2 text-[12.5px] text-ink-3">Orders, production, stones and quality still hold the demo&apos;s sample figures until you replace them on Data &amp; setup.</p>}
 
-      <div className="mt-5 grid gap-5 lg:grid-cols-[1.6fr_1fr]">
+      <div className="mt-8 grid gap-5 lg:grid-cols-[1.6fr_1fr]">
         <Card
           title="Weekly output"
-          subtitle="Pieces cast, passed QC and dispatched each week"
+          subtitle={
+            lastWeek
+              ? `Pieces cast, passed QC and dispatched each week · ${num(lastWeek.dispatched)} dispatched in the week of ${date(lastWeek.weekStart, true)}`
+              : "Pieces cast, passed QC and dispatched each week"
+          }
           actions={db.meta.sample.weekly ? <SourceBadge kind="sample" /> : <SourceBadge kind="yours" />}
         >
           {weekly.length ? (
@@ -128,11 +160,17 @@ export default async function Overview() {
           )}
         </Card>
 
-        <Card
-          title="Pieces pending with each job worker"
-          subtitle="Issued, not yet received back"
-          actions={<SourceBadge kind="live" />}
-        >
+        <Card title="Where samples are waiting" subtitle="Samples in progress, at their next step" actions={<Link className="btn btn-sm" href="/sampling">Open sampling</Link>}>
+          {samples ? (
+            <BarList rows={samples.waiting.filter((w) => w.count > 0).map((w) => ({ label: w.name, value: w.count, href: "/sampling" }))} />
+          ) : (
+            <p className="text-sm text-ink-2">Link the sampling sheet to see this.</p>
+          )}
+        </Card>
+      </div>
+
+      <div className="mt-5 grid gap-5 lg:grid-cols-[1fr_1.4fr]">
+        <Card title="Pieces pending with each job worker" subtitle="Issued, not yet received back" actions={<SourceBadge kind="live" />}>
           {jw.ok ? (
             <BarList
               rows={jw.data.vendors
@@ -144,26 +182,6 @@ export default async function Overview() {
             <p className="text-sm text-ink-2">{jw.error}</p>
           )}
         </Card>
-      </div>
-
-      <div className="mt-5 grid gap-5 lg:grid-cols-2">
-        <Card title="Stage load this week" subtitle="Pieces at each stage against weekly capacity" actions={<Link className="btn btn-sm" href="/production">Open production</Link>}>
-          <div className="space-y-2.5">
-            {load.map((l) => (
-              <div key={l.stage.no} className="grid grid-cols-[150px_1fr_112px] items-center gap-3 text-[13px]">
-                <span className="truncate text-ink-2">
-                  {l.stage.no}. {l.stage.name}
-                </span>
-                {l.stage.capacity ? <Meter value={l.pcs} max={l.stage.capacity} /> : <span className="text-xs text-ink-3">no capacity set</span>}
-                <span className="tnum whitespace-nowrap text-right">
-                  {num(l.pcs)}
-                  {l.ratio !== null && <span className="text-ink-3"> · {pct(l.ratio)}</span>}
-                </span>
-              </div>
-            ))}
-          </div>
-        </Card>
-
         <Card title="Late and at-risk orders" actions={<Link className="btn btn-sm" href="/orders">All orders</Link>} pad={false}>
           {late.length + atRisk.length ? (
             <div className="max-h-[360px] overflow-auto">
@@ -200,20 +218,39 @@ export default async function Overview() {
         </Card>
       </div>
 
-      {openItems.length > 0 && (
-        <Card className="mt-5" title="Open items" subtitle="Decisions and files still waiting, from the chat history" actions={<Link className="btn btn-sm" href="/setup">Manage</Link>}>
-          <ul className="space-y-2">
-            {openItems.map((it) => (
-              <li key={it.id} className="flex items-start gap-3 text-sm">
-                <ActionButton action={toggleOpenItem.bind(null, it.id)} className="btn btn-sm" title="Mark done">
-                  Done
-                </ActionButton>
-                <span className="pt-1">{it.text}</span>
-              </li>
+      <div className="mt-5 grid gap-5 lg:grid-cols-2">
+        <Card title="Stage load this week" subtitle="Pieces at each stage against weekly capacity" actions={<Link className="btn btn-sm" href="/production">Open production</Link>}>
+          <div className="space-y-2.5">
+            {load.map((l) => (
+              <div key={l.stage.no} className="grid grid-cols-[150px_1fr_112px] items-center gap-3 text-[13px]">
+                <span className="truncate text-ink-2">
+                  {l.stage.no}. {l.stage.name}
+                </span>
+                {l.stage.capacity ? <Meter value={l.pcs} max={l.stage.capacity} /> : <span className="text-xs text-ink-3">no capacity set</span>}
+                <span className="tnum whitespace-nowrap text-right">
+                  {num(l.pcs)}
+                  {l.ratio !== null && <span className="text-ink-3"> · {pct(l.ratio)}</span>}
+                </span>
+              </div>
             ))}
-          </ul>
+          </div>
         </Card>
-      )}
+
+        {openItems.length > 0 && (
+          <Card className="scroll-mt-6" id="open-items" title="Open items" subtitle="Decisions and files still waiting, from the chat history" actions={<Link className="btn btn-sm" href="/setup">Manage</Link>}>
+            <ul className="space-y-2">
+              {openItems.map((it) => (
+                <li key={it.id} className="flex items-start gap-3 text-sm">
+                  <ActionButton action={toggleOpenItem.bind(null, it.id)} className="btn btn-sm" title="Mark done">
+                    Done
+                  </ActionButton>
+                  <span className="pt-1">{it.text}</span>
+                </li>
+              ))}
+            </ul>
+          </Card>
+        )}
+      </div>
     </>
   );
 }

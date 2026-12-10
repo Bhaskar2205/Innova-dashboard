@@ -19,6 +19,7 @@ export async function BatchView({ kind, batchId }: { kind: "silver" | "brass"; b
 
   const header = (
     <PageHeader
+      eyebrow="Live from Google Sheets"
       title={title}
       badge={<SourceBadge kind="live" />}
       subtitle={

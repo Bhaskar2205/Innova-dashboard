@@ -2,6 +2,8 @@ import "server-only";
 import { fetchTabRows } from "./sheets/fetch";
 import { parseJobWork, type JobWorkData } from "./sheets/jobwork";
 import { parseBatch, type BatchData } from "./sheets/batch";
+import { parseSamplingTab, type SamplingTab } from "./sheets/sampling";
+import { todayIso } from "./format";
 import type { DB, Source, SourceKind } from "./types";
 
 type Result<T> = { ok: true; data: T; source: Source } | { ok: false; error: string; source?: Source };
@@ -43,4 +45,24 @@ export async function loadBatch(ref: BatchRef): Promise<Result<BatchData>> {
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e), source: ref.source };
   }
+}
+
+export type SamplingTabResult = { gid: string; name: string } & ({ ok: true; tab: SamplingTab } | { ok: false; error: string });
+
+/** Every picked tab of the sampling sheet, read in parallel. */
+export async function loadSampling(db: DB): Promise<{ source: Source; tabs: SamplingTabResult[] } | null> {
+  const source = db.sources.find((s) => s.kind === "sampling");
+  if (!source) return null;
+  const today = todayIso();
+  const tabs = await Promise.all(
+    source.tabs.map(async (t): Promise<SamplingTabResult> => {
+      const name = t.name.replace(/\s+/g, " ").trim();
+      try {
+        return { gid: t.gid, name, ok: true, tab: parseSamplingTab(await fetchTabRows(source.spreadsheetId, t.gid), today) };
+      } catch (e) {
+        return { gid: t.gid, name, ok: false, error: e instanceof Error ? e.message : String(e) };
+      }
+    }),
+  );
+  return { source, tabs };
 }
