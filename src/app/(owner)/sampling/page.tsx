@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { requirePage } from "@/lib/viewer";
 import { getDb } from "@/lib/db";
 import { loadSampling, type SamplingTabResult } from "@/lib/live";
 import { photoMaps, skuKey } from "@/lib/photos";
@@ -15,6 +16,7 @@ import { refreshSheets } from "@/app/actions";
 const MONTH = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 export default async function SamplingPage({ searchParams }: PageProps<"/sampling">) {
+  await requirePage("sampling");
   const sp = await searchParams;
   const db = await getDb();
   const loaded = await loadSampling(db);

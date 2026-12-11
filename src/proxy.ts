@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { AUTH_COOKIE, isSignedIn } from "./lib/auth";
 import { clientDomain, hostOnly, staffDomain } from "./lib/portals";
+import { STAFF_COOKIE_NAME, staffPageArea } from "./lib/staff-access";
 
 /**
  * Decides which dashboard a request belongs to.
@@ -8,7 +9,9 @@ import { clientDomain, hostOnly, staffDomain } from "./lib/portals";
  * - On the staff portal's own address (STAFF_DOMAIN), everything goes to /staff.
  * - On the client portal's own address (CLIENT_DOMAIN), everything goes to /portal.
  * - /staff and /portal check their own sign-in (name + PIN, login ID + password).
- * - Every other page is the owner's dashboard and needs the owner's password.
+ * - Every other page is the owner's dashboard and needs the owner's password. Pages the
+ *   owner can give to staff (Sampling, Orders …) also open for a signed-in staff member;
+ *   the page itself then checks they were given it (lib/viewer requirePage).
  * - /photos checks sign-in itself, because owners, staff and clients all see photos.
  */
 const portalPrefix = (path: string, prefix: string) => path === prefix || path.startsWith(`${prefix}/`);
@@ -24,19 +27,21 @@ export async function proxy(request: NextRequest) {
   const path = request.nextUrl.pathname;
   const host = hostOnly(request.headers.get("host") ?? "");
   const shared = path.startsWith("/photos/");
+  const staffPage = !!staffPageArea(path) && request.cookies.has(STAFF_COOKIE_NAME);
 
   for (const [domain, prefix] of [
     [staffDomain(), "/staff"],
     [clientDomain(), "/portal"],
   ] as const) {
     if (!domain || host !== domain) continue;
-    if (portalPrefix(path, prefix) || shared) return NextResponse.next();
+    if (portalPrefix(path, prefix) || shared || (prefix === "/staff" && staffPage)) return NextResponse.next();
     return NextResponse.redirect(onSameHost(request, prefix));
   }
 
   if (portalPrefix(path, "/staff") || portalPrefix(path, "/portal") || shared || path === "/login") return NextResponse.next();
 
   if (await isSignedIn(request.cookies.get(AUTH_COOKIE)?.value)) return NextResponse.next();
+  if (staffPage) return NextResponse.next();
   if (request.method !== "GET" && request.method !== "HEAD") {
     return new NextResponse("Please sign in again.", { status: 401 });
   }

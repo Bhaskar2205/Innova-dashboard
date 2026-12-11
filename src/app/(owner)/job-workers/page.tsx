@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { requirePage, seesMoney } from "@/lib/viewer";
 import { getDb } from "@/lib/db";
 import { loadJobWork } from "@/lib/live";
 import { photoMaps } from "@/lib/photos";
@@ -11,6 +12,7 @@ import { refreshSheets } from "@/app/actions";
 
 export default async function JobWorkersPage({ searchParams }: PageProps<"/job-workers">) {
   const { vendor: vendorSlug } = await searchParams;
+  const money = seesMoney(await requirePage("jobwork"));
   const db = await getDb();
   const jw = await loadJobWork(db);
 
@@ -19,7 +21,7 @@ export default async function JobWorkersPage({ searchParams }: PageProps<"/job-w
       eyebrow="Live from Google Sheets"
       title="Job workers"
       badge={<SourceBadge kind="live" />}
-      subtitle="Outside job work from the BRASS JOB-WORK tab: pieces issued, received back, rejected and still out, and what each job worker is owed."
+      subtitle={`Outside job work from the BRASS JOB-WORK tab: pieces issued, received back, rejected and still out${money ? ", and what each job worker is owed" : ""}.`}
       actions={
         <>
           {jw.source && (
@@ -66,19 +68,25 @@ export default async function JobWorkersPage({ searchParams }: PageProps<"/job-w
               note="net, as the sheet adds it up"
             />
             <StatTile label="Rejected" value={num(totals.rejected)} note={`${pct(totals.rejected / Math.max(1, totals.received + totals.rejected), 1)} of pieces back`} />
-            <StatTile label="Payment due" value={inr(totals.due)} note={`${inr(totals.paid)} paid of ${inr(totals.totalPayment)}`} />
+            {money ? (
+              <StatTile label="Payment due" value={inr(totals.due)} note={`${inr(totals.paid)} paid of ${inr(totals.totalPayment)}`} />
+            ) : (
+              <StatTile label="Job workers" value={num(vendors.length)} note="with lines in the sheet" />
+            )}
           </div>
 
-          <div className="mt-5 grid gap-5 lg:grid-cols-2">
-            <Card title="Payment due by job worker" subtitle="From the sheet's TOTAL row, old balances included">
-              <BarList
-                rows={vendors
-                  .slice()
-                  .sort((a, b) => b.due - a.due)
-                  .map((v) => ({ label: v.name, value: v.due, href: `/job-workers?vendor=${v.slug}` }))}
-                format={(n) => inr(n)}
-              />
-            </Card>
+          <div className={`mt-5 grid gap-5 ${money ? "lg:grid-cols-2" : ""}`}>
+            {money && (
+              <Card title="Payment due by job worker" subtitle="From the sheet's TOTAL row, old balances included">
+                <BarList
+                  rows={vendors
+                    .slice()
+                    .sort((a, b) => b.due - a.due)
+                    .map((v) => ({ label: v.name, value: v.due, href: `/job-workers?vendor=${v.slug}` }))}
+                  format={(n) => inr(n)}
+                />
+              </Card>
+            )}
             <Card title="Pieces still out by job worker" subtitle="Issued minus received and rejected">
               <BarList
                 rows={vendors
@@ -108,11 +116,15 @@ export default async function JobWorkersPage({ searchParams }: PageProps<"/job-w
                     <th className="num">Rejected</th>
                     <th className="num">Reject %</th>
                     <th className="num">Still out</th>
-                    <th className="num">Total payment</th>
-                    <th className="num">Paid</th>
-                    <th className="num">Due</th>
-                    <th className="num">Old balance</th>
-                    <th />
+                    {money && (
+                      <>
+                        <th className="num">Total payment</th>
+                        <th className="num">Paid</th>
+                        <th className="num">Due</th>
+                        <th className="num">Old balance</th>
+                        <th />
+                      </>
+                    )}
                   </tr>
                 </thead>
                 <tbody>
@@ -122,22 +134,26 @@ export default async function JobWorkersPage({ searchParams }: PageProps<"/job-w
                         <Link className="font-medium hover:underline" href={`/job-workers?vendor=${v.slug}`}>
                           {v.name}
                         </Link>
-                        {v.phone && <div className="text-xs text-ink-3">{v.phone}</div>}
+                        {money && v.phone && <div className="text-xs text-ink-3">{v.phone}</div>}
                       </td>
                       <td className="num">{num(v.issued)}</td>
                       <td className="num">{num(v.received)}</td>
                       <td className="num">{num(v.rejected)}</td>
                       <td className="num">{pct(v.rejected / Math.max(1, v.received + v.rejected), 1)}</td>
                       <td className="num font-medium">{num(v.pending)}</td>
-                      <td className="num">{inr(v.totalPayment)}</td>
-                      <td className="num">{inr(v.paid)}</td>
-                      <td className="num font-medium">{inr(v.due)}</td>
-                      <td className="num">{v.oldBalance ? inr(v.oldBalance) : "–"}</td>
-                      <td className="num">
-                        <Link className="btn btn-sm" href={followUpHref(v.name, v.phone, v.pending, v.due)}>
-                          Add call
-                        </Link>
-                      </td>
+                      {money && (
+                        <>
+                          <td className="num">{inr(v.totalPayment)}</td>
+                          <td className="num">{inr(v.paid)}</td>
+                          <td className="num font-medium">{inr(v.due)}</td>
+                          <td className="num">{v.oldBalance ? inr(v.oldBalance) : "–"}</td>
+                          <td className="num">
+                            <Link className="btn btn-sm" href={followUpHref(v.name, v.phone, v.pending, v.due)}>
+                              Add call
+                            </Link>
+                          </td>
+                        </>
+                      )}
                     </tr>
                   ))}
                 </tbody>
@@ -149,11 +165,15 @@ export default async function JobWorkersPage({ searchParams }: PageProps<"/job-w
                     <td className="num px-2.5">{num(totals.rejected)}</td>
                     <td className="num px-2.5">{pct(totals.rejected / Math.max(1, totals.received + totals.rejected), 1)}</td>
                     <td className="num px-2.5">{num(totals.pending)}</td>
-                    <td className="num px-2.5">{inr(totals.totalPayment)}</td>
-                    <td className="num px-2.5">{inr(totals.paid)}</td>
-                    <td className="num px-2.5">{inr(totals.due)}</td>
-                    <td className="num px-2.5">{inr(totals.oldBalance)}</td>
-                    <td />
+                    {money && (
+                      <>
+                        <td className="num px-2.5">{inr(totals.totalPayment)}</td>
+                        <td className="num px-2.5">{inr(totals.paid)}</td>
+                        <td className="num px-2.5">{inr(totals.due)}</td>
+                        <td className="num px-2.5">{inr(totals.oldBalance)}</td>
+                        <td />
+                      </>
+                    )}
                   </tr>
                 </tfoot>
               </table>
@@ -175,23 +195,29 @@ export default async function JobWorkersPage({ searchParams }: PageProps<"/job-w
               note={`${pct(vendor.rejected / Math.max(1, vendor.received + vendor.rejected), 1)} reject rate`}
               tone={vendor.rejected / Math.max(1, vendor.received + vendor.rejected) > 0.05 ? "warning" : undefined}
             />
-            <StatTile
-              label="Payment due"
-              value={inr(vendor.due)}
-              note={vendor.oldBalance ? `incl. ${inr(vendor.oldBalance)} old balance` : `${inr(vendor.paid)} paid so far`}
-            />
+            {money ? (
+              <StatTile
+                label="Payment due"
+                value={inr(vendor.due)}
+                note={vendor.oldBalance ? `incl. ${inr(vendor.oldBalance)} old balance` : `${inr(vendor.paid)} paid so far`}
+              />
+            ) : (
+              <StatTile label="Lines" value={num(vendor.lines.length)} note="in the sheet" />
+            )}
           </div>
-          <div className="mt-3 flex flex-wrap items-center gap-3 text-sm text-ink-2">
-            <span>
-              Total payment {inr(vendor.totalPayment)} · paid {inr(vendor.paid)}
-              {vendor.phone && ` · mobile ${vendor.phone}`}
-            </span>
-            <Link className="btn btn-sm" href={followUpHref(vendor.name, vendor.phone, vendor.pending, vendor.due)}>
-              Add follow-up call
-            </Link>
-          </div>
+          {money && (
+            <div className="mt-3 flex flex-wrap items-center gap-3 text-sm text-ink-2">
+              <span>
+                Total payment {inr(vendor.totalPayment)} · paid {inr(vendor.paid)}
+                {vendor.phone && ` · mobile ${vendor.phone}`}
+              </span>
+              <Link className="btn btn-sm" href={followUpHref(vendor.name, vendor.phone, vendor.pending, vendor.due)}>
+                Add follow-up call
+              </Link>
+            </div>
+          )}
           <Card className="mt-5" title={`${vendor.name}'s lines`} pad={false}>
-            <VendorLinesTable lines={vendor.lines.slice().reverse()} photos={photos} />
+            <VendorLinesTable lines={vendor.lines.slice().reverse()} photos={photos} money={money} />
           </Card>
         </>
       )}

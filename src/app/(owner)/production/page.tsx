@@ -1,4 +1,5 @@
 import { getDb } from "@/lib/db";
+import { requirePage } from "@/lib/viewer";
 import { stageLoad, weeklySorted } from "@/lib/derive";
 import { date, num, pct, todayIso } from "@/lib/format";
 import { Card, Meter, PageHeader, SourceBadge, StatusPill, DownloadLink } from "@/components/ui";
@@ -9,6 +10,7 @@ import { deleteWeekly, saveStage, saveWeekly } from "@/app/actions";
 import type { WeeklyOutput } from "@/lib/types";
 
 export default async function ProductionPage() {
+  const owner = (await requirePage("production")).role === "owner";
   const db = await getDb();
   const load = stageLoad(db);
   const weekly = weeklySorted(db);
@@ -115,9 +117,11 @@ export default async function ProductionPage() {
           title="Log a week"
           subtitle="Enter totals for the week; logging the same week again updates it"
           actions={
-            <DownloadLink href="/export/weekly">
-              Export CSV
-            </DownloadLink>
+            owner ? (
+              <DownloadLink href="/export/weekly">
+                Export CSV
+              </DownloadLink>
+            ) : undefined
           }
         >
           <WeeklyForm />
@@ -157,13 +161,15 @@ export default async function ProductionPage() {
                         <FormDialog trigger="Edit" triggerClassName="btn btn-sm" title={`Week of ${date(w.weekStart)}`} action={saveWeekly}>
                           <WeeklyFields w={w} />
                         </FormDialog>
-                        <ActionButton
-                          action={deleteWeekly.bind(null, w.id)}
-                          confirmText={`Delete the week of ${date(w.weekStart)}?`}
-                          className="btn btn-sm btn-ghost btn-danger"
-                        >
-                          Delete
-                        </ActionButton>
+                        {owner && (
+                          <ActionButton
+                            action={deleteWeekly.bind(null, w.id)}
+                            confirmText={`Delete the week of ${date(w.weekStart)}?`}
+                            className="btn btn-sm btn-ghost btn-danger"
+                          >
+                            Delete
+                          </ActionButton>
+                        )}
                       </div>
                     </td>
                   </tr>

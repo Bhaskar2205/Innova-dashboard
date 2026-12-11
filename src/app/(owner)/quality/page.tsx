@@ -1,4 +1,5 @@
 import { getDb } from "@/lib/db";
+import { requirePage } from "@/lib/viewer";
 import { qcByDefect, rejectionRate, weeklySorted } from "@/lib/derive";
 import { date, num, pct, todayIso } from "@/lib/format";
 import { BarList, Card, Empty, PageHeader, SourceBadge, StatTile, DownloadLink } from "@/components/ui";
@@ -8,6 +9,7 @@ import { deleteQc, saveQc } from "@/app/actions";
 import type { DB, QcEntry } from "@/lib/types";
 
 export default async function QualityPage() {
+  const owner = (await requirePage("qc")).role === "owner";
   const db = await getDb();
   const today = todayIso();
   const byDefect = qcByDefect(db.qc, today);
@@ -24,9 +26,11 @@ export default async function QualityPage() {
         subtitle="Log QC rejects as they happen, with the cause and the stage that caused them. The chart adds up the last four weeks."
         actions={
           <>
-            <DownloadLink href="/export/qc">
-              Export CSV
-            </DownloadLink>
+            {owner && (
+              <DownloadLink href="/export/qc">
+                Export CSV
+              </DownloadLink>
+            )}
             <FormDialog trigger="+ Log rejects" triggerClassName="btn btn-primary" title="Log QC rejects" action={saveQc}>
               <QcFields db={db} />
             </FormDialog>
@@ -107,9 +111,11 @@ export default async function QualityPage() {
                         <FormDialog trigger="Edit" triggerClassName="btn btn-sm" title="Edit QC entry" action={saveQc}>
                           <QcFields db={db} entry={e} />
                         </FormDialog>
-                        <ActionButton action={deleteQc.bind(null, e.id)} confirmText="Delete this QC entry?" className="btn btn-sm btn-ghost btn-danger">
-                          Delete
-                        </ActionButton>
+                        {owner && (
+                          <ActionButton action={deleteQc.bind(null, e.id)} confirmText="Delete this QC entry?" className="btn btn-sm btn-ghost btn-danger">
+                            Delete
+                          </ActionButton>
+                        )}
                       </div>
                     </td>
                   </tr>
