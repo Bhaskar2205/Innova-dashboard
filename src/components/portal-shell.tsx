@@ -25,7 +25,7 @@ export function StaffShell({ name, title, hint, back = true, signOut, children }
           </div>
         </div>
       </header>
-      <main className="mx-auto max-w-xl px-4 pb-16 pt-5">
+      <main className="rise mx-auto max-w-xl px-4 pb-16 pt-5">
         {back && (
           <Link href="/staff" className="mb-3 inline-flex items-center gap-1 text-[13px] font-medium text-accent">
             ← Home · होम
@@ -67,7 +67,7 @@ export function ClientShell({ name, signOut, children }: { name: string; signOut
           </nav>
         </div>
       </header>
-      <main className="mx-auto max-w-[1120px] px-4 pb-16 pt-6 md:px-8 md:pt-8">{children}</main>
+      <main className="rise mx-auto max-w-[1120px] px-4 pb-16 pt-6 md:px-8 md:pt-8">{children}</main>
       <footer className="mx-auto max-w-[1120px] px-4 pb-8 text-center text-[11px] uppercase tracking-[0.2em] text-ink-3 md:px-8">Innov Creaton · Fine jewellery · Jaipur</footer>
     </div>
   );

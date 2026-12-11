@@ -15,6 +15,7 @@ const TILES = [
 export default async function StaffHome() {
   const { db, me } = await requireStaff();
   const today = todayIso();
+  const longDate = new Intl.DateTimeFormat("en-IN", { weekday: "long", day: "numeric", month: "long", timeZone: "Asia/Kolkata" }).format(new Date(`${today}T12:00:00+05:30`));
   const mine = db.activity
     .filter((a) => a.role === "staff" && a.by === me.name && new Date(a.at).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }) === today)
     .reverse();
@@ -22,8 +23,18 @@ export default async function StaffHome() {
 
   return (
     <StaffShell name={me.name} back={false} signOut={staffLogout}>
-      <h1 className="font-display text-[32px] font-semibold leading-tight">Namaste, {me.name}</h1>
-      <p className="mb-5 mt-1 text-[14px] text-ink-2">What would you like to enter? · क्या दर्ज करना है?</p>
+      <section className="onyx-panel relative mb-5 overflow-hidden rounded-3xl px-5 py-6 shadow-lift">
+        <div
+          className="jaali pointer-events-none absolute inset-0 opacity-[0.14]"
+          style={{ maskImage: "linear-gradient(110deg, transparent 30%, black 85%)", WebkitMaskImage: "linear-gradient(110deg, transparent 30%, black 85%)" }}
+          aria-hidden
+        />
+        <div className="relative">
+          <p className="text-[10.5px] font-semibold uppercase tracking-[0.22em] text-gold-2">{longDate}</p>
+          <h1 className="font-display mt-2 text-[34px] font-semibold leading-tight text-[#fbf3e2]">Namaste, {me.name}</h1>
+          <p className="mt-1 text-[14px] text-onyx-ink-2">What would you like to enter? · क्या दर्ज करना है?</p>
+        </div>
+      </section>
       <div className="grid grid-cols-2 gap-3">
         {TILES.map((t) => (
           <Link

@@ -29,7 +29,12 @@ export function PageHeader({
           <h1 className="font-display text-[34px] font-semibold leading-[1.1] md:text-[42px]">{title}</h1>
           {badge}
         </div>
-        {subtitle && <p className="mt-1.5 max-w-3xl text-[14px] leading-relaxed text-ink-2">{subtitle}</p>}
+        <div className="mt-3 flex items-center gap-2" aria-hidden>
+          <span className="h-px w-12 bg-[linear-gradient(90deg,transparent,var(--gold-2))]" />
+          <Lozenge size={5} className="text-gold" />
+          <span className="h-px w-12 bg-[linear-gradient(90deg,var(--gold-2),transparent)]" />
+        </div>
+        {subtitle && <p className="mt-2.5 max-w-3xl text-[14px] leading-relaxed text-ink-2">{subtitle}</p>}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
     </header>
@@ -80,11 +85,12 @@ export function Card({
   id?: string;
 }) {
   return (
-    <section id={id} className={`rounded-2xl border border-border bg-surface shadow-card ${className}`}>
+    <section id={id} className={`lux-card rounded-2xl border border-border bg-surface shadow-card ${className}`}>
+      <span className="hairline-gold pointer-events-none absolute inset-x-6 top-0 h-px opacity-45" aria-hidden />
       {(title || actions) && (
         <div className="flex items-start justify-between gap-3 px-5 pt-5 md:px-6">
           <div className="min-w-0 flex-1">
-            {title && <h2 className="text-[15.5px] font-semibold">{title}</h2>}
+            {title && <h2 className="font-display text-[21px] font-semibold leading-tight tracking-[0.005em]">{title}</h2>}
             {subtitle && <p className="mt-0.5 text-[13px] text-ink-2">{subtitle}</p>}
           </div>
           {actions && <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">{actions}</div>}
@@ -132,7 +138,7 @@ export function StatTile({
   );
   const cls = "relative block overflow-hidden rounded-2xl border border-border bg-surface px-4 pb-4 pt-4 shadow-card sm:px-5";
   return href ? (
-    <Link href={href} className={`${cls} transition-[box-shadow,transform,border-color] duration-200 hover:-translate-y-0.5 hover:border-gold/50 hover:shadow-lift`}>
+    <Link href={href} className={`${cls} transition-[box-shadow,transform,border-color] duration-200 hover:-translate-y-0.5 hover:border-gold/50 hover:shadow-lift hover:[background-image:radial-gradient(120%_80%_at_100%_0%,color-mix(in_srgb,var(--gold-2)_12%,transparent),transparent_60%)]`}>
       {body}
     </Link>
   ) : (

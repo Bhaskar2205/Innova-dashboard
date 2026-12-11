@@ -6,6 +6,7 @@ import { date, num, todayIso } from "@/lib/format";
 import { photoMaps, skuKey } from "@/lib/photos";
 import type { Order, RequestStatus } from "@/lib/types";
 import { Card, StatTile } from "@/components/ui";
+import { Lozenge } from "@/components/jewel";
 import { ClientShell } from "@/components/portal-shell";
 import { PortalSamples, type PortalSample } from "@/components/portal-samples";
 import { clientLogout } from "../actions";
@@ -56,9 +57,31 @@ export default async function PortalHome() {
 
   return (
     <ClientShell name={me.name} signOut={clientLogout}>
-      <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-accent">Welcome</p>
-      <h1 className="font-display text-[34px] font-semibold leading-tight md:text-[40px]">{me.name}</h1>
-      <p className="mt-1 text-[14px] text-ink-2">Where your orders and samples are today, and our replies to your requests.</p>
+      <section className="onyx-panel relative overflow-hidden rounded-3xl px-6 py-8 shadow-lift md:px-10 md:py-10">
+        <div
+          className="jaali pointer-events-none absolute inset-0 opacity-[0.13]"
+          style={{ maskImage: "linear-gradient(100deg, transparent 35%, black 80%)", WebkitMaskImage: "linear-gradient(100deg, transparent 35%, black 80%)" }}
+          aria-hidden
+        />
+        <div className="relative">
+          <p className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.24em] text-gold-2">
+            <Lozenge size={6} />
+            Welcome to your atelier view
+          </p>
+          <h1 className="font-display mt-3 text-[38px] font-semibold leading-[1.05] text-[#fbf3e2] md:text-[52px]">{me.name}</h1>
+          <p className="mt-2 max-w-xl text-[14.5px] text-onyx-ink-2">Where your orders and samples stand in our Jaipur workshop today, and our replies to your requests.</p>
+          <div className="mt-6 flex flex-wrap gap-2">
+            <Link href="/portal/new" className="btn btn-gold">
+              New request
+            </Link>
+            {samples.length > 0 && (
+              <a href="#samples" className="inline-flex items-center rounded-[10px] border border-[rgba(216,174,99,0.45)] px-[13px] py-[7px] text-[14px] font-medium text-[#f7e8c4] transition-colors hover:bg-[rgba(216,174,99,0.12)]">
+                See your samples
+              </a>
+            )}
+          </div>
+        </div>
+      </section>
 
       <div className="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatTile icon="orders" label="Orders in production" value={num(open.length)} note={`${num(open.reduce((n, o) => n + o.qty, 0))} pieces`} />
@@ -109,7 +132,7 @@ export default async function PortalHome() {
       )}
 
       {samples.length > 0 && (
-        <Card className="mt-5" title="Your samples" subtitle="Click a photo to see it large. Use Give feedback to tell us about a sample.">
+        <Card id="samples" className="mt-5 scroll-mt-24" title="Your samples" subtitle="Click a photo to see it large. Use Give feedback to tell us about a sample.">
           <PortalSamples samples={samples} />
         </Card>
       )}

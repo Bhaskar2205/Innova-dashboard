@@ -9,7 +9,7 @@ export default function OwnerLayout({ children }: { children: React.ReactNode })
     <div className="flex min-h-screen flex-col md:flex-row">
       <Nav signOut={passwordEnabled()} />
       <main className="min-w-0 flex-1 px-4 py-6 md:px-10 md:py-9">
-        <div className="mx-auto max-w-[1280px]">
+        <div className="rise mx-auto max-w-[1280px]">
           {storageMode() === "temporary" && (
             <div role="status" className="mb-6 flex gap-2.5 rounded-xl border border-border bg-surface px-4 py-3 text-sm shadow-card">
               <span className="mt-0.5">
@@ -25,6 +25,11 @@ export default function OwnerLayout({ children }: { children: React.ReactNode })
             </div>
           )}
           {children}
+          <footer className="mt-14 flex items-center justify-center gap-3 pb-2 text-[10.5px] font-medium uppercase tracking-[0.3em] text-ink-3" aria-hidden>
+            <span className="h-px w-16 bg-[linear-gradient(90deg,transparent,var(--gold-2))] opacity-60" />
+            Innov Creaton · Fine jewellery · Jaipur
+            <span className="h-px w-16 bg-[linear-gradient(90deg,var(--gold-2),transparent)] opacity-60" />
+          </footer>
         </div>
       </main>
     </div>

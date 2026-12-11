@@ -68,6 +68,11 @@ export function Nav({ signOut }: { signOut: boolean }) {
         style={{ maskImage: "linear-gradient(to top, black, transparent)", WebkitMaskImage: "linear-gradient(to top, black, transparent)" }}
         aria-hidden
       />
+      <div
+        className="pointer-events-none absolute -left-16 -top-24 hidden h-64 w-80 rounded-full opacity-60 blur-3xl md:block"
+        style={{ background: "radial-gradient(circle, rgba(216,174,99,0.22), transparent 70%)" }}
+        aria-hidden
+      />
       <div className="relative flex items-center gap-3 px-5 py-4 md:px-6 md:pb-5 md:pt-7">
         <BrandMark size={36} />
         <div className="min-w-0 leading-tight">
@@ -99,7 +104,7 @@ export function Nav({ signOut }: { signOut: boolean }) {
                   aria-current={active ? "page" : undefined}
                   className={`group relative flex items-center gap-3 whitespace-nowrap rounded-lg px-3 py-2 text-[13.5px] transition-colors ${
                     active
-                      ? "bg-[linear-gradient(90deg,rgba(216,174,99,0.18),rgba(216,174,99,0.04))] font-medium text-gold-1"
+                      ? "bg-[linear-gradient(90deg,rgba(216,174,99,0.2),rgba(216,174,99,0.03))] font-medium text-gold-1 shadow-[inset_0_0_0_1px_rgba(216,174,99,0.14),0_6px_18px_-10px_rgba(216,174,99,0.45)]"
                       : "text-side-ink-2 hover:bg-side-2/70 hover:text-side-ink"
                   }`}
                 >
