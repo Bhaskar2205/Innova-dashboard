@@ -10,7 +10,8 @@ import { a1Col, a1Tab, asText, canWriteSheets, readRange, writeCells } from "@/l
 import { applyStockMove, describeMove, qty } from "@/lib/inventory";
 import { loadSamplingTracker } from "@/lib/live";
 import { SHEETS_TAG } from "@/lib/sheets/fetch";
-import { ORDER_STATUSES, type OrderStatus, type StockMoveKind } from "@/lib/types";
+import { staffCan } from "@/lib/staff-access";
+import { ORDER_STATUSES, type OrderStatus, type StaffArea, type StockMoveKind } from "@/lib/types";
 
 /**
  * Everything the staff portal can change. Each action checks the staff session
@@ -31,6 +32,11 @@ async function me() {
   if (!s) throw new Error("Please sign in again.");
   return s.me;
 }
+
+/** Shown when someone saves on a page the owner has not given them. */
+const NO_ACCESS = (area: StaffArea) => ({
+  error: `You don't have access to ${{ stock: "stock", production: "production", qc: "rejections", orders: "order stages", sampling: "sampling" }[area]}. Ask the owner if you need it.`,
+});
 
 function saved() {
   revalidatePath("/", "layout");
@@ -66,6 +72,7 @@ export async function staffLogout() {
 
 export async function staffStock(fd: FormData): Promise<Result> {
   const who = await me();
+  if (!staffCan(who, "stock")) return NO_ACCESS("stock");
   const kind = str(fd, "kind") as StockMoveKind;
   if (!["in", "out", "count"].includes(kind)) return { error: "Choose received, issued or stock count." };
   const d = str(fd, "date", 10);
@@ -97,6 +104,7 @@ function weekStart(iso: string) {
 
 export async function staffProduction(fd: FormData): Promise<Result> {
   const who = await me();
+  if (!staffCan(who, "production")) return NO_ACCESS("production");
   const d = str(fd, "date", 10);
   const day = isDate(d) && d <= todayIso() ? d : todayIso();
   const add = { cast: count(fd, "cast"), set: count(fd, "set"), qcPassed: count(fd, "qcPassed"), qcRejected: count(fd, "qcRejected"), dispatched: count(fd, "dispatched") };
@@ -131,6 +139,7 @@ export async function staffProduction(fd: FormData): Promise<Result> {
 
 export async function staffQc(fd: FormData): Promise<Result> {
   const who = await me();
+  if (!staffCan(who, "qc")) return NO_ACCESS("qc");
   const d = str(fd, "date", 10);
   const entry = {
     date: isDate(d) && d <= todayIso() ? d : todayIso(),
@@ -156,6 +165,7 @@ export async function staffQc(fd: FormData): Promise<Result> {
 
 export async function staffOrderStage(id: string, fd: FormData): Promise<Result> {
   const who = await me();
+  if (!staffCan(who, "orders")) return NO_ACCESS("orders");
   const stageNo = Number(str(fd, "stageNo"));
   const status = str(fd, "status") as OrderStatus;
   const res = await updateDb((db) => {
@@ -196,7 +206,7 @@ const same = (a: string, b: string) => a.replace(/\s+/g, " ").trim().toUpperCase
  */
 export async function staffSampleUpdate(row: number, sku: string, fd: FormData): Promise<Result> {
   const who = await me();
-  if (!who.sampling) return { error: "You don't have sampling access. Ask the owner to turn it on for you." };
+  if (!staffCan(who, "sampling")) return NO_ACCESS("sampling");
   if (!canWriteSheets()) return { error: "Saving to the sampling sheet isn't switched on yet. The owner can set it up on Data & setup." };
   if (!Number.isInteger(row) || row < 2 || !sku) return { error: "This sample can't be updated from here. Update it in the sheet." };
 

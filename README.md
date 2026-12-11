@@ -113,10 +113,14 @@ These steps are for Vercel.
 
 **Giving access**
 
-- **Staff:** Staff & entries → **Add staff**. Copy the name, PIN and address it shows, or
-  press **Send on WhatsApp**. Staff open the address on their phone and can add it to the
-  home screen. They can record stock in/out, daily production, rejections, and move an
-  order to its next stage. They never see money, clients' details or job workers.
+- **Staff:** Staff & entries → **Give a staff member access**. Under **What can they do?**
+  tick only what that person needs: stock in/out, daily production, rejections, order
+  stages, sampling. Copy the name, PIN and address it shows, or press **Send on
+  WhatsApp**. Staff open the address on their phone and can add it to the home screen.
+  They see only the parts you ticked; **Change** next to their name updates it from their
+  next tap, without signing them out. Staff never see money, clients' details or job
+  workers. Staff added before access could be chosen keep stock, production, rejections
+  and order stages until you change it.
 - **Clients:** Clients & requests → **Give a client access**. Under *Show orders and
   samples for*, pick the names they appear under (the client on your orders, the BRAND in
   the sampling sheet). They see only those orders and samples, with photos, and can send
@@ -131,8 +135,8 @@ Whoever handles sampling can update the sampling sheet from the staff portal: mo
 sample's step on (done, being worked on by someone, not needed), mark it delivered,
 cancelled or hidden, and write the note in the UPDATES column.
 
-- Turn it on per person: Staff & entries → **Allow** in the Sampling column (or tick
-  *Can update sampling* when giving access). They then see a **Sampling** tile.
+- Give it per person: tick **Sampling** under *What can they do?* when giving access, or
+  press **Change** next to their name on Staff & entries. They then see a **Sampling** tile.
 - Each save writes only the cells that changed, straight into the tracker tab, and shows
   in the activity feed with their name. Before writing, the row is read again and must
   still hold the same SKU, so a row added or moved meanwhile is never overwritten.

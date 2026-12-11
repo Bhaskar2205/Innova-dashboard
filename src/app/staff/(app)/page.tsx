@@ -3,21 +3,22 @@ import { requireStaff } from "@/lib/accounts";
 import { todayIso } from "@/lib/format";
 import { Icon } from "@/components/icons";
 import { StaffShell } from "@/components/portal-shell";
+import { staffCan } from "@/lib/staff-access";
+import type { StaffArea } from "@/lib/types";
 import { staffLogout } from "../actions";
 
-const TILES = [
-  { href: "/staff/stock", icon: "box", title: "Stock in / out", hi: "स्टॉक आया / गया", text: "Metal, stones, findings, packaging" },
-  { href: "/staff/production", icon: "production", title: "Production", hi: "आज का उत्पादन", text: "Cast, set, QC, dispatched" },
-  { href: "/staff/qc", icon: "quality", title: "Rejection", hi: "रिजेक्शन / QC", text: "Rejected pieces and why" },
-  { href: "/staff/orders", icon: "orders", title: "Order stage", hi: "ऑर्डर स्टेज", text: "Move an order forward" },
+/** One tile per part of the portal; each person sees only the ones the owner gave them. */
+const TILES: { area: StaffArea; href: string; icon: string; title: string; hi: string; text: string }[] = [
+  { area: "sampling", href: "/staff/sampling", icon: "sampling", title: "Sampling", hi: "सैंपलिंग", text: "Move a sample to its next step" },
+  { area: "stock", href: "/staff/stock", icon: "box", title: "Stock in / out", hi: "स्टॉक आया / गया", text: "Metal, stones, findings, packaging" },
+  { area: "production", href: "/staff/production", icon: "production", title: "Production", hi: "आज का उत्पादन", text: "Cast, set, QC, dispatched" },
+  { area: "qc", href: "/staff/qc", icon: "quality", title: "Rejection", hi: "रिजेक्शन / QC", text: "Rejected pieces and why" },
+  { area: "orders", href: "/staff/orders", icon: "orders", title: "Order stage", hi: "ऑर्डर स्टेज", text: "Move an order forward" },
 ];
-
-/** Shown only to staff the owner has allowed to update the sampling sheet. */
-const SAMPLING_TILE = { href: "/staff/sampling", icon: "sampling", title: "Sampling", hi: "सैंपलिंग", text: "Move a sample to its next step" };
 
 export default async function StaffHome() {
   const { db, me } = await requireStaff();
-  const tiles = me.sampling ? [SAMPLING_TILE, ...TILES] : TILES;
+  const tiles = TILES.filter((t) => staffCan(me, t.area));
   const today = todayIso();
   const longDate = new Intl.DateTimeFormat("en-IN", { weekday: "long", day: "numeric", month: "long", timeZone: "Asia/Kolkata" }).format(new Date(`${today}T12:00:00+05:30`));
   const mine = db.activity

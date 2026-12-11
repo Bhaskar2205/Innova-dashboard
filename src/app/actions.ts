@@ -11,6 +11,7 @@ import { parseCsvObjects } from "@/lib/csv";
 import { todayIso } from "@/lib/format";
 import { createSeed } from "@/lib/seed";
 import { hashSecret, logActivity, sameName } from "@/lib/accounts";
+import { areaLabels, areasFrom } from "@/lib/staff-access";
 import { applyStockMove, describeMove, STARTER_ITEMS } from "@/lib/inventory";
 import { discoverTabs, SHEETS_TAG, spreadsheetIdFromUrl } from "@/lib/sheets/fetch";
 import {
@@ -676,19 +677,20 @@ export async function addStaff(fd: FormData): Promise<Result & { share?: string 
   await requireSignIn();
   const name = str(fd, "name", 40);
   const pin = str(fd, "pin", 6);
-  const sampling = fd.get("sampling") === "on";
+  const access = areasFrom(fd);
   if (!name) return { error: "Enter the staff member's name." };
   if (!pinOk(pin)) return { error: "The PIN must be 6 digits." };
+  if (!access.length) return { error: "Choose at least one thing they can do." };
   const pinHash = await hashSecret(pin);
   const err = await updateDb((db) => {
     if (db.staff.some((x) => sameName(x.name, name))) return `There is already a staff member called ${name}. Add a surname or number.`;
-    db.staff.push({ id: newId("st"), name, pinHash, active: true, createdAt: new Date().toISOString(), v: 1, ...(sampling ? { sampling } : {}) });
-    logActivity(db, { by: "Owner", role: "owner", text: `gave ${name} access to the staff portal${sampling ? ", with sampling" : ""}` });
+    db.staff.push({ id: newId("st"), name, pinHash, active: true, createdAt: new Date().toISOString(), v: 1, access });
+    logActivity(db, { by: "Owner", role: "owner", text: `gave ${name} access to the staff portal: ${areaLabels(access)}` });
     return null;
   });
   if (err) return { error: err };
   done();
-  return { message: "Added.", share: `${str(fd, "address", 200)}\nName: ${name}\nPIN: ${pin}` };
+  return { message: "Added.", share: `${str(fd, "address", 200)}\nName: ${name}\nPIN: ${pin}\nYou can use: ${areaLabels(access)}` };
 }
 
 export async function resetStaffPin(id: string, fd: FormData): Promise<Result & { share?: string }> {
@@ -720,15 +722,20 @@ export async function setStaffActive(id: string, active: boolean): Promise<Resul
   done();
 }
 
-/** Let a staff member update samples in the sampling sheet from the staff portal, or stop it. */
-export async function setStaffSampling(id: string, on: boolean): Promise<Result> {
+/** Change what a staff member can do in the staff portal. Takes effect on their next tap; they stay signed in. */
+export async function setStaffAccess(id: string, fd: FormData): Promise<Result> {
   await requireSignIn();
-  await updateDb((db) => {
+  const access = areasFrom(fd);
+  if (!access.length) return { error: "Choose at least one thing they can do. To stop them signing in, use Remove access." };
+  const err = await updateDb((db) => {
     const s = db.staff.find((x) => x.id === id);
-    if (!s) return;
-    s.sampling = on;
-    logActivity(db, { by: "Owner", role: "owner", text: on ? `allowed ${s.name} to update the sampling sheet` : `stopped ${s.name} updating the sampling sheet` });
+    if (!s) return "That staff member was removed.";
+    s.access = access;
+    delete s.sampling;
+    logActivity(db, { by: "Owner", role: "owner", text: `set what ${s.name} can do: ${areaLabels(access)}` });
+    return null;
   });
+  if (err) return { error: err };
   done();
 }
 

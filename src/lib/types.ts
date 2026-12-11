@@ -138,6 +138,16 @@ export type StockMove = {
 
 /* ---------- Portals: staff and clients ---------- */
 
+/** What a staff member can be allowed to do in the staff portal, in the order they show. */
+export const STAFF_AREAS = [
+  { key: "stock", label: "Stock in / out", hi: "स्टॉक" },
+  { key: "production", label: "Production", hi: "उत्पादन" },
+  { key: "qc", label: "Rejection (QC)", hi: "रिजेक्शन" },
+  { key: "orders", label: "Order stage", hi: "ऑर्डर स्टेज" },
+  { key: "sampling", label: "Sampling", hi: "सैंपलिंग" },
+] as const;
+export type StaffArea = (typeof STAFF_AREAS)[number]["key"];
+
 export type StaffMember = {
   id: string;
   name: string;
@@ -146,7 +156,9 @@ export type StaffMember = {
   active: boolean;
   createdAt: string;
   lastSeenAt?: string;
-  /** May update samples (steps, delivery, notes) in the sampling sheet from the staff portal. */
+  /** What they may do in the staff portal. Missing for staff added before access could be chosen (see staffAreas). */
+  access?: StaffArea[];
+  /** Older switch for sampling alone, from before access could be chosen. Read by staffAreas only. */
   sampling?: boolean;
   /** Raised when the PIN is reset or access removed, which signs out old sessions. */
   v: number;

@@ -5,6 +5,7 @@ import { SheetPhotoLine } from "@/components/photo-status";
 import { discoverTabs, sheetUrl } from "@/lib/sheets/fetch";
 import { num } from "@/lib/format";
 import { canWriteSheets, serviceEmail, serviceKeyBroken } from "@/lib/google";
+import { staffCan } from "@/lib/staff-access";
 import { SAMPLE_COLLECTIONS, type DB, type SampleCollection, type Source } from "@/lib/types";
 import { Card, PageHeader, StatusPill, DownloadLink } from "@/components/ui";
 import { ActionButton, CopyButton, FormDialog, UploadForm } from "@/components/client";
@@ -279,13 +280,13 @@ function SamplingUpdatesCard({ db }: { db: DB }) {
   const on = canWriteSheets();
   const email = serviceEmail();
   const sheet = db.sources.find((s) => s.kind === "sampling");
-  const allowed = db.staff.filter((s) => s.active && s.sampling).map((s) => s.name);
+  const allowed = db.staff.filter((s) => s.active && staffCan(s, "sampling")).map((s) => s.name);
   return (
     <Card
       id="sampling-updates"
       className="mt-5"
       title="Staff updates to the sampling sheet"
-      subtitle="Staff you allow on Staff & entries can move samples to the next step, mark them delivered and write notes from the staff portal. Each save goes straight into the sampling sheet."
+      subtitle="Staff you give Sampling to on Staff & entries can move samples to the next step, mark them delivered and write notes from the staff portal. Each save goes straight into the sampling sheet."
       actions={on ? <StatusPill tone="good">Switched on</StatusPill> : <StatusPill tone="warning">Not set up yet</StatusPill>}
     >
       {on ? (
@@ -310,7 +311,7 @@ function SamplingUpdatesCard({ db }: { db: DB }) {
             . If it isn&apos;t, staff see &ldquo;Google refused&rdquo; when they save.
           </p>
           <p>
-            Allowed to update: <b>{allowed.length ? allowed.join(", ") : "nobody yet"}</b>. Turn it on for a person on{" "}
+            Allowed to update: <b>{allowed.length ? allowed.join(", ") : "nobody yet"}</b>. Give it to a person under What they can do on{" "}
             <Link className="underline" href="/team">
               Staff &amp; entries
             </Link>
