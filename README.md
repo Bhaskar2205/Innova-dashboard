@@ -122,15 +122,17 @@ kept at the top while scrolling. Only the rows in view are drawn, so big tabs st
   its address as Editor; without it the pages are read-only.
 - **Editing.** Double-click a cell, press Enter or start typing. Enter saves and moves down,
   Tab moves right, Esc cancels.
-- **Owner only.** Click a column letter to rename it, add a column left or right, delete
-  it, or hide it from staff (money and phone columns are hidden by default). Click a row
-  number to add a row above or below, delete it, or use it as the header row (found
-  automatically otherwise). The owner can also enter formulas.
+- **Columns (owner only).** Click a column letter to rename it, add a column left or right,
+  delete it, or hide it from staff (money and phone columns are hidden by default).
+- **Rows (owner and Whole table access).** Click a row number to add a row above or below,
+  delete it, or use it as the header row (found automatically otherwise). Staff can only
+  work below the header and can only move the header down.
 - **Staff.** On Staff & entries, tick a sheet under *What can they do?* and choose **Whole
-  table access** (every column they can see) or **Selected access** (only the columns you
-  tick, e.g. one department's step). They never see owner-only columns or the rows above
-  the header, can't change cells worked out by a formula, and can't add or delete rows or
-  columns. Their changes show in "Who did what".
+  table access** (every column they can see, plus the row tools) or **Selected access**
+  (only the columns you tick, e.g. one department's step). Staff can type values or
+  formulas in their columns; a formula can't use other tabs, INDIRECT/OFFSET/IMPORT…, or
+  any column hidden from staff. They never see owner-only columns or the rows above the
+  header. Their changes show in "Who did what".
 - **Stopping the sync** (later): the sheet is copied into the app once and the app becomes
   the master.
 

@@ -9,9 +9,10 @@ import { deleteSheetColumn, deleteSheetRow, insertSheetColumn, insertSheetRow, s
  * up to the header kept at the top while scrolling. Only the rows in view are drawn, so
  * tabs with thousands of rows stay quick.
  *
- * Click a cell to select it; double-click, Enter or start typing to change it. Enter
- * saves and moves down, Tab saves and moves right, Esc cancels. Arrow keys move.
- * The owner also gets column and row tools by clicking a column letter or row number.
+ * Click a cell to select it; double-click, Enter or start typing to change it (a value or
+ * a formula). Enter saves and moves down, Tab saves and moves right, Esc cancels. Arrow
+ * keys move. Clicking a row number gives row tools (owner and Whole table access);
+ * clicking a column letter gives column tools (owner only).
  */
 
 export type SheetGridProps = {
@@ -25,6 +26,8 @@ export type SheetGridProps = {
   headerFound: "auto" | "chosen";
   formulas: Record<string, string>;
   editable: number[];
+  /** May add and delete rows and choose the header row. */
+  rowTools: boolean;
   ownerOnly: string[];
   owner: boolean;
   live: boolean;
@@ -92,7 +95,7 @@ export function SheetGrid(p: SheetGridProps) {
   const cellKey = (idx: number, col: number) => `${p.rowNums[idx]}:${col}`;
   const valueOf = (idx: number, col: number) => edits[cellKey(idx, col)] ?? p.rows[idx]?.[col] ?? "";
   const formulaOf = (idx: number, col: number) => p.formulas[cellKey(idx, col)];
-  const canEdit = (idx: number, col: number) => p.live && editableCols.has(col) && (p.owner || (idx > headerIdx && !formulaOf(idx, col)));
+  const canEdit = (idx: number, col: number) => p.live && editableCols.has(col) && (p.owner || idx > headerIdx);
 
   const run = useCallback(
     (work: () => Promise<Res>, onError?: () => void) => {
@@ -119,7 +122,7 @@ export function SheetGrid(p: SheetGridProps) {
     const key = cellKey(idx, col);
     const was = valueOf(idx, col);
     const formula = formulaOf(idx, col);
-    if (text === (p.owner && formula ? formula : was)) return;
+    if (text === (formula ?? was)) return;
     setEdits((e) => ({ ...e, [key]: text }));
     run(
       () => saveSheetCell(p.sheetId, p.gid, p.rowNums[idx], col, text, was),
@@ -151,13 +154,10 @@ export function SheetGrid(p: SheetGridProps) {
 
   function startEdit(initial?: string) {
     if (selIdx === undefined || selCol === undefined || !canEdit(selIdx, selCol)) {
-      if (selIdx !== undefined && selCol !== undefined && p.live) {
-        setStatus({ ok: false, text: formulaOf(selIdx, selCol) && !p.owner ? "This cell is worked out by a formula in the sheet." : "You can't change this column." });
-      }
+      if (selIdx !== undefined && selCol !== undefined && p.live) setStatus({ ok: false, text: "You can't change this column." });
       return;
     }
-    const formula = formulaOf(selIdx, selCol);
-    setDraft(initial ?? (p.owner && formula ? formula : valueOf(selIdx, selCol)));
+    setDraft(initial ?? formulaOf(selIdx, selCol) ?? valueOf(selIdx, selCol));
   }
 
   function onKey(e: KeyboardEvent<HTMLDivElement>) {
@@ -207,7 +207,7 @@ export function SheetGrid(p: SheetGridProps) {
         </span>
       </div>
 
-      {p.owner && tool && (
+      {(p.owner || p.rowTools) && tool && (
         <div className="mb-2 flex flex-wrap items-center gap-2 rounded-xl border border-border bg-surface-2 px-3 py-2 text-[13px]">
           {toolCol !== undefined ? (
             <>
@@ -263,9 +263,11 @@ export function SheetGrid(p: SheetGridProps) {
           ) : toolIdx !== undefined ? (
             <>
               <span className="font-medium">Row {p.rowNums[toolIdx]}</span>
-              <button type="button" className="btn btn-sm" disabled={!p.live} onClick={() => run(() => insertSheetRow(p.sheetId, p.gid, p.rowNums[toolIdx]))}>
-                Add row above
-              </button>
+              {(p.owner || toolIdx > headerIdx) && (
+                <button type="button" className="btn btn-sm" disabled={!p.live} onClick={() => run(() => insertSheetRow(p.sheetId, p.gid, p.rowNums[toolIdx]))}>
+                  Add row above
+                </button>
+              )}
               <button type="button" className="btn btn-sm" disabled={!p.live} onClick={() => run(() => insertSheetRow(p.sheetId, p.gid, p.rowNums[toolIdx] + 1))}>
                 Add row below
               </button>
@@ -279,19 +281,21 @@ export function SheetGrid(p: SheetGridProps) {
                   Find header row automatically
                 </button>
               )}
-              <button
-                type="button"
-                className="btn btn-sm btn-ghost btn-danger"
-                disabled={!p.live}
-                onClick={() => {
-                  if (window.confirm(`Delete row ${p.rowNums[toolIdx]} from the Google Sheet? This can't be undone here.`)) {
-                    run(() => deleteSheetRow(p.sheetId, p.gid, p.rowNums[toolIdx], (p.rows[toolIdx] ?? []).join("|")));
-                    setTool(null);
-                  }
-                }}
-              >
-                Delete row
-              </button>
+              {(p.owner || toolIdx > headerIdx) && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-ghost btn-danger"
+                  disabled={!p.live}
+                  onClick={() => {
+                    if (window.confirm(`Delete row ${p.rowNums[toolIdx]} from the Google Sheet? This can't be undone here.`)) {
+                      run(() => deleteSheetRow(p.sheetId, p.gid, p.rowNums[toolIdx], (p.rows[toolIdx] ?? []).join("|")));
+                      setTool(null);
+                    }
+                  }}
+                >
+                  Delete row
+                </button>
+              )}
             </>
           ) : null}
           <button type="button" className="ml-auto text-[12.5px] text-ink-2 underline" onClick={() => setTool(null)}>
@@ -339,9 +343,9 @@ export function SheetGrid(p: SheetGridProps) {
               return (
                 <tr key={idx} style={{ height: ROW_H }}>
                   <th
-                    className={`sticky left-0 z-30 border-b border-r border-line bg-surface-2 text-[11.5px] font-medium text-ink-3 ${p.owner ? "cursor-pointer hover:text-ink" : ""}`}
+                    className={`sticky left-0 z-30 border-b border-r border-line bg-surface-2 text-[11.5px] font-medium text-ink-3 ${p.owner || p.rowTools ? "cursor-pointer hover:text-ink" : ""}`}
                     style={{ top: (k + 1) * ROW_H }}
-                    onClick={p.owner ? () => setTool({ kind: "row", idx }) : undefined}
+                    onClick={p.owner || p.rowTools ? () => setTool({ kind: "row", idx }) : undefined}
                   >
                     {p.rowNums[idx]}
                   </th>
@@ -370,8 +374,8 @@ export function SheetGrid(p: SheetGridProps) {
               return (
                 <tr key={idx} style={{ height: ROW_H }}>
                   <th
-                    className={`sticky left-0 z-10 border-b border-r border-line bg-surface-2 text-[11.5px] font-medium text-ink-3 ${p.owner ? "cursor-pointer hover:text-ink" : ""} ${sel?.i === i ? "text-ink" : ""}`}
-                    onClick={p.owner ? () => setTool({ kind: "row", idx }) : undefined}
+                    className={`sticky left-0 z-10 border-b border-r border-line bg-surface-2 text-[11.5px] font-medium text-ink-3 ${p.owner || p.rowTools ? "cursor-pointer hover:text-ink" : ""} ${sel?.i === i ? "text-ink" : ""}`}
+                    onClick={p.owner || p.rowTools ? () => setTool({ kind: "row", idx }) : undefined}
                   >
                     {p.rowNums[idx]}
                   </th>
@@ -385,13 +389,13 @@ export function SheetGrid(p: SheetGridProps) {
                       <td
                         key={c}
                         className={`${td} relative ${formula ? "italic text-ink-2" : ""} ${pending ? "text-accent" : ""} ${selected ? "outline outline-2 -outline-offset-2 outline-[var(--gold-2)]" : ""}`}
-                        style={{ background: editableHere ? "var(--surface)" : "color-mix(in srgb, var(--surface-2) 60%, var(--surface))" }}
+                        style={{ background: editableHere ? "var(--surface)" : "color-mix(in srgb, var(--surface-2) 90%, var(--surface))" }}
                         onClick={() => setSel({ i, c: ci })}
                         onDoubleClick={() => {
                           setSel({ i, c: ci });
-                          if (editableHere) setDraft(p.owner && formula ? formula : value);
+                          if (editableHere) setDraft(formula ?? value);
                         }}
-                        title={formula && p.owner ? formula : value}
+                        title={formula ?? value}
                       >
                         {selected && draft !== null ? (
                           <input
@@ -432,8 +436,8 @@ export function SheetGrid(p: SheetGridProps) {
       </div>
       <p className="mt-2 text-[12px] text-ink-3">
         {p.live ? "Changes are saved straight into the Google Sheet. " : ""}
-        Grey cells can&apos;t be changed by you{p.owner ? "" : " (other departments' columns, or cells worked out by a formula)"}. Italic cells are worked out by a formula.
-        {p.owner ? " Click a column letter or row number for its tools." : ""}
+        Grey cells can&apos;t be changed by you{p.owner ? "" : " (other departments' columns)"}. Italic cells are worked out by a formula; type = to enter one.
+        {p.owner ? " Click a column letter or row number for its tools." : p.rowTools ? " Click a row number to add or delete rows." : ""}
       </p>
     </div>
   );

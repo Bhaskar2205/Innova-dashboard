@@ -27,10 +27,12 @@ export type GridData = {
   /** The header row (1 = first row). */
   headerRow: number;
   headerFound: "auto" | "chosen";
-  /** "row:col" → the cell's formula (for the owner), or "=" (for staff), for cells worked out in the sheet. */
+  /** "row:col" → the cell's formula, for cells worked out in the sheet. */
   formulas: Record<string, string>;
   /** Sheet columns this person can change, below the header row. Empty when nothing can be saved. */
   editable: number[];
+  /** May add and delete rows and choose the header row: the owner, and staff with Whole table access. */
+  rowTools: boolean;
   /** Columns hidden from staff, by name (sent to the owner only). */
   ownerOnly: string[];
   /** Read from Google just now, and edits are saved to Google. */
@@ -77,17 +79,21 @@ export async function loadGrid(db: DB, source: Source, tab: SheetTab, v: Viewer)
   formulasRaw.forEach((r, ri) => {
     if (ri < first) return;
     r.forEach((f, c) => {
-      if (f.startsWith("=") && (owner || !ownerOnly.has(keys[c]))) formulas[`${ri + 1}:${c}`] = owner ? f : "=";
+      if (f.startsWith("=") && (owner || !ownerOnly.has(keys[c]))) formulas[`${ri + 1}:${c}`] = f;
     });
   });
   const shownRows = rows.slice(first).map((r) => (owner ? r : r.map((cell, c) => (ownerOnly.has(keys[c]) ? "" : cell))));
 
   let editable: number[] = [];
+  let rowTools = false;
   if (live) {
-    if (owner) editable = Array.from({ length: width }, (_, c) => c);
-    else if (v.role === "staff") {
+    if (owner) {
+      editable = Array.from({ length: width }, (_, c) => c);
+      rowTools = true;
+    } else if (v.role === "staff") {
       const access = v.me.sheets?.[source.id];
       if (access) editable = cols.filter((c) => access.mode === "all" || access.cols.includes(keys[c]));
+      rowTools = access?.mode === "all";
     }
   }
 
@@ -103,6 +109,7 @@ export async function loadGrid(db: DB, source: Source, tab: SheetTab, v: Viewer)
       headerFound: chosen ? "chosen" : "auto",
       formulas,
       editable,
+      rowTools,
       ownerOnly: owner ? [...ownerOnly] : [],
       live,
       warning,

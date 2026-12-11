@@ -31,8 +31,8 @@ export default async function SheetPage({ params, searchParams }: PageProps<"/sh
         owner
           ? "Every tab and column of the Google Sheet. Changes here go straight into Google; changes in Google show here. Click a column letter or row number for its tools."
           : access?.mode === "all"
-            ? "You can change every column shown here. Changes go straight into the sheet."
-            : "You can change only your department's columns (white cells). Changes go straight into the sheet."
+            ? "You can change every column shown here, type formulas, and add or delete rows (click a row number). Changes go straight into the sheet."
+            : "You can change only your department's columns (white cells), values or formulas. Changes go straight into the sheet."
       }
       actions={
         owner ? (
@@ -81,6 +81,7 @@ export default async function SheetPage({ params, searchParams }: PageProps<"/sh
             headerFound={loaded.grid.headerFound}
             formulas={loaded.grid.formulas}
             editable={loaded.grid.editable}
+            rowTools={loaded.grid.rowTools}
             ownerOnly={loaded.grid.ownerOnly}
             owner={owner}
             live={loaded.grid.live}

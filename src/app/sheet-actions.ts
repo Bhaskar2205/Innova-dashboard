@@ -4,7 +4,7 @@ import { revalidatePath, updateTag } from "next/cache";
 import { logActivity } from "@/lib/accounts";
 import { getDb, updateDb } from "@/lib/db";
 import { a1Col, a1Tab, canWriteSheets, changeLayout, readRange, writeCells } from "@/lib/google";
-import { cleanCell, columnKeys, detectHeaderRow, ownerOnlyKeys } from "@/lib/sheet-grid";
+import { cleanCell, columnKeys, detectHeaderRow, formulaProblem, ownerOnlyKeys } from "@/lib/sheet-grid";
 import { SHEETS_TAG } from "@/lib/sheets/fetch";
 import { viewer } from "@/lib/viewer";
 
@@ -13,10 +13,10 @@ import { viewer } from "@/lib/viewer";
  * each change is written straight into the Google Sheet, after reading it again so
  * nothing someone else just changed is overwritten.
  *
- * - Staff can change cell values in the columns they were given, below the header row,
- *   but never owner-only columns or cells worked out by a formula.
- * - Only the owner can rename, add or delete columns and rows, choose the header row,
- *   choose owner-only columns, and enter formulas.
+ * - Staff can change cells (values or formulas) in the columns they were given, below the
+ *   header row, but never owner-only columns, and a formula of theirs can't read them.
+ * - Staff with Whole table access can also add and delete rows and choose the header row.
+ * - Only the owner can rename, add or delete columns and choose owner-only columns.
  */
 
 type Result = { error?: string; message?: string } | void;
@@ -38,9 +38,24 @@ async function context(sheetId: string, gid: string) {
 async function ownerContext(sheetId: string, gid: string) {
   const ctx = await context(sheetId, gid);
   if ("error" in ctx) return ctx;
-  if (ctx.v.role !== "owner") return { error: "Only the owner can change the layout of a sheet." } as const;
+  if (ctx.v.role !== "owner") return { error: "Only the owner can add, delete or rename columns." } as const;
   if (!canWriteSheets()) return { error: NOT_SET_UP } as const;
   return ctx;
+}
+
+/** Adding and deleting rows: the owner, or staff with Whole table access. */
+async function rowContext(sheetId: string, gid: string) {
+  const ctx = await context(sheetId, gid);
+  if ("error" in ctx) return ctx;
+  if (ctx.v.role !== "owner" && ctx.access?.mode !== "all") return { error: "Only the owner and staff with Whole table access can add or delete rows." } as const;
+  if (!canWriteSheets()) return { error: NOT_SET_UP } as const;
+  return ctx;
+}
+
+/** A staff member's row change goes into the owner's "who did what" feed. */
+async function noteRow(ctx: { v: Awaited<ReturnType<typeof viewer>>; source: { label: string }; tab: { name: string } }, text: string) {
+  const v = ctx.v;
+  if (v?.role === "staff") await updateDb((db) => logActivity(db, { by: v.me.name, role: "staff", text: `${text} in ${ctx.source.label} · ${ctx.tab.name.trim()}` }));
 }
 
 /** The header row (0-based) and column names (at least minWidth of them), read from the sheet now. */
@@ -78,11 +93,11 @@ export async function saveSheetCell(sheetId: string, gid: string, row: number, c
     let input = text;
     if (v.role === "staff") {
       if (row <= headerIdx + 1) return { error: "Only the owner can change the header and the rows above it." };
-      if (ownerOnlyKeys(keys, settings.ownerOnly).has(key)) return { error: "You can't change that column." };
+      const hidden = ownerOnlyKeys(keys, settings.ownerOnly);
+      if (hidden.has(key)) return { error: "You can't change that column." };
       if (access?.mode === "some" && !access.cols.includes(key)) return { error: `You can't change the ${key.toLowerCase()} column. Ask the owner if you need to.` };
-      if (formula.startsWith("=")) return { error: "This cell is worked out by a formula in the sheet. Only the owner can change it." };
-      // Staff can't enter formulas: a leading = is kept as text.
-      if (input.startsWith("=")) input = `'${input}`;
+      const problem = formulaProblem(input, new Set(keys.flatMap((k, i) => (hidden.has(k) ? [i] : []))));
+      if (problem) return { error: problem };
     }
     if (now !== cleanCell(was)) {
       return { error: `Someone changed this cell to “${now || "empty"}” just now. Your change wasn't saved; open the page again to see it.` };
@@ -101,15 +116,20 @@ export async function saveSheetCell(sheetId: string, gid: string, row: number, c
 
 /** Add an empty row so it becomes row `at` (1 = first row). */
 export async function insertSheetRow(sheetId: string, gid: string, at: number): Promise<Result> {
-  const ctx = await ownerContext(sheetId, gid);
+  const ctx = await rowContext(sheetId, gid);
   if ("error" in ctx) return ctx;
   if (!Number.isInteger(at) || at < 1) return { error: "Choose where the row goes." };
   try {
+    if (ctx.v.role === "staff") {
+      const { headerIdx } = await headerNow(ctx.source.spreadsheetId, ctx.tab.name, ctx.settings.headerRows?.[gid]);
+      if (at <= headerIdx + 1) return { error: "New rows go below the header row." };
+    }
     await changeLayout(ctx.source.spreadsheetId, { insert: "ROWS", tabId: Number(gid), at: at - 1 });
   } catch (e) {
     return fail(e);
   }
   await shiftHeaderRow(sheetId, gid, at, +1);
+  await noteRow(ctx, `added row ${at}`);
   changed();
   revalidatePath("/", "layout");
   return { message: `Added row ${at}.` };
@@ -117,12 +137,22 @@ export async function insertSheetRow(sheetId: string, gid: string, at: number): 
 
 /** Delete a row. check: the row's cells as the person saw them, joined, so a row that moved isn't deleted by mistake. */
 export async function deleteSheetRow(sheetId: string, gid: string, row: number, check: string): Promise<Result> {
-  const ctx = await ownerContext(sheetId, gid);
+  const ctx = await rowContext(sheetId, gid);
   if ("error" in ctx) return ctx;
   if (!Number.isInteger(row) || row < 1) return { error: "Choose a row." };
   try {
-    const cells = await readRange(ctx.source.spreadsheetId, `${a1Tab(ctx.tab.name)}!A${row}:ZZ${row}`);
-    if ((cells[0] ?? []).map(cleanCell).join("|").replace(/\|+$/, "") !== check.replace(/\|+$/, "")) {
+    const [cells, { headerIdx, keys }] = await Promise.all([
+      readRange(ctx.source.spreadsheetId, `${a1Tab(ctx.tab.name)}!A${row}:ZZ${row}`),
+      headerNow(ctx.source.spreadsheetId, ctx.tab.name, ctx.settings.headerRows?.[gid]),
+    ]);
+    let now = (cells[0] ?? []).map(cleanCell);
+    if (ctx.v.role === "staff") {
+      if (row <= headerIdx + 1) return { error: "Only the owner can delete the header and the rows above it." };
+      // Staff saw the row without the owner-only columns.
+      const hidden = ownerOnlyKeys(keys, ctx.settings.ownerOnly);
+      now = now.map((cell, c) => (hidden.has(keys[c] ?? "") ? "" : cell));
+    }
+    if (now.join("|").replace(/\|+$/, "") !== check.replace(/\|+$/, "")) {
       return { error: "That row changed in the sheet since the page opened. Nothing was deleted; open the page again." };
     }
     await changeLayout(ctx.source.spreadsheetId, { remove: "ROWS", tabId: Number(gid), at: row - 1 });
@@ -130,6 +160,7 @@ export async function deleteSheetRow(sheetId: string, gid: string, row: number, 
     return fail(e);
   }
   await shiftHeaderRow(sheetId, gid, row + 1, -1);
+  await noteRow(ctx, `deleted row ${row}`);
   changed();
   revalidatePath("/", "layout");
   return { message: `Deleted row ${row}.` };
@@ -185,11 +216,22 @@ export async function setSheetOwnerOnly(sheetId: string, key: string, hidden: bo
   return { message: hidden ? `${key.toLowerCase()} is now hidden from staff.` : `Staff can now see ${key.toLowerCase()}.` };
 }
 
-/** Use a row as the header row (1 = first row), or 0 to let the app find it again. */
+/** Use a row as the header row (1 = first row), or 0 to let the app find it again. Owner, or staff with Whole table access. */
 export async function setSheetHeaderRow(sheetId: string, gid: string, row: number): Promise<Result> {
-  const v = await viewer();
-  if (v?.role !== "owner") return { error: "Only the owner can choose the header row." };
+  const ctx = await context(sheetId, gid);
+  if ("error" in ctx) return ctx;
+  if (ctx.v.role !== "owner" && ctx.access?.mode !== "all") return { error: "Only the owner and staff with Whole table access can choose the header row." };
   if (!Number.isInteger(row) || row < 0) return { error: "Choose a row." };
+  if (ctx.v.role === "staff" && row) {
+    // Staff don't see the rows above the header (titles and totals), so they can only move it down.
+    try {
+      const { headerIdx } = await headerNow(ctx.source.spreadsheetId, ctx.tab.name, ctx.settings.headerRows?.[gid]);
+      if (row < headerIdx + 1) return { error: "The header row can only move down from where it is." };
+    } catch (e) {
+      return fail(e);
+    }
+  }
+  await noteRow(ctx, row ? `made row ${row} the header row` : "let the app find the header row");
   await updateDb((db) => {
     db.sheetSettings ??= {};
     const s = (db.sheetSettings[sheetId] ??= {});

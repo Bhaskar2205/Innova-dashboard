@@ -58,3 +58,34 @@ export function keyLabel(key: string) {
   const t = key.toLowerCase();
   return t.charAt(0).toUpperCase() + t.slice(1);
 }
+
+/** Letters → column number: A → 0, Z → 25, AA → 26. */
+export function colIndex(letters: string) {
+  let n = 0;
+  for (const ch of letters.toUpperCase()) n = n * 26 + (ch.charCodeAt(0) - 64);
+  return n - 1;
+}
+
+/**
+ * Why a staff member's formula can't be saved, or null if it can. A formula must not
+ * read the owner-only columns (money, phone numbers) or reach them indirectly: no other
+ * tabs, no INDIRECT/OFFSET/IMPORT…, no ranges or whole rows that cover a hidden column.
+ */
+export function formulaProblem(formula: string, hidden: Set<number>): string | null {
+  if (!formula.startsWith("=")) return null;
+  const body = formula.slice(1).replace(/"[^"]*"/g, '""');
+  if (body.includes("!")) return "Formulas can only use cells on this tab.";
+  if (/\b(INDIRECT|OFFSET|IMPORTRANGE|IMPORTDATA|IMPORTXML|IMPORTHTML|IMPORTFEED)\s*\(/i.test(body)) return "That function can't be used here.";
+  if (!hidden.size) return null;
+  const blocked = "A formula can't use columns that are hidden from staff.";
+  for (const m of body.matchAll(/(?<![A-Z0-9_$])\$?([A-Z]{1,3})\$?(\d*)\s*:\s*\$?([A-Z]{1,3})\$?(\d*)/gi)) {
+    const [a, b] = [colIndex(m[1]), colIndex(m[3])].sort((x, y) => x - y);
+    for (const h of hidden) if (h >= a && h <= b) return blocked;
+  }
+  for (const m of body.matchAll(/(?<![A-Z0-9_$])\$?([A-Z]{1,3})\$?(\d+)(?![A-Z0-9_(])/gi)) {
+    if (hidden.has(colIndex(m[1]))) return blocked;
+  }
+  // Whole rows (5:5) cover every column.
+  if (/(?<![A-Z0-9_$])\$?\d+\s*:\s*\$?\d+/i.test(body)) return blocked;
+  return null;
+}
