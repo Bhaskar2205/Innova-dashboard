@@ -1,6 +1,7 @@
 import { getDb } from "@/lib/db";
 import { toCsv } from "@/lib/csv";
 import { todayIso } from "@/lib/format";
+import { stockByItem } from "@/lib/inventory";
 
 /** CSV downloads. Column names match the import templates, so a file can go out and back in. */
 export async function GET(_req: Request, ctx: RouteContext<"/export/[collection]">) {
@@ -37,6 +38,19 @@ export async function GET(_req: Request, ctx: RouteContext<"/export/[collection]
       rows = db.tasks.filter((t) => t.status === "Pending").map((t) => [t.phone, t.name, t.task, t.deadline, t.lastUpdate || "Abhi tak koi update nahi"]);
       name = "task-list-bolna";
       break;
+    case "inventory": {
+      const stock = stockByItem(db);
+      header = ["item", "category", "unit", "in_stock", "warn_at", "kept_at", "note"];
+      rows = db.inventory.filter((i) => !i.archived).map((i) => [i.name, i.category, i.unit, stock.get(i.id) ?? 0, i.reorderLevel, i.location, i.note]);
+      break;
+    }
+    case "stock-moves": {
+      const items = new Map(db.inventory.map((i) => [i.id, i]));
+      header = ["date", "item", "unit", "movement", "change", "order_or_supplier", "note", "entered_by", "entered_at"];
+      rows = db.stockMoves.map((m) => [m.date, items.get(m.itemId)?.name ?? "", items.get(m.itemId)?.unit ?? "", m.kind, m.change, m.ref, m.note, m.by, m.at]);
+      name = "stock-history";
+      break;
+    }
     default:
       return new Response("Unknown export", { status: 404 });
   }

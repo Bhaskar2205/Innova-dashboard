@@ -24,18 +24,41 @@ const groups: { title: string; items: Item[] }[] = [
     title: "Manage",
     items: [
       { href: "/orders", label: "Orders", icon: "orders" },
+      { href: "/inventory", label: "Inventory", icon: "box" },
       { href: "/production", label: "Production", icon: "production" },
       { href: "/stones", label: "Stones", icon: "stones" },
       { href: "/quality", label: "Quality", icon: "quality" },
       { href: "/tasks", label: "Follow-up calls", icon: "calls" },
     ],
   },
+  {
+    title: "Portals",
+    items: [
+      { href: "/clients", label: "Clients & requests", icon: "clients" },
+      { href: "/team", label: "Staff & entries", icon: "team" },
+      { href: "/portals", label: "How portals work", icon: "portal" },
+    ],
+  },
   { title: "Setup", items: [{ href: "/setup", label: "Data & setup", icon: "setup" }] },
 ];
 
+/** Gold-edged sign-out button: full width at the foot of the sidebar, small in the phone's top bar. */
+function SignOutButton({ compact = false }: { compact?: boolean }) {
+  return (
+    <button
+      type="submit"
+      className={`flex items-center justify-center gap-2 rounded-lg border border-[rgba(216,174,99,0.5)] font-medium text-gold-1 transition-colors hover:border-gold hover:bg-[rgba(216,174,99,0.14)] ${
+        compact ? "px-3 py-1.5 text-[12.5px]" : "w-full px-3 py-2.5 text-[13.5px]"
+      }`}
+    >
+      <Icon name="logout" size={compact ? 15 : 17} />
+      Sign out
+    </button>
+  );
+}
+
 export function Nav({ signOut }: { signOut: boolean }) {
   const pathname = usePathname();
-  if (pathname === "/login") return null;
   const isActive = (href: string) => (href === "/" ? pathname === "/" : pathname.startsWith(href));
 
   return (
@@ -51,6 +74,11 @@ export function Nav({ signOut }: { signOut: boolean }) {
           <div className="font-display text-gold-leaf whitespace-nowrap text-[16px] font-semibold uppercase tracking-[0.1em]">Innov Creaton</div>
           <div className="mt-0.5 whitespace-nowrap text-[8.5px] font-medium uppercase tracking-[0.2em] text-side-ink-2">Fine jewellery · Jaipur</div>
         </div>
+        {signOut && (
+          <form action={logout} className="ml-auto md:hidden">
+            <SignOutButton compact />
+          </form>
+        )}
       </div>
       <div className="hairline-gold relative mx-6 mb-4 hidden h-px opacity-40 md:block" aria-hidden />
       <nav className="relative flex gap-1 overflow-x-auto px-3 pb-3 md:flex-1 md:flex-col md:gap-0 md:overflow-y-auto md:px-4 md:pb-4">
@@ -86,21 +114,8 @@ export function Nav({ signOut }: { signOut: boolean }) {
         ))}
       </nav>
       {signOut && (
-        <form action={logout} className="relative hidden border-t border-side-line px-4 py-3 md:block">
-          <button
-            type="submit"
-            className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-[13.5px] text-side-ink-2 transition-colors hover:bg-side-2/60 hover:text-side-ink"
-          >
-            <Icon name="logout" />
-            Sign out
-          </button>
-        </form>
-      )}
-      {signOut && (
-        <form action={logout} className="px-3 pb-3 md:hidden">
-          <button type="submit" className="rounded-lg px-3 py-1.5 text-[13px] text-side-ink-2 hover:text-side-ink">
-            Sign out
-          </button>
+        <form action={logout} className="relative hidden border-t border-side-line px-4 py-4 md:block">
+          <SignOutButton />
         </form>
       )}
     </aside>

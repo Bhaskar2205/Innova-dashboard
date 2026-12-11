@@ -1,8 +1,41 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { AUTH_COOKIE, isSignedIn } from "./lib/auth";
+import { clientDomain, hostOnly, staffDomain } from "./lib/portals";
 
-/** With a password set (and always online), every page needs signing in first. */
+/**
+ * Decides which dashboard a request belongs to.
+ *
+ * - On the staff portal's own address (STAFF_DOMAIN), everything goes to /staff.
+ * - On the client portal's own address (CLIENT_DOMAIN), everything goes to /portal.
+ * - /staff and /portal check their own sign-in (name + PIN, login ID + password).
+ * - Every other page is the owner's dashboard and needs the owner's password.
+ * - /photos checks sign-in itself, because owners, staff and clients all see photos.
+ */
+const portalPrefix = (path: string, prefix: string) => path === prefix || path.startsWith(`${prefix}/`);
+
+/** The same address the visitor used (portal domain included), at another path. */
+function onSameHost(request: NextRequest, path: string) {
+  const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host");
+  const proto = request.headers.get("x-forwarded-proto") ?? request.nextUrl.protocol.replace(":", "");
+  return host ? new URL(path, `${proto}://${host}`) : new URL(path, request.url);
+}
+
 export async function proxy(request: NextRequest) {
+  const path = request.nextUrl.pathname;
+  const host = hostOnly(request.headers.get("host") ?? "");
+  const shared = path.startsWith("/photos/");
+
+  for (const [domain, prefix] of [
+    [staffDomain(), "/staff"],
+    [clientDomain(), "/portal"],
+  ] as const) {
+    if (!domain || host !== domain) continue;
+    if (portalPrefix(path, prefix) || shared) return NextResponse.next();
+    return NextResponse.redirect(onSameHost(request, prefix));
+  }
+
+  if (portalPrefix(path, "/staff") || portalPrefix(path, "/portal") || shared || path === "/login") return NextResponse.next();
+
   if (await isSignedIn(request.cookies.get(AUTH_COOKIE)?.value)) return NextResponse.next();
   if (request.method !== "GET" && request.method !== "HEAD") {
     return new NextResponse("Please sign in again.", { status: 401 });
@@ -14,5 +47,5 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!login|api/photo-sync|_next/static|_next/image|favicon.ico|icon.svg).*)"],
+  matcher: ["/((?!api/photo-sync|_next/static|_next/image|favicon.ico|icon.svg).*)"],
 };

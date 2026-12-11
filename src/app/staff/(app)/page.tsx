@@ -1,0 +1,59 @@
+import Link from "next/link";
+import { requireStaff } from "@/lib/accounts";
+import { todayIso } from "@/lib/format";
+import { Icon } from "@/components/icons";
+import { StaffShell } from "@/components/portal-shell";
+import { staffLogout } from "../actions";
+
+const TILES = [
+  { href: "/staff/stock", icon: "box", title: "Stock in / out", hi: "स्टॉक आया / गया", text: "Metal, stones, findings, packaging" },
+  { href: "/staff/production", icon: "production", title: "Production", hi: "आज का उत्पादन", text: "Cast, set, QC, dispatched" },
+  { href: "/staff/qc", icon: "quality", title: "Rejection", hi: "रिजेक्शन / QC", text: "Rejected pieces and why" },
+  { href: "/staff/orders", icon: "orders", title: "Order stage", hi: "ऑर्डर स्टेज", text: "Move an order forward" },
+];
+
+export default async function StaffHome() {
+  const { db, me } = await requireStaff();
+  const today = todayIso();
+  const mine = db.activity
+    .filter((a) => a.role === "staff" && a.by === me.name && new Date(a.at).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }) === today)
+    .reverse();
+  const time = (iso: string) => new Date(iso).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true, timeZone: "Asia/Kolkata" });
+
+  return (
+    <StaffShell name={me.name} back={false} signOut={staffLogout}>
+      <h1 className="font-display text-[32px] font-semibold leading-tight">Namaste, {me.name}</h1>
+      <p className="mb-5 mt-1 text-[14px] text-ink-2">What would you like to enter? · क्या दर्ज करना है?</p>
+      <div className="grid grid-cols-2 gap-3">
+        {TILES.map((t) => (
+          <Link
+            key={t.href}
+            href={t.href}
+            className="group flex min-h-[148px] flex-col rounded-2xl border border-border bg-surface p-4 shadow-card transition-[border-color,box-shadow] hover:border-[#d8ae63] hover:shadow-lift active:scale-[0.99]"
+          >
+            <span className="bg-gold-leaf grid h-11 w-11 place-items-center rounded-full text-onyx">
+              <Icon name={t.icon} size={20} />
+            </span>
+            <span className="mt-3 text-[16px] font-semibold leading-tight">{t.title}</span>
+            <span className="text-[13px] text-accent">{t.hi}</span>
+            <span className="mt-auto pt-1 text-[12px] text-ink-3">{t.text}</span>
+          </Link>
+        ))}
+      </div>
+
+      <h2 className="mt-8 text-[13px] font-semibold uppercase tracking-[0.14em] text-ink-3">Your entries today · आज की एंट्री</h2>
+      {mine.length === 0 ? (
+        <p className="mt-2 rounded-xl border border-dashed border-border px-4 py-5 text-center text-[13.5px] text-ink-3">Nothing entered yet today.</p>
+      ) : (
+        <ul className="mt-2 divide-y divide-line rounded-2xl border border-border bg-surface">
+          {mine.map((a) => (
+            <li key={a.id} className="flex gap-3 px-4 py-3 text-[13.5px]">
+              <span className="tnum w-[62px] shrink-0 text-ink-3">{time(a.at)}</span>
+              <span>{a.text}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </StaffShell>
+  );
+}

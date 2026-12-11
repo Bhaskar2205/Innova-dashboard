@@ -100,6 +100,104 @@ export type Source = {
   metalFilter?: string;
 };
 
+/* ---------- Inventory ---------- */
+
+export const INVENTORY_CATEGORIES = ["Metal", "Stones", "Findings", "Packaging", "Plating & chemicals", "Tools & consumables", "Finished goods", "Other"] as const;
+export const INVENTORY_UNITS = ["g", "kg", "pcs", "pairs", "ct", "ml", "L", "m", "sets"] as const;
+
+export type InventoryItem = {
+  id: string;
+  name: string;
+  category: string;
+  unit: string;
+  /** Warn when stock falls to this or below. 0 = no warning. */
+  reorderLevel: number;
+  location: string;
+  note: string;
+  archived?: boolean;
+  createdAt: string;
+};
+
+/** in = received, out = issued or used, count = physical count (the change makes stock match it). */
+export type StockMoveKind = "in" | "out" | "count";
+
+export type StockMove = {
+  id: string;
+  itemId: string;
+  kind: StockMoveKind;
+  /** Signed change to stock: + for in, − for out, either for a count. */
+  change: number;
+  date: string;
+  /** Order, supplier, job worker or bill number. */
+  ref: string;
+  note: string;
+  /** Who entered it: "Owner" or the staff member's name. */
+  by: string;
+  at: string;
+};
+
+/* ---------- Portals: staff and clients ---------- */
+
+export type StaffMember = {
+  id: string;
+  name: string;
+  /** scrypt hash of the 6-digit PIN; the PIN itself is never stored. */
+  pinHash: string;
+  active: boolean;
+  createdAt: string;
+  lastSeenAt?: string;
+  /** Raised when the PIN is reset or access removed, which signs out old sessions. */
+  v: number;
+};
+
+export type ClientAccount = {
+  id: string;
+  name: string;
+  loginId: string;
+  passHash: string;
+  /** Names that mean this client in orders (Client) and the sampling sheet (BRAND), matched ignoring case. */
+  matches: string[];
+  contact: string;
+  active: boolean;
+  createdAt: string;
+  lastSeenAt?: string;
+  v: number;
+};
+
+export const REQUEST_KINDS = ["New order", "New sample", "Sample feedback", "Question"] as const;
+export type RequestKind = (typeof REQUEST_KINDS)[number];
+export const REQUEST_STATUSES = ["New", "Seen", "Accepted", "Done", "Declined"] as const;
+export type RequestStatus = (typeof REQUEST_STATUSES)[number];
+
+export type ClientRequest = {
+  id: string;
+  clientId: string;
+  clientName: string;
+  kind: RequestKind;
+  title: string;
+  details: string;
+  qty: number;
+  targetDate: string;
+  /** Sample or product SKU the request is about. */
+  sku: string;
+  status: RequestStatus;
+  /** Owner's reply, shown to the client. */
+  reply: string;
+  /** Set when an order request was turned into an order. */
+  orderId?: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+/** One line in the "who did what" feed: staff entries, client requests, owner replies. */
+export type Activity = {
+  id: string;
+  at: string;
+  by: string;
+  role: "owner" | "staff" | "client";
+  text: string;
+};
+
 /** Collections that started as demo data and can be cleared or replaced by CSV import. */
 export const SAMPLE_COLLECTIONS = ["orders", "weekly", "stones", "qc", "tasks"] as const;
 export type SampleCollection = (typeof SAMPLE_COLLECTIONS)[number];
@@ -114,10 +212,20 @@ export type DB = {
   tasks: Task[];
   openItems: OpenItem[];
   sources: Source[];
+  inventory: InventoryItem[];
+  stockMoves: StockMove[];
+  staff: StaffMember[];
+  clients: ClientAccount[];
+  requests: ClientRequest[];
+  activity: Activity[];
   meta: {
     createdAt: string;
     sample: Record<SampleCollection, boolean>;
     /** Built-in sheet links the user removed on Data & setup, so they are not added back. */
     removedSources?: string[];
+    /** Signs staff and client sessions when SESSION_SECRET is not set. */
+    secret?: string;
+    /** Failed sign-ins per account, to slow down guessing. */
+    loginFails?: Record<string, { count: number; until: string }>;
   };
 };

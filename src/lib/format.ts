@@ -55,6 +55,13 @@ export function todayIso() {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
 }
 
+/** The date n days before today (India time), as YYYY-MM-DD. */
+export function daysAgoIso(n: number) {
+  const d = new Date(`${todayIso()}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - n);
+  return d.toISOString().slice(0, 10);
+}
+
 export function daysBetween(fromIso: string, toIso: string) {
   return Math.round((Date.parse(toIso) - Date.parse(fromIso)) / 86_400_000);
 }

@@ -10,11 +10,18 @@ import { nextOrderId } from "@/lib/derive";
 import { parseCsvObjects } from "@/lib/csv";
 import { todayIso } from "@/lib/format";
 import { createSeed } from "@/lib/seed";
+import { hashSecret, logActivity, sameName } from "@/lib/accounts";
+import { applyStockMove, describeMove, STARTER_ITEMS } from "@/lib/inventory";
 import { discoverTabs, SHEETS_TAG, spreadsheetIdFromUrl } from "@/lib/sheets/fetch";
 import {
+  INVENTORY_CATEGORIES,
+  INVENTORY_UNITS,
   ORDER_STATUSES,
+  REQUEST_STATUSES,
   SAMPLE_COLLECTIONS,
   TASK_STATUSES,
+  type RequestStatus,
+  type StockMoveKind,
   type DB,
   type Order,
   type OrderStatus,
@@ -573,4 +580,305 @@ export async function importCsv(collection: SampleCollection, fd: FormData): Pro
   done();
   if (!added) return { error: `No rows could be read. Check the column names match the template (${skipped} skipped).` };
   return { message: `Imported ${added} row${added === 1 ? "" : "s"}${skipped ? `, skipped ${skipped}` : ""}.` };
+}
+
+/* ---------------- Inventory ---------------- */
+
+export async function saveItem(fd: FormData): Promise<Result> {
+  await requireSignIn();
+  const id = str(fd, "id", 40);
+  const name = str(fd, "name", 80);
+  if (!name) return { error: "Give the item a name." };
+  const category = str(fd, "category", 40);
+  const unit = str(fd, "unit", 12);
+  const fields = {
+    name,
+    category: (INVENTORY_CATEGORIES as readonly string[]).includes(category) ? category : "Other",
+    unit: (INVENTORY_UNITS as readonly string[]).includes(unit) ? unit : "pcs",
+    reorderLevel: Math.max(0, numOr(fd, "reorderLevel")),
+    location: str(fd, "location", 60),
+    note: str(fd, "note", 200),
+  };
+  const opening = numOr(fd, "opening");
+  const err = await updateDb((db) => {
+    if (db.inventory.some((i) => !i.archived && i.id !== id && sameName(i.name, name))) return `${name} is already in the list.`;
+    if (id) {
+      const item = db.inventory.find((i) => i.id === id);
+      if (!item) return "That item was removed.";
+      Object.assign(item, fields);
+      return null;
+    }
+    const item = { id: newId("i"), ...fields, createdAt: new Date().toISOString() };
+    db.inventory.push(item);
+    if (opening > 0) applyStockMove(db, { itemId: item.id, kind: "count", qty: opening, date: todayIso(), ref: "", note: "Opening stock", by: "Owner" });
+    return null;
+  });
+  if (err) return { error: err };
+  done();
+}
+
+export async function addStarterItems(): Promise<Result> {
+  await requireSignIn();
+  const added = await updateDb((db) => {
+    let n = 0;
+    for (const s of STARTER_ITEMS) {
+      if (db.inventory.some((i) => !i.archived && sameName(i.name, s.name))) continue;
+      db.inventory.push({ id: newId("i"), ...s, location: "", note: "", createdAt: new Date().toISOString() });
+      n++;
+    }
+    return n;
+  });
+  done();
+  return { message: `Added ${added} items. Edit or remove any you don't use, then record opening stock.` };
+}
+
+/** Items with no movements are deleted; items with history are hidden but kept, so the ledger stays complete. */
+export async function removeItem(id: string): Promise<Result> {
+  await requireSignIn();
+  await updateDb((db) => {
+    const used = db.stockMoves.some((m) => m.itemId === id);
+    if (used) {
+      const item = db.inventory.find((i) => i.id === id);
+      if (item) item.archived = true;
+    } else db.inventory = db.inventory.filter((i) => i.id !== id);
+  });
+  done();
+}
+
+export async function ownerStockMove(fd: FormData): Promise<Result> {
+  await requireSignIn();
+  const kind = str(fd, "kind") as StockMoveKind;
+  if (!["in", "out", "count"].includes(kind)) return { error: "Pick received, issued or count." };
+  const dateIn = str(fd, "date");
+  const res = await updateDb((db) => {
+    const r = applyStockMove(db, {
+      itemId: str(fd, "itemId", 40),
+      kind,
+      qty: numOr(fd, "qty", NaN),
+      date: isDate(dateIn) ? dateIn : todayIso(),
+      ref: str(fd, "ref", 80),
+      note: str(fd, "note", 200),
+      by: "Owner",
+    });
+    if ("error" in r) return r;
+    logActivity(db, { by: "Owner", role: "owner", text: describeMove(r.item, r.move, r.stock) });
+    return null;
+  });
+  if (res) return res;
+  done();
+}
+
+/* ---------------- Staff accounts ---------------- */
+
+const pinOk = (pin: string) => /^\d{6}$/.test(pin);
+
+export async function addStaff(fd: FormData): Promise<Result & { share?: string }> {
+  await requireSignIn();
+  const name = str(fd, "name", 40);
+  const pin = str(fd, "pin", 6);
+  if (!name) return { error: "Enter the staff member's name." };
+  if (!pinOk(pin)) return { error: "The PIN must be 6 digits." };
+  const pinHash = await hashSecret(pin);
+  const err = await updateDb((db) => {
+    if (db.staff.some((x) => sameName(x.name, name))) return `There is already a staff member called ${name}. Add a surname or number.`;
+    db.staff.push({ id: newId("st"), name, pinHash, active: true, createdAt: new Date().toISOString(), v: 1 });
+    logActivity(db, { by: "Owner", role: "owner", text: `gave ${name} access to the staff portal` });
+    return null;
+  });
+  if (err) return { error: err };
+  done();
+  return { message: "Added.", share: `${str(fd, "address", 200)}\nName: ${name}\nPIN: ${pin}` };
+}
+
+export async function resetStaffPin(id: string, fd: FormData): Promise<Result & { share?: string }> {
+  await requireSignIn();
+  const pin = str(fd, "pin", 6);
+  if (!pinOk(pin)) return { error: "The PIN must be 6 digits." };
+  const pinHash = await hashSecret(pin);
+  const name = await updateDb((db) => {
+    const s = db.staff.find((x) => x.id === id);
+    if (!s) return null;
+    s.pinHash = pinHash;
+    s.v++;
+    return s.name;
+  });
+  if (!name) return { error: "That staff member was removed." };
+  done();
+  return { message: "PIN changed.", share: `${str(fd, "address", 200)}\nName: ${name}\nPIN: ${pin}` };
+}
+
+export async function setStaffActive(id: string, active: boolean): Promise<Result> {
+  await requireSignIn();
+  await updateDb((db) => {
+    const s = db.staff.find((x) => x.id === id);
+    if (!s) return;
+    s.active = active;
+    s.v++;
+    logActivity(db, { by: "Owner", role: "owner", text: `${active ? "restored" : "removed"} ${s.name}'s staff portal access` });
+  });
+  done();
+}
+
+export async function deleteStaff(id: string): Promise<Result> {
+  await requireSignIn();
+  await updateDb((db) => {
+    db.staff = db.staff.filter((x) => x.id !== id);
+  });
+  done();
+}
+
+/* ---------------- Client accounts ---------------- */
+
+const splitNames = (s: string) => [...new Set(s.split(/[,\n]/).map((x) => x.trim()).filter(Boolean))].slice(0, 12);
+
+export async function addClient(fd: FormData): Promise<Result & { share?: string }> {
+  await requireSignIn();
+  const name = str(fd, "name", 60);
+  const loginId = str(fd, "loginId", 30).toLowerCase();
+  const password = str(fd, "password", 60);
+  if (!name) return { error: "Enter the client's name." };
+  if (!/^[a-z0-9._-]{3,30}$/.test(loginId)) return { error: "Login ID: 3 to 30 letters or digits, no spaces." };
+  if (password.length < 8) return { error: "The password needs at least 8 characters." };
+  const passHash = await hashSecret(password);
+  const matches = splitNames(str(fd, "matches", 400));
+  const err = await updateDb((db) => {
+    if (db.clients.some((c) => c.loginId === loginId)) return `The login ID ${loginId} is taken.`;
+    db.clients.push({
+      id: newId("cl"),
+      name,
+      loginId,
+      passHash,
+      matches: matches.length ? matches : [name],
+      contact: str(fd, "contact", 120),
+      active: true,
+      createdAt: new Date().toISOString(),
+      v: 1,
+    });
+    logActivity(db, { by: "Owner", role: "owner", text: `gave ${name} access to the client portal` });
+    return null;
+  });
+  if (err) return { error: err };
+  done();
+  return { message: "Added.", share: `${str(fd, "address", 200)}\nLogin ID: ${loginId}\nPassword: ${password}` };
+}
+
+export async function updateClient(id: string, fd: FormData): Promise<Result> {
+  await requireSignIn();
+  const name = str(fd, "name", 60);
+  if (!name) return { error: "Enter the client's name." };
+  const matches = splitNames(str(fd, "matches", 400));
+  await updateDb((db) => {
+    const c = db.clients.find((x) => x.id === id);
+    if (!c) return;
+    c.name = name;
+    c.matches = matches.length ? matches : [name];
+    c.contact = str(fd, "contact", 120);
+  });
+  done();
+}
+
+export async function resetClientPassword(id: string, fd: FormData): Promise<Result & { share?: string }> {
+  await requireSignIn();
+  const password = str(fd, "password", 60);
+  if (password.length < 8) return { error: "The password needs at least 8 characters." };
+  const passHash = await hashSecret(password);
+  const loginId = await updateDb((db) => {
+    const c = db.clients.find((x) => x.id === id);
+    if (!c) return null;
+    c.passHash = passHash;
+    c.v++;
+    return c.loginId;
+  });
+  if (!loginId) return { error: "That client was removed." };
+  done();
+  return { message: "Password changed.", share: `${str(fd, "address", 200)}\nLogin ID: ${loginId}\nPassword: ${password}` };
+}
+
+export async function setClientActive(id: string, active: boolean): Promise<Result> {
+  await requireSignIn();
+  await updateDb((db) => {
+    const c = db.clients.find((x) => x.id === id);
+    if (!c) return;
+    c.active = active;
+    c.v++;
+    logActivity(db, { by: "Owner", role: "owner", text: `${active ? "restored" : "removed"} ${c.name}'s client portal access` });
+  });
+  done();
+}
+
+export async function deleteClient(id: string): Promise<Result> {
+  await requireSignIn();
+  await updateDb((db) => {
+    db.clients = db.clients.filter((x) => x.id !== id);
+  });
+  done();
+}
+
+/* ---------------- Client requests ---------------- */
+
+export async function answerRequest(id: string, fd: FormData): Promise<Result> {
+  await requireSignIn();
+  const status = str(fd, "status") as RequestStatus;
+  if (!(REQUEST_STATUSES as readonly string[]).includes(status)) return { error: "Pick a status." };
+  const reply = str(fd, "reply", 1000);
+  await updateDb((db) => {
+    const r = db.requests.find((x) => x.id === id);
+    if (!r) return;
+    const changed = r.status !== status || r.reply !== reply;
+    r.status = status;
+    r.reply = reply;
+    r.updatedAt = new Date().toISOString();
+    if (changed) logActivity(db, { by: "Owner", role: "owner", text: `answered ${r.clientName}'s request “${r.title}”: ${status}` });
+  });
+  done();
+}
+
+export async function markRequestSeen(id: string): Promise<Result> {
+  await requireSignIn();
+  await updateDb((db) => {
+    const r = db.requests.find((x) => x.id === id);
+    if (r && r.status === "New") {
+      r.status = "Seen";
+      r.updatedAt = new Date().toISOString();
+    }
+  });
+  done();
+}
+
+/** Turn a client's order request into an order on the Orders page. */
+export async function requestToOrder(id: string): Promise<Result> {
+  await requireSignIn();
+  const res = await updateDb((db) => {
+    const r = db.requests.find((x) => x.id === id);
+    if (!r) return { error: "That request was removed." };
+    if (r.orderId) return { error: `Already order ${r.orderId}.` };
+    const client = db.clients.find((c) => c.id === r.clientId);
+    const today = todayIso();
+    const due = /^\d{4}-\d{2}-\d{2}$/.test(r.targetDate) ? r.targetDate : new Date(Date.now() + 30 * 86400_000).toISOString().slice(0, 10);
+    const order: Order = {
+      id: nextOrderId(db.orders),
+      client: client?.matches[0] ?? r.clientName,
+      country: "",
+      product: r.title,
+      metal: "",
+      stone: "",
+      stonesPerPc: 0,
+      qty: r.qty,
+      value: 0,
+      orderDate: today,
+      dueDate: due,
+      stageNo: 1,
+      unit: "",
+      status: "On track",
+      notes: [r.sku && `SKU ${r.sku}`, r.details, `From client portal request`].filter(Boolean).join(" · "),
+    };
+    db.orders.push(order);
+    r.orderId = order.id;
+    r.status = "Accepted";
+    r.updatedAt = new Date().toISOString();
+    logActivity(db, { by: "Owner", role: "owner", text: `accepted ${r.clientName}'s request “${r.title}” as order ${order.id}` });
+    return { message: `Created order ${order.id}. Fill in metal, value and the rest on the Orders page.` };
+  });
+  done();
+  return res;
 }

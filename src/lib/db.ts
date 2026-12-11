@@ -22,6 +22,8 @@ export type StorageMode = "database" | "file" | "temporary";
 const KV_URL = process.env.KV_REST_API_URL ?? process.env.UPSTASH_REDIS_REST_URL ?? "";
 const KV_TOKEN = process.env.KV_REST_API_TOKEN ?? process.env.UPSTASH_REDIS_REST_TOKEN ?? "";
 const KV_KEY = process.env.DB_KEY ?? "innov-dashboard:db";
+/** Counts saves, so two people saving at once can't overwrite each other's change. */
+const KV_VERSION_KEY = `${KV_KEY}:version`;
 
 const LOCAL_DIR = process.env.DATA_DIR ?? path.join(process.cwd(), "data");
 const TEMP_DIR = path.join(os.tmpdir(), "innov-dashboard-data");
@@ -100,6 +102,13 @@ let writeChain: Promise<unknown> = Promise.resolve();
  * SHEET_SAMPLING) are linked automatically, unless they were removed on Data & setup.
  */
 function withNewSheets(db: DB): DB {
+  // Lists added after the data was first created start empty.
+  db.inventory ??= [];
+  db.stockMoves ??= [];
+  db.staff ??= [];
+  db.clients ??= [];
+  db.requests ??= [];
+  db.activity ??= [];
   const removed = new Set(db.meta.removedSources ?? []);
   for (const src of envSources()) {
     if (removed.has(src.id) || db.sources.some((s) => s.id === src.id || (s.kind === src.kind && s.spreadsheetId === src.spreadsheetId))) continue;
@@ -108,41 +117,64 @@ function withNewSheets(db: DB): DB {
   return db;
 }
 
-async function readRaw(): Promise<DB> {
+type Snapshot = { db: DB; version: string };
+
+async function readRaw(): Promise<Snapshot> {
   if (storageMode() === "database") {
-    const value = await redis(["GET", KV_KEY]);
-    if (typeof value === "string" && value) return withNewSheets(JSON.parse(value) as DB);
+    const [value, version] = (await redisPipeline([
+      ["GET", KV_KEY],
+      ["GET", KV_VERSION_KEY],
+    ])) as [string | null, string | null];
+    if (typeof value === "string" && value) return { db: withNewSheets(JSON.parse(value) as DB), version: version ?? "0" };
   } else {
     try {
-      return withNewSheets(JSON.parse(await fs.readFile(dbFile(), "utf8")) as DB);
+      return { db: withNewSheets(JSON.parse(await fs.readFile(dbFile(), "utf8")) as DB), version: "" };
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
     }
   }
   const fresh = createSeed();
-  await writeRaw(fresh);
-  return fresh;
+  await writeRaw(fresh, "0");
+  return readRaw();
 }
 
-async function writeRaw(db: DB) {
-  if (storageMode() === "database") await redis(["SET", KV_KEY, JSON.stringify(db)]);
-  else await writeFile(db);
+/** Save only if nobody else saved since `version` was read (database). Returns false if they did. */
+const SAVE_IF_UNCHANGED = `
+local v = redis.call('GET', KEYS[2]) or '0'
+if v ~= ARGV[1] then return 0 end
+redis.call('SET', KEYS[1], ARGV[2])
+redis.call('INCR', KEYS[2])
+return 1`;
+
+async function writeRaw(db: DB, version: string): Promise<boolean> {
+  if (storageMode() === "database") {
+    return Number(await redis(["EVAL", SAVE_IF_UNCHANGED, "2", KV_KEY, KV_VERSION_KEY, version, JSON.stringify(db)])) === 1;
+  }
+  await writeFile(db);
+  return true;
 }
 
 /** Read the whole store. Marks the page as rendered per request. */
 export async function getDb(): Promise<DB> {
   await connection();
   await writeChain;
-  return readRaw();
+  return (await readRaw()).db;
 }
 
-/** Apply a change to the store. Changes run one at a time (per server instance). */
+/**
+ * Apply a change to the store. On this server, changes run one at a time. Online,
+ * where several servers (and staff on their phones) may save at once, a save that
+ * finds someone else saved first re-reads and applies the change again.
+ */
 export function updateDb<T>(fn: (db: DB) => T | Promise<T>): Promise<T> {
   const run = writeChain.then(async () => {
-    const db = await readRaw();
-    const result = await fn(db);
-    await writeRaw(db);
-    return result;
+    for (let attempt = 1; ; attempt++) {
+      const { db, version } = await readRaw();
+      const result = await fn(db);
+      if (await writeRaw(db, version)) return result;
+      if (attempt >= 8) throw new Error("Too many people saved at the same moment. Please try again.");
+      await new Promise((r) => setTimeout(r, 40 * attempt + Math.random() * 80));
+    }
   });
   writeChain = run.catch(() => undefined);
   return run;

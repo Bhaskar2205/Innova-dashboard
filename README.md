@@ -2,8 +2,20 @@
 
 A Next.js dashboard for Innov Creaton (jewellery manufacturing, Jaipur), built from the
 "Innov Creation chat history" (3 to 9 Dec 2026). It brings the Google Sheets you already
-keep into one place and lets you manage orders, production, stones, quality checks and
-follow-up calls.
+keep into one place and lets you manage orders, production, stones, inventory, quality
+checks and follow-up calls.
+
+It has **three doors into one system**:
+
+| Door | Address | Who | Signs in with |
+| --- | --- | --- | --- |
+| Owner dashboard | `/` (the main address) | You | The dashboard password |
+| Staff portal | `/staff`, or its own domain | Workshop staff, on their phones | Their name + a 6-digit PIN |
+| Client portal | `/portal`, or its own domain | Your clients (brands) | A login ID + password |
+
+All three share one database: what staff enter and what clients send shows up in your
+dashboard straight away, and your replies show up in the client portal. The
+**How portals work** page in the dashboard explains it with your real addresses.
 
 ## Run it
 
@@ -33,6 +45,10 @@ For everyday use on the office computer, `npm run build && npm start` is faster.
 | Production | Your data | 10 stages with capacity and load; log weekly output |
 | Stones | Your data | Stock vs what open orders still need; stock in/out log |
 | Quality | Your data | Log QC rejects; rejects by cause; weekly rejection rate |
+| Inventory | Your data | Workshop stock (metal, stones, findings, plating, packaging, tools): received, issued, counted; running-low list; full history |
+| Clients & requests | Portals | Requests from clients (reply, turn into an order); give clients a login and choose which orders and samples they see |
+| Staff & entries | Portals | Give staff a PIN; see who entered what, and when |
+| How portals work | Guide | The three doors, your addresses, step-by-step setup, who can see what |
 | Follow-up calls | Your data | Task list for the Bolna AI calling agent: download for Bolna, upload Bolna's report |
 | Data & setup | Settings | Link sheets and pick tabs, import/export CSV, clear sample data, open items |
 
@@ -48,8 +64,8 @@ clear the samples.
     [Put it online](#put-it-online)). Copy the same `KV_REST_API_URL` and
     `KV_REST_API_TOKEN` into `.env.local` and the office computer uses that database
     too, so both show the same entries.
-- `data/photos/` and `data/photos.json`: product photos saved by "Sync photos". This only
-  works on the office computer for now.
+- Product photos are downloaded from the sheets and kept with the data (in `data/photos/`
+  on the office computer, or in the database online). Online they refresh every night.
 - Google Sheets are read live and never written to. They must be shared as
   **"Anyone with the link can view"**. Figures refresh every 5 minutes, or straight away
   with **Refresh**.
@@ -64,7 +80,8 @@ clear the samples.
 - "Still with job workers" is the net of the sheet's *Pending To Receive* column.
 - Photos come from Google's Excel export, which keeps pictures pasted into cells. Each
   photo is matched to its row's SKU (batch tabs) or Sr number (job-work tab). The
-  sampling sheet is skipped: its Excel export is over 500 MB.
+  sampling sheet is too big for that (over 500 MB), so its photos come from each tab's
+  web view instead.
 - Sampling: a sample is *delivered* when DELIVERY says DELIVERED; *cancelled*, *ignored* or
   *hidden* for CANCEL, IGNORE or HIDE; otherwise it is *ready to ship* when every step
   column (CAD … ENAMEL) says READY or NA, and *in progress* until then. A name in a step
@@ -91,5 +108,34 @@ These steps are for Vercel.
    turn off **Vercel Authentication** so staff without a Vercel account can open the site.
    The dashboard password above still protects it.
 
-Photo sync downloads more than 100 MB per sheet and stores the pictures on disk, so it
-stays on the office computer. The online site shows every other page live.
+## Staff and client portals
+
+**Giving access**
+
+- **Staff:** Staff & entries → **Add staff**. Copy the name, PIN and address it shows, or
+  press **Send on WhatsApp**. Staff open the address on their phone and can add it to the
+  home screen. They can record stock in/out, daily production, rejections, and move an
+  order to its next stage. They never see money, clients' details or job workers.
+- **Clients:** Clients & requests → **Give a client access**. Under *Show orders and
+  samples for*, pick the names they appear under (the client on your orders, the BRAND in
+  the sampling sheet). They see only those orders and samples, with photos, and can send
+  you requests: a new order, a new sample, feedback on a sample, or a question.
+- **New PIN / New password** signs that person out everywhere. **Remove access** stops them
+  signing in, but keeps their history.
+- Eight wrong tries in 15 minutes locks that name or login ID for 15 minutes.
+
+**Giving a portal its own address (optional)**
+
+The portals work straight away at `/staff` and `/portal` on your main address. To give
+them their own, for example `staff.yourbrand.com` and `clients.yourbrand.com`:
+
+1. In Vercel, open the project → **Settings → Domains** and add both addresses. Follow
+   the DNS steps Vercel shows (usually one CNAME record per address at your domain seller).
+2. Under **Settings → Environment Variables**, add `STAFF_DOMAIN=staff.yourbrand.com` and
+   `CLIENT_DOMAIN=clients.yourbrand.com` (the address only, without `https://`).
+3. **Redeploy.** On those addresses, every other page leads back to that portal, so staff
+   and clients can never open your dashboard pages.
+
+Optional: `SESSION_SECRET` (any long random text) signs portal logins. Without it, a
+random secret is created and kept in the database. Changing it signs every staff member
+and client out.
