@@ -7,7 +7,8 @@ import { Card, Empty, PageHeader, StatTile, StatusPill, Tabs } from "@/component
 import { ActionButton, FormDialog } from "@/components/client";
 import { CredentialDialog } from "@/components/portal-forms";
 import { AccessPicker } from "@/components/access-picker";
-import { areaLabels, staffAreas } from "@/lib/staff-access";
+import { areaLabels, sheetLabels, staffAreas } from "@/lib/staff-access";
+import { sheetChoices } from "@/lib/sheet-data";
 import { addStaff, deleteStaff, resetStaffPin, setStaffAccess, setStaffActive } from "@/app/actions";
 import type { Activity } from "@/lib/types";
 
@@ -17,7 +18,8 @@ export default async function TeamPage({ searchParams }: PageProps<"/team">) {
   const { who } = await searchParams;
   const filter = who === "staff" || who === "client" || who === "owner" ? who : "";
   const db = await getDb();
-  const addr = await currentAddresses();
+  const [addr, sheets] = await Promise.all([currentAddresses(), sheetChoices(db)]);
+  const sheetNames = Object.fromEntries(db.sources.map((s) => [s.id, s.label]));
   const today = todayIso();
   const weekAgo = daysAgoIso(7);
   const istDay = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
@@ -60,8 +62,11 @@ export default async function TeamPage({ searchParams }: PageProps<"/team">) {
             </div>
             <div className="field mt-4">
               What can they do?
-              <AccessPicker />
-              <span className="text-xs text-ink-3">They get only the pages you tick, and can add and edit there but not delete. You can change it later.</span>
+              <AccessPicker sheets={sheets} />
+              <span className="text-xs text-ink-3">
+                They get only the pages and sheets you tick, and can add and edit there but not delete. For a sheet, choose Whole table access or Selected access. You can
+                change it later.
+              </span>
             </div>
           </CredentialDialog>
         }
@@ -99,7 +104,9 @@ export default async function TeamPage({ searchParams }: PageProps<"/team">) {
                     <td>{s.active ? <StatusPill tone="good">Active</StatusPill> : <StatusPill tone="neutral">Removed</StatusPill>}</td>
                     <td>
                       <div className="flex items-center gap-2">
-                        <span className="max-w-[260px] text-[13px]">{areaLabels(staffAreas(s))}</span>
+                        <span className="max-w-[320px] text-[13px]">
+                          {[staffAreas(s).length ? areaLabels(staffAreas(s)) : "", sheetLabels(s.sheets, sheetNames)].filter(Boolean).join(" · ") || "Nothing"}
+                        </span>
                         {s.active && (
                           <FormDialog
                             trigger="Change"
@@ -108,7 +115,7 @@ export default async function TeamPage({ searchParams }: PageProps<"/team">) {
                             description="They get only the pages you tick, from their next tap. They stay signed in."
                             action={setStaffAccess.bind(null, s.id)}
                           >
-                            <AccessPicker defaultValue={staffAreas(s)} />
+                            <AccessPicker defaultValue={staffAreas(s)} defaultSheets={s.sheets} sheets={sheets} />
                           </FormDialog>
                         )}
                       </div>

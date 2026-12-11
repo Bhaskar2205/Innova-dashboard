@@ -170,8 +170,21 @@ export type StaffMember = {
   access?: StaffArea[];
   /** Older switch for sampling alone, from before access could be chosen. Read by staffAreas only. */
   sampling?: boolean;
+  /** Sheet pages they may edit, by linked sheet (Source id): every column, or only some (by column name). */
+  sheets?: Record<string, SheetAccess>;
   /** Raised when the PIN is reset or access removed, which signs out old sessions. */
   v: number;
+};
+
+/** "all": every column staff may see. "some": only the listed columns (names from the header row). */
+export type SheetAccess = { mode: "all" | "some"; cols: string[] };
+
+/** The owner's choices for one linked sheet's page. */
+export type SheetSettings = {
+  /** Columns hidden from staff, by name. Missing until the owner changes it: then money and phone columns are hidden. */
+  ownerOnly?: string[];
+  /** Header row (1 = first row) per tab gid, when the owner picked it instead of the one found automatically. */
+  headerRows?: Record<string, number>;
 };
 
 export type ClientAccount = {
@@ -242,6 +255,8 @@ export type DB = {
   clients: ClientAccount[];
   requests: ClientRequest[];
   activity: Activity[];
+  /** Per linked sheet (Source id): owner-only columns and header rows for its sheet page. */
+  sheetSettings?: Record<string, SheetSettings>;
   meta: {
     createdAt: string;
     sample: Record<SampleCollection, boolean>;

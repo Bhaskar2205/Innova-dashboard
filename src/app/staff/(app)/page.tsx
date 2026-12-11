@@ -20,6 +20,7 @@ export default async function StaffHome() {
   const { db, me } = await requireStaff();
   const tiles = TILES.filter((t) => staffCan(me, t.area));
   const pages = staffPages(staffAreas(me));
+  const sheets = db.sources.filter((src) => me.sheets?.[src.id]);
   const today = todayIso();
   const longDate = new Intl.DateTimeFormat("en-IN", { weekday: "long", day: "numeric", month: "long", timeZone: "Asia/Kolkata" }).format(new Date(`${today}T12:00:00+05:30`));
   const mine = db.activity
@@ -72,6 +73,23 @@ export default async function StaffHome() {
                   <span className="text-ink-3" aria-hidden>
                     →
                   </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+
+      {sheets.length > 0 && (
+        <>
+          <h2 className="mt-8 text-[13px] font-semibold uppercase tracking-[0.14em] text-ink-3">Sheets · शीट</h2>
+          <p className="mt-1 text-[12.5px] text-ink-3">Work in the sheet itself. White cells are the ones you can change.</p>
+          <ul className="mt-2 divide-y divide-line rounded-2xl border border-border bg-surface">
+            {sheets.map((src) => (
+              <li key={src.id}>
+                <Link href={`/sheets/${src.id}`} className="flex items-center justify-between gap-3 px-4 py-3 text-[14px] hover:bg-surface-2">
+                  <span className="min-w-0 truncate">{src.label}</span>
+                  <span className="shrink-0 text-[12px] text-ink-3">{me.sheets?.[src.id]?.mode === "all" ? "Whole table" : "Your columns"} →</span>
                 </Link>
               </li>
             ))}

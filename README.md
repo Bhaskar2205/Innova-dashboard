@@ -109,6 +109,31 @@ These steps are for Vercel.
    turn off **Vercel Authentication** so staff without a Vercel account can open the site.
    The dashboard password above still protects it.
 
+## Sheet pages (synced with Google)
+
+Every linked Google Sheet has its own page under **Sheets** in the menu, laid out like the
+sheet: its tabs, every column with its letter, row numbers, and the rows up to the header
+kept at the top while scrolling. Only the rows in view are drawn, so big tabs stay quick.
+
+- **Syncing.** While a sheet is synced, Google is the master. Every change made here is
+  written straight into the Google Sheet (after reading the cell again, so a change someone
+  just made in Google isn't overwritten), and changes made in Google show here. This needs
+  the Google key (`GOOGLE_SERVICE_ACCOUNT_KEY`, see Data & setup) and the sheet shared with
+  its address as Editor; without it the pages are read-only.
+- **Editing.** Double-click a cell, press Enter or start typing. Enter saves and moves down,
+  Tab moves right, Esc cancels.
+- **Owner only.** Click a column letter to rename it, add a column left or right, delete
+  it, or hide it from staff (money and phone columns are hidden by default). Click a row
+  number to add a row above or below, delete it, or use it as the header row (found
+  automatically otherwise). The owner can also enter formulas.
+- **Staff.** On Staff & entries, tick a sheet under *What can they do?* and choose **Whole
+  table access** (every column they can see) or **Selected access** (only the columns you
+  tick, e.g. one department's step). They never see owner-only columns or the rows above
+  the header, can't change cells worked out by a formula, and can't add or delete rows or
+  columns. Their changes show in "Who did what".
+- **Stopping the sync** (later): the sheet is copied into the app once and the app becomes
+  the master.
+
 ## Staff and client portals
 
 **Giving access**

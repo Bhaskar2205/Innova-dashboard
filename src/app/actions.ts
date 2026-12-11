@@ -11,7 +11,7 @@ import { parseCsvObjects } from "@/lib/csv";
 import { hideAmounts, num, todayIso } from "@/lib/format";
 import { createSeed } from "@/lib/seed";
 import { currentStaff, hashSecret, logActivity, sameName } from "@/lib/accounts";
-import { areaLabels, areasFrom, staffCan } from "@/lib/staff-access";
+import { areaLabels, areasFrom, sheetLabels, sheetsFrom, staffCan } from "@/lib/staff-access";
 import { applyStockMove, describeMove, STARTER_ITEMS } from "@/lib/inventory";
 import { discoverTabs, SHEETS_TAG, spreadsheetIdFromUrl } from "@/lib/sheets/fetch";
 import {
@@ -728,17 +728,20 @@ export async function addStaff(fd: FormData): Promise<Result & { share?: string 
   const access = areasFrom(fd);
   if (!name) return { error: "Enter the staff member's name." };
   if (!pinOk(pin)) return { error: "The PIN must be 6 digits." };
-  if (!access.length) return { error: "Choose at least one thing they can do." };
   const pinHash = await hashSecret(pin);
+  let canUse = "";
   const err = await updateDb((db) => {
+    const sheets = sheetsFrom(fd, db.sources.map((s) => s.id));
+    if (!access.length && !Object.keys(sheets).length) return "Choose at least one page or sheet they can use.";
     if (db.staff.some((x) => sameName(x.name, name))) return `There is already a staff member called ${name}. Add a surname or number.`;
-    db.staff.push({ id: newId("st"), name, pinHash, active: true, createdAt: new Date().toISOString(), v: 1, access });
-    logActivity(db, { by: "Owner", role: "owner", text: `gave ${name} access to the staff portal: ${areaLabels(access)}` });
+    db.staff.push({ id: newId("st"), name, pinHash, active: true, createdAt: new Date().toISOString(), v: 1, access, sheets });
+    canUse = whatTheyUse(db, access, sheets);
+    logActivity(db, { by: "Owner", role: "owner", text: `gave ${name} access to the staff portal: ${canUse}` });
     return null;
   });
   if (err) return { error: err };
   done();
-  return { message: "Added.", share: `${str(fd, "address", 200)}\nName: ${name}\nPIN: ${pin}\nYou can use: ${areaLabels(access)}` };
+  return { message: "Added.", share: `${str(fd, "address", 200)}\nName: ${name}\nPIN: ${pin}\nYou can use: ${canUse}` };
 }
 
 export async function resetStaffPin(id: string, fd: FormData): Promise<Result & { share?: string }> {
@@ -770,17 +773,25 @@ export async function setStaffActive(id: string, active: boolean): Promise<Resul
   done();
 }
 
-/** Change what a staff member can do in the staff portal. Takes effect on their next tap; they stay signed in. */
+/** "Orders, Inventory · Sampling sheet (whole table)": what a staff member can use, for the feed and WhatsApp. */
+function whatTheyUse(db: DB, access: StaffArea[], sheets: Record<string, { mode: "all" | "some"; cols: string[] }>) {
+  const names = Object.fromEntries(db.sources.map((s) => [s.id, s.label]));
+  return [access.length ? areaLabels(access) : "", sheetLabels(sheets, names)].filter(Boolean).join(" · ");
+}
+
+/** Change what a staff member can do: pages and sheets. Takes effect on their next tap; they stay signed in. */
 export async function setStaffAccess(id: string, fd: FormData): Promise<Result> {
   await requireSignIn();
   const access = areasFrom(fd);
-  if (!access.length) return { error: "Choose at least one thing they can do. To stop them signing in, use Remove access." };
   const err = await updateDb((db) => {
+    const sheets = sheetsFrom(fd, db.sources.map((s) => s.id));
+    if (!access.length && !Object.keys(sheets).length) return "Choose at least one page or sheet they can use. To stop them signing in, use Remove access.";
     const s = db.staff.find((x) => x.id === id);
     if (!s) return "That staff member was removed.";
     s.access = access;
+    s.sheets = sheets;
     delete s.sampling;
-    logActivity(db, { by: "Owner", role: "owner", text: `set what ${s.name} can do: ${areaLabels(access)}` });
+    logActivity(db, { by: "Owner", role: "owner", text: `set what ${s.name} can do: ${whatTheyUse(db, access, sheets)}` });
     return null;
   });
   if (err) return { error: err };

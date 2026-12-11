@@ -62,15 +62,28 @@ function SignOutButton({ compact = false }: { compact?: boolean }) {
  * The sidebar. For a staff member (staff set) it lists only the pages they were given,
  * links back to their staff portal, and signs them out of the staff portal.
  */
-export function Nav({ signOut, staff }: { signOut: boolean; staff?: { name: string; hrefs: string[] } }) {
+export function Nav({
+  signOut,
+  staff,
+  sheets = [],
+}: {
+  signOut: boolean;
+  staff?: { name: string; hrefs: string[] };
+  /** The sheet pages this person can open (each linked Google Sheet). */
+  sheets?: { href: string; label: string }[];
+}) {
   const pathname = usePathname();
   const isActive = (href: string) => (href === "/" ? pathname === "/" : pathname.startsWith(href));
+  const sheetGroup = sheets.length ? [{ title: "Sheets", items: sheets.map((s) => ({ href: s.href, label: s.label, icon: "grid" })) }] : [];
+  const withSheets = [groups[0], groups[1], ...sheetGroup, ...groups.slice(2)];
   const shown: { title: string; items: Item[] }[] = staff
     ? [
         ...(staff.name ? [{ title: "", items: [{ href: "/staff", label: "Staff portal", icon: "pen" }] }] : []),
-        ...groups.map((g) => ({ ...g, items: g.items.filter((it) => staff.hrefs.includes(it.href)) })).filter((g) => g.items.length),
+        ...withSheets
+          .map((g) => ({ ...g, items: g.title === "Sheets" ? g.items : g.items.filter((it) => staff.hrefs.includes(it.href)) }))
+          .filter((g) => g.items.length),
       ]
-    : groups;
+    : withSheets;
   const signOutAction = staff ? staffLogout : logout;
 
   return (
@@ -127,7 +140,9 @@ export function Nav({ signOut, staff }: { signOut: boolean; staff?: { name: stri
                 >
                   {active && <span className="absolute inset-y-1.5 left-0 hidden w-[3px] rounded-full bg-gold md:block" aria-hidden />}
                   <Icon name={it.icon} className={active ? "text-gold" : "text-side-ink-2 group-hover:text-side-ink"} />
-                  <span className="flex-1">{it.label}</span>
+                  <span className="min-w-0 flex-1 truncate" title={it.label}>
+                    {it.label}
+                  </span>
                   {it.live && <span className="ml-1 h-1.5 w-1.5 rounded-full bg-good shadow-[0_0_0_3px_rgba(10,172,35,0.18)]" aria-label="live" />}
                 </Link>
               );
