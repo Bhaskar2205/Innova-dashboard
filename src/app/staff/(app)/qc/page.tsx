@@ -3,13 +3,21 @@ import { isOpen } from "@/lib/derive";
 import { todayIso } from "@/lib/format";
 import { DataList } from "@/components/fields";
 import { EntryForm } from "@/components/portal-forms";
-import { StaffShell } from "@/components/portal-shell";
+import { NoAccess, StaffShell } from "@/components/portal-shell";
+import { staffCan } from "@/lib/staff-access";
 import { staffLogout, staffQc } from "../../actions";
 
 const COMMON = ["Loose or missing stone", "Casting porosity", "Plating peel or patch", "Wrong size", "Scratches or dents", "Broken part", "Polish not good"];
 
 export default async function StaffQc() {
   const { db, me } = await requireStaff();
+  if (!staffCan(me, "qc")) {
+    return (
+      <StaffShell name={me.name} title="Rejection" signOut={staffLogout}>
+        <NoAccess what="rejections" />
+      </StaffShell>
+    );
+  }
   const open = db.orders.filter(isOpen);
   return (
     <StaffShell name={me.name} title="Rejection" hint="रिजेक्शन · Pieces rejected at QC or any stage, and what was wrong." signOut={staffLogout}>

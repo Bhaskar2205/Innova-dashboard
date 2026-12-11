@@ -6,12 +6,13 @@ import { photoMaps, skuKey } from "@/lib/photos";
 import { date, num, todayIso } from "@/lib/format";
 import type { Sample, StageState } from "@/lib/sheets/sampling";
 import { EntryForm } from "@/components/portal-forms";
-import { StaffShell } from "@/components/portal-shell";
+import { NoAccess, StaffShell } from "@/components/portal-shell";
+import { staffCan } from "@/lib/staff-access";
 import { Thumb } from "@/components/photo-grid";
 import { staffLogout, staffSampleUpdate } from "../../actions";
 
 /**
- * Sampling for staff the owner has allowed (Staff & entries → Sampling).
+ * Sampling for staff the owner has given it (Staff & entries → What they can do).
  * Lists the samples from the sampling sheet's tracker tab and, once the Google key
  * is set up, lets them move a step on, mark a sample delivered or write a note.
  * Every save goes straight into the sheet and into the owner's activity feed.
@@ -59,12 +60,10 @@ export default async function StaffSampling({ searchParams }: PageProps<"/staff/
   const sp = await searchParams;
   const { db, me } = await requireStaff();
 
-  if (!me.sampling) {
+  if (!staffCan(me, "sampling")) {
     return (
       <StaffShell name={me.name} title="Sampling" hint="सैंपलिंग" signOut={staffLogout}>
-        <p className="rounded-xl border border-dashed border-border px-4 py-6 text-center text-[14px] text-ink-2">
-          You don&apos;t have sampling access yet. Ask the owner to turn it on for you on Staff &amp; entries.
-        </p>
+        <NoAccess what="sampling" />
       </StaffShell>
     );
   }
