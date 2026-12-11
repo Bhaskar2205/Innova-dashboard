@@ -1,5 +1,5 @@
 import { Suspense } from "react";
-import { Nav } from "@/components/nav";
+import { Nav, NavFallback } from "@/components/nav";
 import { StatusIcon } from "@/components/ui";
 import { passwordEnabled } from "@/lib/auth";
 import { getDb, storageMode } from "@/lib/db";
@@ -21,7 +21,7 @@ async function SideNav() {
 export default function OwnerLayout({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex min-h-screen flex-col md:flex-row">
-      <Suspense fallback={<Nav signOut={false} staff={{ name: "", hrefs: [] }} />}>
+      <Suspense fallback={<NavFallback />}>
         <SideNav />
       </Suspense>
       <main className="min-w-0 flex-1 px-4 py-6 md:px-10 md:py-9">

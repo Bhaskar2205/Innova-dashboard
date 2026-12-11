@@ -59,6 +59,24 @@ function SignOutButton({ compact = false }: { compact?: boolean }) {
 }
 
 /**
+ * The empty sidebar shown for a moment while the menu for the signed-in person loads.
+ * It reads nothing from the address, so pages with an id in it (/sheets/…) can be prepared ahead.
+ */
+export function NavFallback() {
+  return (
+    <aside className="relative overflow-hidden bg-side text-side-ink md:sticky md:top-0 md:flex md:h-screen md:w-[264px] md:shrink-0 md:flex-col md:border-r md:border-side-line">
+      <div className="relative flex items-center gap-3 px-5 py-4 md:px-6 md:pb-5 md:pt-7">
+        <BrandMark size={36} />
+        <div className="min-w-0 leading-tight">
+          <div className="font-display text-gold-leaf whitespace-nowrap text-[16px] font-semibold uppercase tracking-[0.1em]">Innov Creaton</div>
+          <div className="mt-0.5 whitespace-nowrap text-[8.5px] font-medium uppercase tracking-[0.2em] text-side-ink-2">Fine jewellery · Jaipur</div>
+        </div>
+      </div>
+    </aside>
+  );
+}
+
+/**
  * The sidebar. For a staff member (staff set) it lists only the pages they were given,
  * links back to their staff portal, and signs them out of the staff portal.
  */
