@@ -66,9 +66,10 @@ clear the samples.
     too, so both show the same entries.
 - Product photos are downloaded from the sheets and kept with the data (in `data/photos/`
   on the office computer, or in the database online). Online they refresh every night.
-- Google Sheets are read live and never written to. They must be shared as
-  **"Anyone with the link can view"**. Figures refresh every 5 minutes, or straight away
-  with **Refresh**.
+- Google Sheets are read live and never written to, with one exception: staff you allow
+  can update the sampling sheet (see [Staff updates to the sampling sheet](#staff-updates-to-the-sampling-sheet)).
+  Sheets must be shared as **"Anyone with the link can view"**. Figures refresh every
+  5 minutes, or straight away with **Refresh**.
 
 ## How the live pages count
 
@@ -123,6 +124,24 @@ These steps are for Vercel.
 - **New PIN / New password** signs that person out everywhere. **Remove access** stops them
   signing in, but keeps their history.
 - Eight wrong tries in 15 minutes locks that name or login ID for 15 minutes.
+
+**Staff updates to the sampling sheet**
+
+Whoever handles sampling can update the sampling sheet from the staff portal: move a
+sample's step on (done, being worked on by someone, not needed), mark it delivered,
+cancelled or hidden, and write the note in the UPDATES column.
+
+- Turn it on per person: Staff & entries → **Allow** in the Sampling column (or tick
+  *Can update sampling* when giving access). They then see a **Sampling** tile.
+- Each save writes only the cells that changed, straight into the tracker tab, and shows
+  in the activity feed with their name. Before writing, the row is read again and must
+  still hold the same SKU, so a row added or moved meanwhile is never overwritten.
+- Writing needs a Google service account, once. Data & setup → *Staff updates to the
+  sampling sheet* has the steps: create a project in Google Cloud, enable the Google
+  Sheets API, create a service account and a JSON key, share the sampling sheet with the
+  service account's email as **Editor**, then add the whole JSON file as
+  `GOOGLE_SERVICE_ACCOUNT_KEY` in Vercel and redeploy. Until then, staff with sampling
+  access can see the samples but not save.
 
 **Giving a portal its own address (optional)**
 

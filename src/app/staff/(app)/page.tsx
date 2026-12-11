@@ -12,8 +12,12 @@ const TILES = [
   { href: "/staff/orders", icon: "orders", title: "Order stage", hi: "ऑर्डर स्टेज", text: "Move an order forward" },
 ];
 
+/** Shown only to staff the owner has allowed to update the sampling sheet. */
+const SAMPLING_TILE = { href: "/staff/sampling", icon: "sampling", title: "Sampling", hi: "सैंपलिंग", text: "Move a sample to its next step" };
+
 export default async function StaffHome() {
   const { db, me } = await requireStaff();
+  const tiles = me.sampling ? [SAMPLING_TILE, ...TILES] : TILES;
   const today = todayIso();
   const longDate = new Intl.DateTimeFormat("en-IN", { weekday: "long", day: "numeric", month: "long", timeZone: "Asia/Kolkata" }).format(new Date(`${today}T12:00:00+05:30`));
   const mine = db.activity
@@ -36,7 +40,7 @@ export default async function StaffHome() {
         </div>
       </section>
       <div className="grid grid-cols-2 gap-3">
-        {TILES.map((t) => (
+        {tiles.map((t) => (
           <Link
             key={t.href}
             href={t.href}

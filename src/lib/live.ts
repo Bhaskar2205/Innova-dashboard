@@ -2,7 +2,8 @@ import "server-only";
 import { fetchTabRows } from "./sheets/fetch";
 import { parseJobWork, type JobWorkData } from "./sheets/jobwork";
 import { parseBatch, type BatchData } from "./sheets/batch";
-import { parseSamplingTab, type SamplingTab } from "./sheets/sampling";
+import { parseSamplingTab, parseTracker, type SamplingTab, type TrackerData } from "./sheets/sampling";
+import { a1Tab, canWriteSheets, readRange } from "./google";
 import { todayIso } from "./format";
 import type { DB, Source, SourceKind } from "./types";
 
@@ -65,4 +66,40 @@ export async function loadSampling(db: DB): Promise<{ source: Source; tabs: Samp
     }),
   );
   return { source, tabs };
+}
+
+export type SamplingTracker = {
+  source: Source;
+  gid: string;
+  /** The tab's name exactly as in the sheet (for writing to it). */
+  tabName: string;
+  data: TrackerData;
+  /** Read straight from Google just now, rather than the copy kept for up to 5 minutes. */
+  fresh: boolean;
+  warning?: string;
+};
+
+/**
+ * The sampling tracker tab (INNOV SAMPLING) for the staff Sampling page.
+ * With the Google key set it is read straight from Google, so staff see their own
+ * changes at once; otherwise it is the same copy the owner's pages use.
+ */
+export async function loadSamplingTracker(db: DB): Promise<{ ok: true; tracker: SamplingTracker } | { ok: false; error: string }> {
+  const loaded = await loadSampling(db);
+  if (!loaded) return { ok: false, error: "No sampling sheet is linked yet. The owner can link it on Data & setup." };
+  const t = loaded.tabs.find((x) => x.ok && x.tab.kind === "tracker");
+  const data = t?.ok && t.tab.kind === "tracker" ? t.tab.data : null;
+  if (!t || !data) {
+    const failed = loaded.tabs.find((x) => !x.ok);
+    return { ok: false, error: failed && !failed.ok ? failed.error : "The sampling sheet has no tab with SKU, BRAND and DELIVERY columns." };
+  }
+  const tabName = loaded.source.tabs.find((x) => x.gid === t.gid)?.name ?? t.name;
+  const base = { source: loaded.source, gid: t.gid, tabName };
+  if (!canWriteSheets()) return { ok: true, tracker: { ...base, data, fresh: false } };
+  try {
+    const rows = await readRange(loaded.source.spreadsheetId, `${a1Tab(tabName)}!A1:ZZ`);
+    return { ok: true, tracker: { ...base, data: parseTracker(rows, todayIso()), fresh: true } };
+  } catch (e) {
+    return { ok: true, tracker: { ...base, data, fresh: false, warning: e instanceof Error ? e.message : String(e) } };
+  }
 }

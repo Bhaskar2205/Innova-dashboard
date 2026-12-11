@@ -1,0 +1,268 @@
+import Link from "next/link";
+import { requireStaff } from "@/lib/accounts";
+import { canWriteSheets } from "@/lib/google";
+import { loadSamplingTracker } from "@/lib/live";
+import { photoMaps, skuKey } from "@/lib/photos";
+import { date, num, todayIso } from "@/lib/format";
+import type { Sample, StageState } from "@/lib/sheets/sampling";
+import { EntryForm } from "@/components/portal-forms";
+import { StaffShell } from "@/components/portal-shell";
+import { Thumb } from "@/components/photo-grid";
+import { staffLogout, staffSampleUpdate } from "../../actions";
+
+/**
+ * Sampling for staff the owner has allowed (Staff & entries → Sampling).
+ * Lists the samples from the sampling sheet's tracker tab and, once the Google key
+ * is set up, lets them move a step on, mark a sample delivered or write a note.
+ * Every save goes straight into the sheet and into the owner's activity feed.
+ */
+
+const SHOW = [
+  { key: "open", label: "In progress", match: (s: Sample) => s.state === "in-progress" },
+  { key: "ready", label: "Ready to ship", match: (s: Sample) => s.state === "ready" },
+  { key: "delivered", label: "Delivered", match: (s: Sample) => s.state === "delivered" },
+  { key: "all", label: "All", match: () => true },
+] as const;
+
+const PAGE = 30;
+
+const CHIP: Record<StageState, string> = {
+  done: "border-[rgba(10,172,35,0.3)] bg-[rgba(10,172,35,0.08)] text-good-ink",
+  doing: "border-[#d8ae63] bg-[rgba(216,174,99,0.16)] text-[#7a5a1c]",
+  todo: "border-border text-ink-3",
+  skip: "border-dashed border-border text-ink-3 line-through",
+  cancel: "border-border bg-surface-2 text-ink-3 line-through",
+};
+const MARK: Record<StageState, string> = { done: "✓", doing: "●", todo: "○", skip: "–", cancel: "✕" };
+
+const STATE: Record<Sample["state"], { text: string; cls: string }> = {
+  "in-progress": { text: "In progress", cls: "bg-[rgba(216,174,99,0.16)] text-[#7a5a1c]" },
+  ready: { text: "Ready to ship", cls: "bg-[rgba(10,172,35,0.1)] text-good-ink" },
+  delivered: { text: "Delivered", cls: "bg-surface-2 text-ink-2" },
+  cancelled: { text: "Cancelled", cls: "bg-surface-2 text-ink-3" },
+  ignored: { text: "Ignored", cls: "bg-surface-2 text-ink-3" },
+  hidden: { text: "Hidden", cls: "bg-surface-2 text-ink-3" },
+};
+
+/** The delivery choices; any other word already in the cell is kept as its own choice. */
+const DELIVERY = [
+  { value: "", label: "Not delivered yet" },
+  { value: "DELIVERED", label: "Delivered" },
+  { value: "CANCEL", label: "Cancelled" },
+  { value: "HIDE", label: "Hide from the list" },
+];
+const deliveryValue = (raw: string) => DELIVERY.find((d) => d.value === raw.trim().toUpperCase())?.value ?? raw.trim();
+
+const one = (v: string | string[] | undefined) => (typeof v === "string" ? v : "");
+
+export default async function StaffSampling({ searchParams }: PageProps<"/staff/sampling">) {
+  const sp = await searchParams;
+  const { db, me } = await requireStaff();
+
+  if (!me.sampling) {
+    return (
+      <StaffShell name={me.name} title="Sampling" hint="सैंपलिंग" signOut={staffLogout}>
+        <p className="rounded-xl border border-dashed border-border px-4 py-6 text-center text-[14px] text-ink-2">
+          You don&apos;t have sampling access yet. Ask the owner to turn it on for you on Staff &amp; entries.
+        </p>
+      </StaffShell>
+    );
+  }
+
+  const loaded = await loadSamplingTracker(db);
+  if (!loaded.ok) {
+    return (
+      <StaffShell name={me.name} title="Sampling" hint="सैंपलिंग" signOut={staffLogout}>
+        <p className="rounded-xl border border-[rgba(208,59,59,0.3)] bg-[rgba(208,59,59,0.06)] px-4 py-4 text-[14px] text-critical-ink">{loaded.error}</p>
+      </StaffShell>
+    );
+  }
+
+  const { data, fresh, warning } = loaded.tracker;
+  const canEdit = canWriteSheets();
+  const today = todayIso();
+  const maps = await photoMaps();
+  // The sampling sheet's own picture first, else the same SKU's picture from a batch sheet.
+  const photoFor = (sku: string): string | undefined => (sku ? (maps.samples[skuKey(sku)] ?? maps.skus[skuKey(sku)]) : undefined);
+
+  const q = one(sp.q).trim();
+  const brands = [...new Set(data.samples.map((s) => s.brand))].sort();
+  const brand = brands.includes(one(sp.brand)) ? one(sp.brand) : "";
+  const show = SHOW.find((v) => v.key === one(sp.show)) ?? SHOW[0];
+  const limit = Math.min(600, Math.max(PAGE, Number(one(sp.n)) || PAGE));
+  const needle = q.toLowerCase();
+  const inScope = data.samples.filter(
+    (s) => (!brand || s.brand === brand) && (!needle || `${s.sku} ${s.vendorSku} ${s.brand} ${s.collection} ${s.product}`.toLowerCase().includes(needle)),
+  );
+  const shown = inScope.filter(show.match).sort((a, b) => Number(b.urgent) - Number(a.urgent) || a.row - b.row);
+  const link = (o: { show?: string; n?: number }) => {
+    const p = new URLSearchParams();
+    if (q) p.set("q", q);
+    if (brand) p.set("brand", brand);
+    const s = o.show ?? show.key;
+    if (s !== "open") p.set("show", s);
+    if (o.n) p.set("n", String(o.n));
+    const qs = p.toString();
+    return `/staff/sampling${qs ? `?${qs}` : ""}`;
+  };
+
+  return (
+    <StaffShell
+      name={me.name}
+      title="Sampling"
+      hint="सैंपलिंग · Find a sample, open Update, and save. Your change goes straight into the sampling sheet."
+      signOut={staffLogout}
+    >
+      {!canEdit && (
+        <p className="mb-4 rounded-xl border border-[#d8ae63] bg-[rgba(216,174,99,0.12)] px-4 py-3 text-[13.5px]">
+          You can see every sample. Saving changes from here switches on once the owner finishes the Google setup on Data &amp; setup.
+        </p>
+      )}
+      {warning && (
+        <p className="mb-4 rounded-xl border border-[rgba(208,59,59,0.3)] bg-[rgba(208,59,59,0.06)] px-4 py-3 text-[13px] text-critical-ink">
+          Showing the copy from up to 5 minutes ago. {warning}
+        </p>
+      )}
+
+      <form action="/staff/sampling" className="mb-3 grid grid-cols-2 gap-2">
+        <input className="input col-span-2" name="q" defaultValue={q} placeholder="Search SKU, brand or product" aria-label="Search" />
+        <select className="input" name="brand" defaultValue={brand} aria-label="Brand">
+          <option value="">All brands</option>
+          {brands.map((b) => (
+            <option key={b}>{b}</option>
+          ))}
+        </select>
+        <select className="input" name="show" defaultValue={show.key} aria-label="Show">
+          {SHOW.map((v) => (
+            <option key={v.key} value={v.key}>
+              {v.label}
+            </option>
+          ))}
+        </select>
+        <button type="submit" className="btn col-span-2 justify-center">
+          Show · दिखाएं
+        </button>
+      </form>
+
+      <div className="mb-4 flex flex-wrap gap-1.5 text-[12.5px]">
+        {SHOW.map((v) => (
+          <Link
+            key={v.key}
+            href={link({ show: v.key })}
+            className={`rounded-full border px-3 py-1 ${v.key === show.key ? "border-[#d8ae63] bg-[rgba(216,174,99,0.16)] font-medium" : "border-border text-ink-2"}`}
+          >
+            {v.label} <span className="tnum text-ink-3">{num(inScope.filter(v.match).length)}</span>
+          </Link>
+        ))}
+      </div>
+
+      {shown.length === 0 ? (
+        <p className="rounded-xl border border-dashed border-border px-4 py-6 text-center text-[14px] text-ink-2">No samples match.</p>
+      ) : (
+        <ul className="space-y-3">
+          {shown.slice(0, limit).map((s) => {
+            const next = s.stages.findIndex((st) => st.state === "todo" || st.state === "doing");
+            const delivery = deliveryValue(s.delivery);
+            return (
+              <li key={`${s.row}-${s.key}`} className="rounded-2xl border border-border bg-surface p-4 shadow-card">
+                <div className="flex gap-3">
+                  <Thumb url={photoFor(s.sku)} alt={s.sku || "Sample"} size={64} />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="font-semibold">
+                        {s.sku || "No SKU"}
+                        {s.urgent && <span className="ml-1.5 rounded-full bg-[rgba(208,59,59,0.1)] px-1.5 py-0.5 text-[11px] font-medium text-critical-ink">Urgent</span>}
+                      </div>
+                      <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11.5px] ${STATE[s.state].cls}`}>
+                        {STATE[s.state].text}
+                        {s.deliveredOn ? ` ${date(s.deliveredOn, true)}` : ""}
+                      </span>
+                    </div>
+                    <div className="text-[13px] text-ink-2">{[s.brand, s.collection, s.product].filter(Boolean).join(" · ")}</div>
+                    <div className="text-[12.5px] text-ink-3">{[s.metal, s.plating && `${s.plating} plating`, ...s.stones, s.enamel && `${s.enamel} enamel`].filter(Boolean).join(" · ")}</div>
+                  </div>
+                </div>
+
+                <ol className="mt-3 flex flex-wrap gap-1.5" aria-label={`${s.done} of ${s.total} steps done`}>
+                  {s.stages.map((st, k) => (
+                    <li key={k} className={`rounded-full border px-2 py-0.5 text-[11.5px] ${CHIP[st.state]}`}>
+                      {MARK[st.state]} {st.name}
+                      {st.state === "doing" && st.note ? ` · ${st.note}` : ""}
+                    </li>
+                  ))}
+                </ol>
+                {s.updates && <p className="mt-2 text-[12.5px] text-ink-2">Note: {s.updates}</p>}
+
+                {canEdit && s.sku && (
+                  <details className="mt-3 border-t border-line pt-3">
+                    <summary className="cursor-pointer text-[13.5px] font-medium text-accent">Update · अपडेट करें</summary>
+                    <div className="mt-3">
+                      <EntryForm action={staffSampleUpdate.bind(null, s.row, s.sku)} submitLabel="Save to sheet · सेव करें" onDone="keep">
+                        <input type="hidden" name="deliveryWas" value={delivery} />
+                        <input type="hidden" name="noteWas" value={s.updates} />
+                        <div className="grid grid-cols-2 gap-3">
+                          <label className="field">
+                            Step · स्टेप
+                            <select className="input" name="step" defaultValue={String(Math.max(0, next))}>
+                              {s.stages.map((st, k) => (
+                                <option key={k} value={k}>
+                                  {st.name}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <label className="field">
+                            Set it to
+                            <select className="input" name="set" defaultValue="">
+                              <option value="">No change</option>
+                              <option value="done">Done (READY)</option>
+                              <option value="doing">Being worked on by…</option>
+                              <option value="skip">Not needed (NA)</option>
+                              <option value="todo">Not started (empty)</option>
+                            </select>
+                          </label>
+                        </div>
+                        <label className="field">
+                          Who is working on it (for &ldquo;Being worked on by…&rdquo;)
+                          <input className="input" name="person" defaultValue={next >= 0 && s.stages[next].state === "doing" ? s.stages[next].note : ""} placeholder="e.g. Rampal" />
+                        </label>
+                        <div className="grid grid-cols-2 gap-3">
+                          <label className="field">
+                            Delivery
+                            <select className="input" name="delivery" defaultValue={delivery}>
+                              {DELIVERY.map((d) => (
+                                <option key={d.value} value={d.value}>
+                                  {d.label}
+                                </option>
+                              ))}
+                              {!DELIVERY.some((d) => d.value === delivery) && <option value={delivery}>Keep “{delivery}”</option>}
+                            </select>
+                          </label>
+                          <label className="field">
+                            Delivered on
+                            <input className="input" type="date" name="deliveredOn" defaultValue={today} max={today} />
+                          </label>
+                        </div>
+                        <label className="field">
+                          Note (UPDATES column)
+                          <textarea className="input" name="note" rows={2} defaultValue={s.updates} />
+                        </label>
+                      </EntryForm>
+                    </div>
+                  </details>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      {shown.length > limit && (
+        <Link href={link({ n: limit + PAGE })} className="btn mt-4 w-full justify-center">
+          Show more ({num(shown.length - limit)} left)
+        </Link>
+      )}
+      <p className="mt-6 text-center text-[11.5px] text-ink-3">{fresh ? "Read from the sheet just now." : "Read from the sheet in the last 5 minutes."}</p>
+    </StaffShell>
+  );
+}

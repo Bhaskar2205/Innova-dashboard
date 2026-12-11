@@ -6,7 +6,7 @@ import { Card, PageHeader, SectionTitle } from "@/components/ui";
 import { CopyButton } from "@/components/client";
 import { Icon } from "@/components/icons";
 
-const CAN: { what: string; owner: boolean; staff: boolean; client: boolean | "own" }[] = [
+const CAN: { what: string; owner: boolean; staff: boolean | "allowed"; client: boolean | "own" }[] = [
   { what: "See all orders, money and payments", owner: true, staff: false, client: false },
   { what: "See job workers, phone numbers and dues", owner: true, staff: false, client: false },
   { what: "See their own orders and samples, with photos", owner: true, staff: false, client: "own" },
@@ -15,6 +15,7 @@ const CAN: { what: string; owner: boolean; staff: boolean; client: boolean | "ow
   { what: "Record daily production (cast, set, QC, dispatched)", owner: true, staff: true, client: false },
   { what: "Record rejections (QC log)", owner: true, staff: true, client: false },
   { what: "Move an order to its next stage", owner: true, staff: true, client: false },
+  { what: "Update samples in the sampling sheet (step, delivery, note)", owner: true, staff: "allowed", client: false },
   { what: "Add or remove staff and clients", owner: true, staff: false, client: false },
   { what: "Change Google Sheet links and settings", owner: true, staff: false, client: false },
 ];
@@ -175,6 +176,8 @@ export default async function PortalsPage() {
                     <td key={i} className="text-center">
                       {v === "own" ? (
                         <span className="text-[12.5px] font-medium text-good-ink">only their own</span>
+                      ) : v === "allowed" ? (
+                        <span className="text-[12.5px] font-medium text-good-ink">those you allow</span>
                       ) : v ? (
                         <span className="font-medium text-good-ink" aria-label="yes">✓</span>
                       ) : (

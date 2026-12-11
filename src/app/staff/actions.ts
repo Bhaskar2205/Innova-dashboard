@@ -1,12 +1,15 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
+import { revalidatePath, updateTag } from "next/cache";
 import { redirect } from "next/navigation";
 import { currentStaff, endSession, hashSecret, lockedUntil, logActivity, noteFailure, sameName, startSession, verifySecret } from "@/lib/accounts";
 import { getDb, newId, updateDb } from "@/lib/db";
 import { stageName } from "@/lib/derive";
 import { date, num, todayIso } from "@/lib/format";
+import { a1Col, a1Tab, asText, canWriteSheets, readRange, writeCells } from "@/lib/google";
 import { applyStockMove, describeMove, qty } from "@/lib/inventory";
+import { loadSamplingTracker } from "@/lib/live";
+import { SHEETS_TAG } from "@/lib/sheets/fetch";
 import { ORDER_STATUSES, type OrderStatus, type StockMoveKind } from "@/lib/types";
 
 /**
@@ -170,4 +173,103 @@ export async function staffOrderStage(id: string, fd: FormData): Promise<Result>
   });
   saved();
   return res;
+}
+
+/* ---------- Sampling: written straight into the sampling sheet ---------- */
+
+/** What the DELIVERY column can be set to from the portal, and how it reads in the feed. */
+const DELIVERY_MARKS: Record<string, string> = { "": "not delivered yet", DELIVERED: "delivered", CANCEL: "cancelled", HIDE: "hidden" };
+const STEP_SET: Record<string, { value: string; text: string }> = {
+  done: { value: "READY", text: "done" },
+  skip: { value: "NA", text: "not needed" },
+  todo: { value: "", text: "not started" },
+};
+const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const sheetDay = (iso: string) => `${Number(iso.slice(8, 10))}-${MON[Number(iso.slice(5, 7)) - 1]}-${iso.slice(0, 4)}`;
+const same = (a: string, b: string) => a.replace(/\s+/g, " ").trim().toUpperCase() === b.replace(/\s+/g, " ").trim().toUpperCase();
+
+/**
+ * Update one sample in the tracker tab: one step, the delivery mark, or the note.
+ * Only what the staff member changed is written. The row is read again first and
+ * must still hold the same SKU, so a row added or moved in the sheet meanwhile
+ * can never be overwritten by mistake.
+ */
+export async function staffSampleUpdate(row: number, sku: string, fd: FormData): Promise<Result> {
+  const who = await me();
+  if (!who.sampling) return { error: "You don't have sampling access. Ask the owner to turn it on for you." };
+  if (!canWriteSheets()) return { error: "Saving to the sampling sheet isn't switched on yet. The owner can set it up on Data & setup." };
+  if (!Number.isInteger(row) || row < 2 || !sku) return { error: "This sample can't be updated from here. Update it in the sheet." };
+
+  const loaded = await loadSamplingTracker(await getDb());
+  if (!loaded.ok) return { error: loaded.error };
+  const { source, tabName, data } = loaded.tracker;
+  const { cols } = data;
+  const tab = a1Tab(tabName);
+
+  let current: string[];
+  try {
+    current = (await readRange(source.spreadsheetId, `${tab}!A${row}:${a1Col(Math.max(cols.width, 1) - 1)}${row}`))[0] ?? [];
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : String(e) };
+  }
+  const at = (i: number) => (i >= 0 ? String(current[i] ?? "").replace(/\s+/g, " ").trim() : "");
+  if (!same(at(cols.sku), sku)) return { error: "This sample has moved in the sheet since the page opened. Open Sampling again and retry." };
+
+  const writes: { col: number; value: string }[] = [];
+  const said: string[] = [];
+
+  // One step: done, being worked on by someone, not needed, or not started.
+  const set = str(fd, "set", 10);
+  if (set) {
+    const k = Number(str(fd, "step", 3));
+    const col = cols.stages[k];
+    const name = data.stageNames[k];
+    if (!Number.isInteger(k) || col === undefined || !name) return { error: "Choose a step." };
+    const person = str(fd, "person", 40);
+    if (set === "doing" && !person) return { error: `Write who is working on ${name}.` };
+    const change = set === "doing" ? { value: person.toUpperCase(), text: `with ${person}` } : Object.hasOwn(STEP_SET, set) ? STEP_SET[set] : null;
+    if (!change) return { error: "Choose what to set the step to." };
+    if (!same(at(col), change.value)) {
+      writes.push({ col, value: asText(change.value) });
+      said.push(`${name} ${change.text}`);
+    }
+  }
+
+  // Delivery: only when it was changed on the page, so a mark someone else just set isn't undone.
+  const mark = str(fd, "delivery", 60);
+  const markWas = str(fd, "deliveryWas", 60);
+  if (cols.delivery >= 0 && mark !== markWas) {
+    if (!Object.hasOwn(DELIVERY_MARKS, mark)) return { error: "Choose a delivery status." };
+    let text = same(at(cols.delivery), mark) ? "" : DELIVERY_MARKS[mark];
+    if (text) writes.push({ col: cols.delivery, value: asText(mark) });
+    if (mark === "DELIVERED" && cols.deliveredOn >= 0) {
+      const d = str(fd, "deliveredOn", 10);
+      const day = isDate(d) && d <= todayIso() ? d : todayIso();
+      writes.push({ col: cols.deliveredOn, value: sheetDay(day) });
+      text = `delivered on ${date(day, true)}`;
+    }
+    if (text) said.push(text);
+  }
+
+  // Note, in the UPDATES column.
+  const note = str(fd, "note", 1000);
+  if (cols.updates >= 0 && note !== str(fd, "noteWas", 1000) && note !== at(cols.updates)) {
+    writes.push({ col: cols.updates, value: asText(note) });
+    said.push(note ? `note: “${note.length > 60 ? `${note.slice(0, 60)}…` : note}”` : "note cleared");
+  }
+
+  if (!writes.length) return { message: "Nothing changed." };
+  try {
+    await writeCells(
+      source.spreadsheetId,
+      writes.map((w) => ({ range: `${tab}!${a1Col(w.col)}${row}`, value: w.value })),
+    );
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : String(e) };
+  }
+  const text = `updated sample ${sku}: ${said.join(", ")}`;
+  await updateDb((db) => logActivity(db, { by: who.name, role: "staff", text }));
+  updateTag(SHEETS_TAG);
+  saved();
+  return { message: `Saved in the sheet: ${sku}, ${said.join(", ")}.` };
 }
