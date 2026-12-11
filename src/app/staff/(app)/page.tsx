@@ -3,7 +3,7 @@ import { requireStaff } from "@/lib/accounts";
 import { todayIso } from "@/lib/format";
 import { Icon } from "@/components/icons";
 import { StaffShell } from "@/components/portal-shell";
-import { staffCan } from "@/lib/staff-access";
+import { staffAreas, staffCan, staffPages } from "@/lib/staff-access";
 import type { StaffArea } from "@/lib/types";
 import { staffLogout } from "../actions";
 
@@ -19,6 +19,7 @@ const TILES: { area: StaffArea; href: string; icon: string; title: string; hi: s
 export default async function StaffHome() {
   const { db, me } = await requireStaff();
   const tiles = TILES.filter((t) => staffCan(me, t.area));
+  const pages = staffPages(staffAreas(me));
   const today = todayIso();
   const longDate = new Intl.DateTimeFormat("en-IN", { weekday: "long", day: "numeric", month: "long", timeZone: "Asia/Kolkata" }).format(new Date(`${today}T12:00:00+05:30`));
   const mine = db.activity
@@ -56,6 +57,27 @@ export default async function StaffHome() {
           </Link>
         ))}
       </div>
+
+      {pages.length > 0 && (
+        <>
+          <h2 className="mt-8 text-[13px] font-semibold uppercase tracking-[0.14em] text-ink-3">Dashboard pages · डैशबोर्ड</h2>
+          <p className="mt-1 text-[12.5px] text-ink-3">The full pages, as the owner sees them, without money or phone numbers.</p>
+          <ul className="mt-2 divide-y divide-line rounded-2xl border border-border bg-surface">
+            {pages.map((p) => (
+              <li key={p.key}>
+                <Link href={p.href} className="flex items-center justify-between gap-3 px-4 py-3 text-[14px] hover:bg-surface-2">
+                  <span>
+                    {p.label} <span className="text-[12.5px] text-accent">· {p.hi}</span>
+                  </span>
+                  <span className="text-ink-3" aria-hidden>
+                    →
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
 
       <h2 className="mt-8 text-[13px] font-semibold uppercase tracking-[0.14em] text-ink-3">Your entries today · आज की एंट्री</h2>
       {mine.length === 0 ? (

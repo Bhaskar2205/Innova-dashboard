@@ -35,13 +35,13 @@ export default async function TeamPage({ searchParams }: PageProps<"/team">) {
       <PageHeader
         eyebrow="Portals"
         title="Staff & entries"
-        subtitle="Staff sign in to the staff portal on their phones with their name and a 6-digit PIN. For each person you choose what they can do: stock in and out, daily production, rejections, order stages and sampling. They see only those. Everything they enter shows here and on Inventory, Production, Quality, Orders and Sampling."
+        subtitle="Staff sign in to the staff portal on their phones with their name and a 6-digit PIN. For each person you choose which pages they get, from the same list as your menu. They can see those pages, add and edit there, but can't delete anything or change settings, and they never see money or job workers' phone numbers. Everything they enter shows here."
         actions={
           <CredentialDialog
             trigger="+ Give a staff member access"
             triggerClassName="btn btn-primary"
             title="Give a staff member access to the staff portal"
-            description="They sign in with this name and PIN. Staff can't see money, payments, job-worker details or client logins."
+            description="They sign in with this name and PIN. Staff never see money, payments, phone numbers or client logins, and can't delete anything."
             action={addStaff}
             submitLabel="Give access"
             shareTo="the staff member"
@@ -61,7 +61,7 @@ export default async function TeamPage({ searchParams }: PageProps<"/team">) {
             <div className="field mt-4">
               What can they do?
               <AccessPicker />
-              <span className="text-xs text-ink-3">They see only what you tick. You can change it later.</span>
+              <span className="text-xs text-ink-3">They get only the pages you tick, and can add and edit there but not delete. You can change it later.</span>
             </div>
           </CredentialDialog>
         }
@@ -105,7 +105,7 @@ export default async function TeamPage({ searchParams }: PageProps<"/team">) {
                             trigger="Change"
                             triggerClassName="btn btn-sm btn-ghost"
                             title={`What can ${s.name} do?`}
-                            description="They see only what you tick, from their next tap. They stay signed in."
+                            description="They get only the pages you tick, from their next tap. They stay signed in."
                             action={setStaffAccess.bind(null, s.id)}
                           >
                             <AccessPicker defaultValue={staffAreas(s)} />

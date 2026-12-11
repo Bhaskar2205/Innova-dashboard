@@ -47,7 +47,7 @@ For everyday use on the office computer, `npm run build && npm start` is faster.
 | Quality | Your data | Log QC rejects; rejects by cause; weekly rejection rate |
 | Inventory | Your data | Workshop stock (metal, stones, findings, plating, packaging, tools): received, issued, counted; running-low list; full history |
 | Clients & requests | Portals | Requests from clients (reply, turn into an order); give clients a login and choose which orders and samples they see |
-| Staff & entries | Portals | Give staff a PIN; see who entered what, and when |
+| Staff & entries | Portals | Give staff a PIN and choose their pages; see who entered what, and when |
 | How portals work | Guide | The three doors, your addresses, step-by-step setup, who can see what |
 | Follow-up calls | Your data | Task list for the Bolna AI calling agent: download for Bolna, upload Bolna's report |
 | Data & setup | Settings | Link sheets and pick tabs, import/export CSV, clear sample data, open items |
@@ -114,13 +114,20 @@ These steps are for Vercel.
 **Giving access**
 
 - **Staff:** Staff & entries → **Give a staff member access**. Under **What can they do?**
-  tick only what that person needs: stock in/out, daily production, rejections, order
-  stages, sampling. Copy the name, PIN and address it shows, or press **Send on
+  tick the pages that person needs, from the same list as the menu: Sampling, Silver and
+  Brass batches, Job workers, Product photos, Orders, Inventory, Production, Stones,
+  Quality, Follow-up calls. Copy the name, PIN and address it shows, or press **Send on
   WhatsApp**. Staff open the address on their phone and can add it to the home screen.
-  They see only the parts you ticked; **Change** next to their name updates it from their
-  next tap, without signing them out. Staff never see money, clients' details or job
-  workers. Staff added before access could be chosen keep stock, production, rejections
-  and order stages until you change it.
+  - Their staff portal shows quick-entry tiles for the parts that have one (Sampling,
+    Order stage, Stock in / out, Production, Rejection) and links to their dashboard
+    pages. On those pages the menu lists only their pages.
+  - They can add and edit there, but can't delete anything, export CSV files or change
+    settings. They never see money (payments, dues, order values) or job workers' phone
+    numbers; an edit by staff keeps the order value and the call's number as they were.
+  - **Change** next to their name updates their pages from their next tap, without
+    signing them out. Their changes show in "Who did what".
+  - Staff added before pages could be chosen keep stock, production, rejections and order
+    stages until you change it.
 - **Clients:** Clients & requests → **Give a client access**. Under *Show orders and
   samples for*, pick the names they appear under (the client on your orders, the BRAND in
   the sampling sheet). They see only those orders and samples, with photos, and can send

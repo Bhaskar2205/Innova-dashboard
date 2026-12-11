@@ -77,14 +77,15 @@ export function JobLinesTable({ lines, photos = {} }: { lines: JobLine[]; photos
   );
 }
 
-export function VendorLinesTable({ lines, photos = {} }: { lines: VendorLine[]; photos?: Record<string, string> }) {
+/** money: false for staff, who don't see rates, payments or dues. */
+export function VendorLinesTable({ lines, photos = {}, money = true }: { lines: VendorLine[]; photos?: Record<string, string>; money?: boolean }) {
   const [onlyDue, setOnlyDue] = useState(false);
-  const shown = lines.filter((l) => !onlyDue || l.due !== 0 || l.pending !== 0);
+  const shown = lines.filter((l) => !onlyDue || (money && l.due !== 0) || l.pending !== 0);
   return (
     <div>
       <div className="flex items-center gap-2 px-5 pb-3">
         <label className="flex items-center gap-1.5 text-sm text-ink-2">
-          <input type="checkbox" checked={onlyDue} onChange={(e) => setOnlyDue(e.target.checked)} /> Only lines with pieces out or payment due
+          <input type="checkbox" checked={onlyDue} onChange={(e) => setOnlyDue(e.target.checked)} /> {money ? "Only lines with pieces out or payment due" : "Only lines with pieces out"}
         </label>
         <span className="ml-auto text-xs text-ink-3">{shown.length} lines, newest first</span>
       </div>
@@ -101,10 +102,14 @@ export function VendorLinesTable({ lines, photos = {} }: { lines: VendorLine[]; 
               <th className="num">Received</th>
               <th className="num">Reject</th>
               <th className="num">Pending</th>
-              <th className="num">Rate</th>
-              <th className="num">Payment</th>
-              <th className="num">Paid</th>
-              <th className="num">Due</th>
+              {money && (
+                <>
+                  <th className="num">Rate</th>
+                  <th className="num">Payment</th>
+                  <th className="num">Paid</th>
+                  <th className="num">Due</th>
+                </>
+              )}
             </tr>
           </thead>
           <tbody>
@@ -121,10 +126,14 @@ export function VendorLinesTable({ lines, photos = {} }: { lines: VendorLine[]; 
                 <td className="num">{fmt(l.received)}</td>
                 <td className="num">{l.rejected ? fmt(l.rejected) : ""}</td>
                 <td className="num font-medium">{l.pending ? fmt(l.pending) : ""}</td>
-                <td className="num">{l.rate !== null ? `₹${fmt(l.rate)}` : ""}</td>
-                <td className="num">{l.payment ? inr(l.payment) : ""}</td>
-                <td className="num">{l.paid ? inr(l.paid) : ""}</td>
-                <td className="num font-medium">{l.due ? inr(l.due) : ""}</td>
+                {money && (
+                  <>
+                    <td className="num">{l.rate !== null ? `₹${fmt(l.rate)}` : ""}</td>
+                    <td className="num">{l.payment ? inr(l.payment) : ""}</td>
+                    <td className="num">{l.paid ? inr(l.paid) : ""}</td>
+                    <td className="num font-medium">{l.due ? inr(l.due) : ""}</td>
+                  </>
+                )}
               </tr>
             ))}
           </tbody>

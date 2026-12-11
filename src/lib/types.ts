@@ -138,13 +138,23 @@ export type StockMove = {
 
 /* ---------- Portals: staff and clients ---------- */
 
-/** What a staff member can be allowed to do in the staff portal, in the order they show. */
+/**
+ * What a staff member can be given, in the order of the dashboard's menu. Each one opens
+ * that dashboard page (href) for them; five also have a quick-entry screen in the staff
+ * portal (Sampling, Orders, Inventory, Production, Quality). Keys are stored, so never rename one.
+ */
 export const STAFF_AREAS = [
-  { key: "stock", label: "Stock in / out", hi: "स्टॉक" },
-  { key: "production", label: "Production", hi: "उत्पादन" },
-  { key: "qc", label: "Rejection (QC)", hi: "रिजेक्शन" },
-  { key: "orders", label: "Order stage", hi: "ऑर्डर स्टेज" },
-  { key: "sampling", label: "Sampling", hi: "सैंपलिंग" },
+  { key: "sampling", label: "Sampling", hi: "सैंपलिंग", href: "/sampling" },
+  { key: "silver", label: "Silver batches", hi: "सिल्वर बैच", href: "/silver" },
+  { key: "brass", label: "Brass batches", hi: "ब्रास बैच", href: "/brass" },
+  { key: "jobwork", label: "Job workers", hi: "जॉब वर्कर", href: "/job-workers" },
+  { key: "photos", label: "Product photos", hi: "प्रोडक्ट फ़ोटो", href: "/product-photos" },
+  { key: "orders", label: "Orders", hi: "ऑर्डर", href: "/orders" },
+  { key: "stock", label: "Inventory", hi: "स्टॉक", href: "/inventory" },
+  { key: "production", label: "Production", hi: "उत्पादन", href: "/production" },
+  { key: "stones", label: "Stones", hi: "स्टोन", href: "/stones" },
+  { key: "qc", label: "Quality", hi: "रिजेक्शन", href: "/quality" },
+  { key: "tasks", label: "Follow-up calls", hi: "फ़ॉलो-अप कॉल", href: "/tasks" },
 ] as const;
 export type StaffArea = (typeof STAFF_AREAS)[number]["key"];
 

@@ -11,7 +11,7 @@ import { applyStockMove, describeMove, qty } from "@/lib/inventory";
 import { loadSamplingTracker } from "@/lib/live";
 import { SHEETS_TAG } from "@/lib/sheets/fetch";
 import { staffCan } from "@/lib/staff-access";
-import { ORDER_STATUSES, type OrderStatus, type StaffArea, type StockMoveKind } from "@/lib/types";
+import { ORDER_STATUSES, STAFF_AREAS, type OrderStatus, type StaffArea, type StockMoveKind } from "@/lib/types";
 
 /**
  * Everything the staff portal can change. Each action checks the staff session
@@ -35,7 +35,7 @@ async function me() {
 
 /** Shown when someone saves on a page the owner has not given them. */
 const NO_ACCESS = (area: StaffArea) => ({
-  error: `You don't have access to ${{ stock: "stock", production: "production", qc: "rejections", orders: "order stages", sampling: "sampling" }[area]}. Ask the owner if you need it.`,
+  error: `You don't have access to ${STAFF_AREAS.find((a) => a.key === area)?.label ?? area}. Ask the owner if you need it.`,
 });
 
 function saved() {
