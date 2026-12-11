@@ -1,11 +1,13 @@
+import Link from "next/link";
 import { getDb } from "@/lib/db";
 import { photoStatus, photoSyncAvailable, type SheetPhotoStatus } from "@/lib/photos";
 import { SheetPhotoLine } from "@/components/photo-status";
 import { discoverTabs, sheetUrl } from "@/lib/sheets/fetch";
 import { num } from "@/lib/format";
-import { SAMPLE_COLLECTIONS, type SampleCollection, type Source } from "@/lib/types";
+import { canWriteSheets, serviceEmail, serviceKeyBroken } from "@/lib/google";
+import { SAMPLE_COLLECTIONS, type DB, type SampleCollection, type Source } from "@/lib/types";
 import { Card, PageHeader, StatusPill, DownloadLink } from "@/components/ui";
-import { ActionButton, FormDialog, UploadForm } from "@/components/client";
+import { ActionButton, CopyButton, FormDialog, UploadForm } from "@/components/client";
 import { Field, Grid, SelectField } from "@/components/fields";
 import {
   addOpenItem,
@@ -87,6 +89,8 @@ export default async function SetupPage() {
           ))}
         </div>
       </Card>
+
+      <SamplingUpdatesCard db={db} />
 
       <Card className="mt-5" title="Your records" subtitle="These started as the demo's sample data. Import your own CSV (export first to get the right columns), or clear the samples and add entries by hand." pad={false}>
         <div className="divide-y divide-line">
@@ -264,5 +268,99 @@ function SourceRow({
         </ActionButton>
       </div>
     </div>
+  );
+}
+
+/**
+ * Staff updates to the sampling sheet need a Google service account (lib/google).
+ * Shows whether it is set up, and the steps when it isn't.
+ */
+function SamplingUpdatesCard({ db }: { db: DB }) {
+  const on = canWriteSheets();
+  const email = serviceEmail();
+  const sheet = db.sources.find((s) => s.kind === "sampling");
+  const allowed = db.staff.filter((s) => s.active && s.sampling).map((s) => s.name);
+  return (
+    <Card
+      id="sampling-updates"
+      className="mt-5"
+      title="Staff updates to the sampling sheet"
+      subtitle="Staff you allow on Staff & entries can move samples to the next step, mark them delivered and write notes from the staff portal. Each save goes straight into the sampling sheet."
+      actions={on ? <StatusPill tone="good">Switched on</StatusPill> : <StatusPill tone="warning">Not set up yet</StatusPill>}
+    >
+      {on ? (
+        <div className="space-y-3 text-[13.5px]">
+          <div className="flex flex-wrap items-center gap-2">
+            <span>The app saves to Google as</span>
+            <code className="rounded-md bg-surface-2 px-2 py-0.5 text-[12.5px]">{email}</code>
+            <CopyButton text={email} />
+          </div>
+          <p>
+            This address must be an <b>Editor</b> of the sampling sheet
+            {sheet && (
+              <>
+                {" "}
+                (
+                <a className="underline" href={sheetUrl(sheet.spreadsheetId)} target="_blank" rel="noreferrer">
+                  open the sheet ↗
+                </a>
+                , press Share and add it)
+              </>
+            )}
+            . If it isn&apos;t, staff see &ldquo;Google refused&rdquo; when they save.
+          </p>
+          <p>
+            Allowed to update: <b>{allowed.length ? allowed.join(", ") : "nobody yet"}</b>. Turn it on for a person on{" "}
+            <Link className="underline" href="/team">
+              Staff &amp; entries
+            </Link>
+            .
+          </p>
+        </div>
+      ) : (
+        <div className="text-[13.5px]">
+          {serviceKeyBroken() && (
+            <p className="mb-3 rounded-xl border border-[rgba(208,59,59,0.3)] bg-[rgba(208,59,59,0.06)] px-4 py-3 text-critical-ink">
+              GOOGLE_SERVICE_ACCOUNT_KEY is set but can&apos;t be read. Paste the whole JSON key file again, from the first {"{"} to the last {"}"}.
+            </p>
+          )}
+          <p className="mb-2 text-ink-2">Once, about 10 minutes. The app gets its own Google address that can edit only the sheets you share with it.</p>
+          <ol className="list-decimal space-y-1.5 pl-5">
+            <li>
+              Open{" "}
+              <a className="underline" href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noreferrer">
+                Google Cloud ↗
+              </a>{" "}
+              with your Google account and create a project, for example <i>Innov dashboard</i>.
+            </li>
+            <li>
+              In that project, open{" "}
+              <a className="underline" href="https://console.cloud.google.com/apis/library/sheets.googleapis.com" target="_blank" rel="noreferrer">
+                Google Sheets API ↗
+              </a>{" "}
+              and press <b>Enable</b>.
+            </li>
+            <li>
+              Open{" "}
+              <a className="underline" href="https://console.cloud.google.com/iam-admin/serviceaccounts" target="_blank" rel="noreferrer">
+                Service accounts ↗
+              </a>
+              , press <b>Create service account</b>, give it a name (e.g. <i>dashboard</i>) and press <b>Done</b>. Skip the optional steps.
+            </li>
+            <li>
+              Open the new service account → <b>Keys</b> → <b>Add key</b> → <b>Create new key</b> → <b>JSON</b>. A small file downloads. Keep it private: it works like a password.
+            </li>
+            <li>
+              Copy the service account&apos;s email (it ends in <code>.iam.gserviceaccount.com</code>). Open the sampling sheet, press <b>Share</b>, add that email as <b>Editor</b>.
+            </li>
+            <li>
+              In Vercel, open this project → <b>Settings</b> → <b>Environment Variables</b>. Add <code>GOOGLE_SERVICE_ACCOUNT_KEY</code> and paste the whole contents of the JSON file
+              as its value. Then <b>Deployments</b> → ⋯ → <b>Redeploy</b>.
+            </li>
+          </ol>
+          <p className="mt-3 text-ink-2">Until then, staff with sampling access can see every sample but can&apos;t save changes.</p>
+        </div>
+      )}
+    </Card>
   );
 }

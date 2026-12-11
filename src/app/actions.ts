@@ -676,13 +676,14 @@ export async function addStaff(fd: FormData): Promise<Result & { share?: string 
   await requireSignIn();
   const name = str(fd, "name", 40);
   const pin = str(fd, "pin", 6);
+  const sampling = fd.get("sampling") === "on";
   if (!name) return { error: "Enter the staff member's name." };
   if (!pinOk(pin)) return { error: "The PIN must be 6 digits." };
   const pinHash = await hashSecret(pin);
   const err = await updateDb((db) => {
     if (db.staff.some((x) => sameName(x.name, name))) return `There is already a staff member called ${name}. Add a surname or number.`;
-    db.staff.push({ id: newId("st"), name, pinHash, active: true, createdAt: new Date().toISOString(), v: 1 });
-    logActivity(db, { by: "Owner", role: "owner", text: `gave ${name} access to the staff portal` });
+    db.staff.push({ id: newId("st"), name, pinHash, active: true, createdAt: new Date().toISOString(), v: 1, ...(sampling ? { sampling } : {}) });
+    logActivity(db, { by: "Owner", role: "owner", text: `gave ${name} access to the staff portal${sampling ? ", with sampling" : ""}` });
     return null;
   });
   if (err) return { error: err };
@@ -715,6 +716,18 @@ export async function setStaffActive(id: string, active: boolean): Promise<Resul
     s.active = active;
     s.v++;
     logActivity(db, { by: "Owner", role: "owner", text: `${active ? "restored" : "removed"} ${s.name}'s staff portal access` });
+  });
+  done();
+}
+
+/** Let a staff member update samples in the sampling sheet from the staff portal, or stop it. */
+export async function setStaffSampling(id: string, on: boolean): Promise<Result> {
+  await requireSignIn();
+  await updateDb((db) => {
+    const s = db.staff.find((x) => x.id === id);
+    if (!s) return;
+    s.sampling = on;
+    logActivity(db, { by: "Owner", role: "owner", text: on ? `allowed ${s.name} to update the sampling sheet` : `stopped ${s.name} updating the sampling sheet` });
   });
   done();
 }

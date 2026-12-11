@@ -6,7 +6,7 @@ import { daysAgoIso, num, todayIso } from "@/lib/format";
 import { Card, Empty, PageHeader, StatTile, StatusPill, Tabs } from "@/components/ui";
 import { ActionButton } from "@/components/client";
 import { CredentialDialog } from "@/components/portal-forms";
-import { addStaff, deleteStaff, resetStaffPin, setStaffActive } from "@/app/actions";
+import { addStaff, deleteStaff, resetStaffPin, setStaffActive, setStaffSampling } from "@/app/actions";
 import type { Activity } from "@/lib/types";
 
 const ROLE_LABEL: Record<Activity["role"], string> = { owner: "You", staff: "Staff", client: "Client" };
@@ -33,7 +33,7 @@ export default async function TeamPage({ searchParams }: PageProps<"/team">) {
       <PageHeader
         eyebrow="Portals"
         title="Staff & entries"
-        subtitle="Staff sign in to the staff portal on their phones with their name and a 6-digit PIN. They can record stock in and out, daily production, rejections and order stages. Everything they enter shows here and on Inventory, Production, Quality and Orders."
+        subtitle="Staff sign in to the staff portal on their phones with their name and a 6-digit PIN. They can record stock in and out, daily production, rejections and order stages, and those you allow can update samples in the sampling sheet. Everything they enter shows here and on Inventory, Production, Quality, Orders and Sampling."
         actions={
           <CredentialDialog
             trigger="+ Give a staff member access"
@@ -56,6 +56,13 @@ export default async function TeamPage({ searchParams }: PageProps<"/team">) {
                 <span className="text-xs text-ink-3">Suggested; change it if you like.</span>
               </label>
             </div>
+            <label className="mt-4 flex items-start gap-2.5 text-[13.5px]">
+              <input type="checkbox" name="sampling" className="mt-1" />
+              <span>
+                Can update sampling
+                <span className="block text-xs text-ink-3">For whoever handles sampling: they can move samples to the next step, mark them delivered and write notes, straight into the sampling sheet.</span>
+              </span>
+            </label>
           </CredentialDialog>
         }
       />
@@ -79,6 +86,7 @@ export default async function TeamPage({ searchParams }: PageProps<"/team">) {
                 <tr>
                   <th>Name</th>
                   <th>Access</th>
+                  <th>Sampling</th>
                   <th className="num">Entries, 7 days</th>
                   <th>Last signed in</th>
                   <th />
@@ -89,6 +97,16 @@ export default async function TeamPage({ searchParams }: PageProps<"/team">) {
                   <tr key={s.id} className={s.active ? "" : "opacity-60"}>
                     <td className="font-medium">{s.name}</td>
                     <td>{s.active ? <StatusPill tone="good">Active</StatusPill> : <StatusPill tone="neutral">Removed</StatusPill>}</td>
+                    <td>
+                      <div className="flex items-center gap-2">
+                        {s.sampling ? <StatusPill tone="good">Can update</StatusPill> : <span className="text-[13px] text-ink-3">No</span>}
+                        {s.active && (
+                          <ActionButton action={setStaffSampling.bind(null, s.id, !s.sampling)} className="btn btn-sm btn-ghost">
+                            {s.sampling ? "Turn off" : "Allow"}
+                          </ActionButton>
+                        )}
+                      </div>
+                    </td>
                     <td className="num">{num(staffEntries.filter((a) => a.by === s.name && istDay(a.at) >= weekAgo).length)}</td>
                     <td className="whitespace-nowrap text-[13px] text-ink-2">{when(s.lastSeenAt)}</td>
                     <td>

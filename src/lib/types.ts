@@ -146,6 +146,8 @@ export type StaffMember = {
   active: boolean;
   createdAt: string;
   lastSeenAt?: string;
+  /** May update samples (steps, delivery, notes) in the sampling sheet from the staff portal. */
+  sampling?: boolean;
   /** Raised when the PIN is reset or access removed, which signs out old sessions. */
   v: number;
 };
