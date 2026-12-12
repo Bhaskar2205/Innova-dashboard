@@ -1,6 +1,7 @@
 import "server-only";
 import { cacheLife, cacheTag } from "next/cache";
 import { parseCsv } from "../csv";
+import { GoogleAccessError, googleAccount, listTabs, readTab } from "../google";
 import type { SheetTab } from "../types";
 
 export const SHEETS_TAG = "google-sheets";
@@ -24,21 +25,27 @@ export function spreadsheetIdFromUrl(input: string): string | null {
 }
 
 /**
- * Read one tab as rows of text, exactly as the sheet displays it.
- * Works for sheets shared as "Anyone with the link can view".
+ * Read one tab as rows of text, exactly as the sheet displays it. Uses the dashboard's
+ * own Google account when there is one (private sheets); otherwise, or if that account
+ * can't open the sheet, tries the link sharing way ("Anyone with the link can view").
  * Cached for 5 minutes; the Refresh button clears the cache.
  */
 export async function fetchTabRows(spreadsheetId: string, gid: string): Promise<string[][]> {
   "use cache";
   sheetCache();
+  let refused: string | null = null;
+  try {
+    const rows = await readTab(spreadsheetId, gid);
+    if (rows) return rows;
+  } catch (e) {
+    refused = noteRefusal(e);
+  }
   const url = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(spreadsheetId)}/export?format=csv&gid=${encodeURIComponent(gid)}`;
   const res = await fetch(url);
   const type = res.headers.get("content-type") ?? "";
   if (!res.ok || type.includes("text/html")) {
     throw new SheetAccessError(
-      res.status === 404
-        ? "Sheet or tab not found."
-        : "Google did not return the sheet. Make sure it is shared as \"Anyone with the link can view\".",
+      refused ?? (res.status === 404 ? "Sheet or tab not found." : `Google did not return the sheet. ${SHARE_HINT}`),
     );
   }
   return parseCsv(await res.text());
@@ -46,13 +53,61 @@ export async function fetchTabRows(spreadsheetId: string, gid: string): Promise<
 
 export class SheetAccessError extends Error {}
 
+const SHARE_HINT = 'Make sure it is shared as "Anyone with the link can view", or set up private access on Data & setup.';
+
+/** Why the dashboard's Google account couldn't read a sheet. Logged, and shown if link sharing is off too. */
+function noteRefusal(e: unknown): string {
+  const text = e instanceof Error ? e.message : String(e);
+  if (!(e instanceof GoogleAccessError) || e.reason !== "not-shared") console.error("Private sheet access:", text);
+  return text;
+}
+
+export type SheetPrivacy = {
+  /** Anyone who has the link can open it. Null if Google couldn't be asked. */
+  open: boolean | null;
+  /** Can the dashboard's own Google account read it? "none" = no account set up. */
+  account: "ok" | "none" | "key" | "api-off" | "not-shared" | "other";
+};
+
+/** Who can open this sheet: the public, and the dashboard's own account. */
+export async function sheetPrivacy(spreadsheetId: string): Promise<SheetPrivacy> {
+  "use cache";
+  cacheLife({ stale: 30, revalidate: 60, expire: 300 });
+  cacheTag(SHEETS_TAG);
+  const [open, account] = await Promise.all([
+    // Asked without any key: a private sheet sends strangers to Google's sign-in page.
+    fetch(`https://docs.google.com/spreadsheets/d/${encodeURIComponent(spreadsheetId)}/edit`, { redirect: "manual", signal: AbortSignal.timeout(15_000) })
+      .then((r) => {
+        void r.body?.cancel();
+        return r.status === 200 ? true : r.status >= 500 || r.status === 429 ? null : false;
+      })
+      .catch(() => null),
+    "problem" in googleAccount()
+      ? (googleAccount() as { problem: string }).problem === "missing"
+        ? ("none" as const)
+        : ("key" as const)
+      : listTabs(spreadsheetId)
+          .then(() => "ok" as const)
+          .catch((e) => (e instanceof GoogleAccessError ? e.reason : ("other" as const))),
+  ]);
+  return { open, account };
+}
+
 /**
  * List every tab of a spreadsheet (hidden ones too) with its gid and name.
- * Reads the public editor page; falls back to the lighter htmlview page.
+ * Asks the Sheets API when the dashboard has its own Google account; otherwise reads the
+ * public editor page, then the lighter htmlview page.
  */
 export async function discoverTabs(spreadsheetId: string): Promise<{ title: string; tabs: SheetTab[] }> {
   "use cache";
   sheetCache();
+  let refused: string | null = null;
+  try {
+    const list = await listTabs(spreadsheetId);
+    if (list?.tabs.length) return list;
+  } catch (e) {
+    refused = noteRefusal(e);
+  }
   const id = encodeURIComponent(spreadsheetId);
   const headers = { "User-Agent": "Mozilla/5.0 (dashboard)" };
 
@@ -78,9 +133,7 @@ export async function discoverTabs(spreadsheetId: string): Promise<{ title: stri
     tabs.push({ gid: m[2], name: decodeJsString(m[1]) });
   }
   if (!tabs.length) {
-    throw new SheetAccessError(
-      "Could not list the tabs. Make sure the sheet is shared as \"Anyone with the link can view\".",
-    );
+    throw new SheetAccessError(refused ?? `Could not list the tabs. ${SHARE_HINT}`);
   }
   return { title: title || titleFrom(viewHtml), tabs };
 }

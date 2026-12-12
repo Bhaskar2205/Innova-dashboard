@@ -12,6 +12,7 @@ import { todayIso } from "@/lib/format";
 import { createSeed } from "@/lib/seed";
 import { hashSecret, logActivity, sameName } from "@/lib/accounts";
 import { applyStockMove, describeMove, STARTER_ITEMS } from "@/lib/inventory";
+import { clearTries } from "@/lib/limits";
 import { discoverTabs, SHEETS_TAG, spreadsheetIdFromUrl } from "@/lib/sheets/fetch";
 import {
   INVENTORY_CATEGORIES,
@@ -703,6 +704,7 @@ export async function resetStaffPin(id: string, fd: FormData): Promise<Result & 
     return s.name;
   });
   if (!name) return { error: "That staff member was removed." };
+  await clearTries(`staff:${name.toLowerCase()}`);
   done();
   return { message: "PIN changed.", share: `${str(fd, "address", 200)}\nName: ${name}\nPIN: ${pin}` };
 }
@@ -790,6 +792,7 @@ export async function resetClientPassword(id: string, fd: FormData): Promise<Res
     return c.loginId;
   });
   if (!loginId) return { error: "That client was removed." };
+  await clearTries(`client:${loginId}`);
   done();
   return { message: "Password changed.", share: `${str(fd, "address", 200)}\nLogin ID: ${loginId}\nPassword: ${password}` };
 }

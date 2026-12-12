@@ -225,7 +225,5 @@ export type DB = {
     removedSources?: string[];
     /** Signs staff and client sessions when SESSION_SECRET is not set. */
     secret?: string;
-    /** Failed sign-ins per account, to slow down guessing. */
-    loginFails?: Record<string, { count: number; until: string }>;
   };
 };

@@ -66,9 +66,14 @@ clear the samples.
     too, so both show the same entries.
 - Product photos are downloaded from the sheets and kept with the data (in `data/photos/`
   on the office computer, or in the database online). Online they refresh every night.
-- Google Sheets are read live and never written to. They must be shared as
-  **"Anyone with the link can view"**. Figures refresh every 5 minutes, or straight away
-  with **Refresh**.
+- Google Sheets are read live and never written to. Figures refresh every 5 minutes, or
+  straight away with **Refresh**. A sheet can be read in one of two ways:
+  - **Private (recommended):** the dashboard has its own Google account (a service
+    account). Put its whole JSON key in `GOOGLE_SERVICE_ACCOUNT`, share each sheet with its
+    email as a Viewer, then set the sheet to Restricted. **Data & setup → Keep your sheets
+    private** has the steps and shows each sheet's status.
+  - **Link sharing:** without that key, sheets must be shared as "Anyone with the link can
+    view", which means anyone who gets the link can open them.
 
 ## How the live pages count
 
@@ -122,7 +127,8 @@ These steps are for Vercel.
   you requests: a new order, a new sample, feedback on a sample, or a question.
 - **New PIN / New password** signs that person out everywhere. **Remove access** stops them
   signing in, but keeps their history.
-- Eight wrong tries in 15 minutes locks that name or login ID for 15 minutes.
+- Eight wrong tries pauses that name or login ID for up to 15 minutes. The owner's password
+  has the same limit per internet connection (and 60 tries from everywhere together).
 
 **Giving a portal its own address (optional)**
 

@@ -14,7 +14,7 @@ import type { Activity, ClientAccount, DB, StaffMember } from "./types";
  * - A session is a cookie signed with SESSION_SECRET (or a random secret kept in
  *   the database), holding the account id and its version number. Resetting a
  *   PIN/password or removing access raises the version, which ends old sessions.
- * - After 8 wrong tries in 15 minutes an account is locked for 15 minutes.
+ * - After 8 tries in 15 minutes an account is locked until the 15 minutes are over (lib/limits).
  */
 
 const scrypt = promisify(scryptCallback) as (secret: string, salt: Buffer, length: number) => Promise<Buffer>;
@@ -131,29 +131,6 @@ export async function requireClient() {
   const s = await currentClient();
   if (!s) redirect("/portal/login");
   return s;
-}
-
-/* ---------- Slowing down guessing ---------- */
-
-const MAX_FAILS = 8;
-const WINDOW_MS = 15 * 60_000;
-
-/** When the account is locked, the time it opens again (India time), else null. */
-export function lockedUntil(db: DB, key: string): string | null {
-  const f = db.meta.loginFails?.[key];
-  if (!f || f.count < MAX_FAILS || Date.parse(f.until) < Date.now()) return null;
-  return new Date(f.until).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" });
-}
-
-export async function noteFailure(key: string) {
-  await updateDb((d) => {
-    const fails = (d.meta.loginFails ??= {});
-    const now = Date.now();
-    for (const [k, f] of Object.entries(fails)) if (Date.parse(f.until) < now) delete fails[k];
-    const f = fails[key];
-    if (!f) fails[key] = { count: 1, until: new Date(now + WINDOW_MS).toISOString() };
-    else if (++f.count >= MAX_FAILS) f.until = new Date(now + WINDOW_MS).toISOString();
-  });
 }
 
 /* ---------- Activity feed ---------- */

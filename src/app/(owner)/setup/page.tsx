@@ -1,7 +1,9 @@
 import { getDb } from "@/lib/db";
 import { photoStatus, photoSyncAvailable, type SheetPhotoStatus } from "@/lib/photos";
 import { SheetPhotoLine } from "@/components/photo-status";
-import { discoverTabs, sheetUrl } from "@/lib/sheets/fetch";
+import { SheetPrivacyCard } from "@/components/sheet-privacy";
+import { googleAccount } from "@/lib/google";
+import { discoverTabs, sheetPrivacy, sheetUrl } from "@/lib/sheets/fetch";
 import { num } from "@/lib/format";
 import { SAMPLE_COLLECTIONS, type SampleCollection, type Source } from "@/lib/types";
 import { Card, PageHeader, StatusPill, DownloadLink } from "@/components/ui";
@@ -47,6 +49,9 @@ export default async function SetupPage() {
   );
   const disc = Object.fromEntries(discovered.map((d) => [d.id, d]));
   const photos = photoSyncAvailable() ? await photoStatus(db) : {};
+  // One line per spreadsheet, even when it is linked for two pages.
+  const distinct = [...new Map(db.sources.map((s) => [s.spreadsheetId, s])).values()];
+  const privacy = await Promise.all(distinct.map(async (source) => ({ source, privacy: await sheetPrivacy(source.spreadsheetId) })));
 
   return (
     <>
@@ -59,7 +64,7 @@ export default async function SetupPage() {
 
       <Card
         title="Linked Google Sheets"
-        subtitle="Read live (refreshed every 5 minutes, or with Refresh). Each sheet must be shared as “Anyone with the link can view”."
+        subtitle="Read live (refreshed every 5 minutes, or with Refresh). The dashboard only reads them; it never changes a sheet."
         actions={
           <FormDialog trigger="+ Link a sheet" triggerClassName="btn btn-primary btn-sm" title="Link a Google Sheet" action={addSource}>
             <Grid>
@@ -87,6 +92,8 @@ export default async function SetupPage() {
           ))}
         </div>
       </Card>
+
+      <SheetPrivacyCard sheets={privacy} account={googleAccount()} />
 
       <Card className="mt-5" title="Your records" subtitle="These started as the demo's sample data. Import your own CSV (export first to get the right columns), or clear the samples and add entries by hand." pad={false}>
         <div className="divide-y divide-line">

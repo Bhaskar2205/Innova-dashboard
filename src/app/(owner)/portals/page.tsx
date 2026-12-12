@@ -219,7 +219,8 @@ export default async function PortalsPage() {
       <Card>
         <ul className="list-disc space-y-1.5 pl-5 text-[14px] text-ink-2">
           <li>PINs and passwords are stored scrambled. Nobody, including you, can read them back; you can only set new ones.</li>
-          <li>After 8 wrong tries in 15 minutes, that login is paused for 15 minutes.</li>
+          <li>After 8 wrong tries, sign-in is paused for up to 15 minutes. This covers your own password too. A new PIN or password from you ends the pause at once.</li>
+          <li>Other websites can&apos;t show these pages inside theirs, and search engines are told not to list them.</li>
           <li>Removing access, or setting a new PIN or password, signs that person out on every device at once.</li>
           <li>Clients see only the orders and samples that match their names. They never see other clients, prices you haven&apos;t shared, or job workers.</li>
           <li>Every entry is recorded with who made it and when, on Staff &amp; entries and in each page&apos;s history.</li>

@@ -5,6 +5,7 @@ import path from "path";
 import { after } from "next/server";
 import { strFromU8, unzipSync } from "fflate";
 import { KEY_PREFIX, dataDir, getDb, redis, redisPipeline, storageMode } from "./db";
+import { googleHeaders } from "./google";
 import { fetchTabRows } from "./sheets/fetch";
 import type { DB, Source } from "./types";
 
@@ -358,7 +359,8 @@ async function fetchBytes(url: string, timeoutMs: number, opts: { html?: boolean
     }, timeoutMs);
   });
   const work = (async () => {
-    const res = await fetch(url, { cache: "no-store", signal: ctrl.signal });
+    // With the dashboard's own Google account, private sheets' photos can be downloaded too.
+    const res = await fetch(url, { cache: "no-store", signal: ctrl.signal, headers: await googleHeaders() });
     if (!res.ok || (!opts.html && (res.headers.get("content-type") ?? "").includes("text/html"))) throw new Error(`HTTP ${res.status}`);
     return new Uint8Array(await res.arrayBuffer());
   })();

@@ -2,9 +2,10 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { currentClient, endSession, hashSecret, lockedUntil, logActivity, noteFailure, startSession, verifySecret } from "@/lib/accounts";
+import { currentClient, endSession, hashSecret, logActivity, startSession, verifySecret } from "@/lib/accounts";
 import { getDb, newId, updateDb } from "@/lib/db";
 import { todayIso } from "@/lib/format";
+import { clearTries, takeTry } from "@/lib/limits";
 import { REQUEST_KINDS, type ClientRequest, type RequestKind } from "@/lib/types";
 
 /**
@@ -21,21 +22,20 @@ export async function clientLogin(_prev: { error?: string; loginId?: string } | 
   const loginId = str(fd, "loginId", 40).toLowerCase();
   const password = str(fd, "password", 100);
   if (!loginId || !password) return { error: "Enter your login ID and password.", loginId };
-  const db = await getDb();
   const lockKey = `client:${loginId}`;
-  const until = lockedUntil(db, lockKey);
+  const until = await takeTry(lockKey);
   if (until) return { error: `Too many wrong tries. Please try again after ${until}.`, loginId };
+  const db = await getDb();
   const client = db.clients.find((c) => c.active && c.loginId === loginId);
   const ok = client ? await verifySecret(password, client.passHash) : (await hashSecret(password), false);
   if (!client || !ok) {
-    await noteFailure(lockKey);
     return { error: "Login ID or password is not right.", loginId };
   }
   await updateDb((d) => {
     const c = d.clients.find((x) => x.id === client.id);
     if (c) c.lastSeenAt = new Date().toISOString();
-    if (d.meta.loginFails) delete d.meta.loginFails[lockKey];
   });
+  await clearTries(lockKey);
   await startSession("client", client, db);
   redirect("/portal");
 }

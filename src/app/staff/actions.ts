@@ -2,10 +2,11 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { currentStaff, endSession, hashSecret, lockedUntil, logActivity, noteFailure, sameName, startSession, verifySecret } from "@/lib/accounts";
+import { currentStaff, endSession, hashSecret, logActivity, sameName, startSession, verifySecret } from "@/lib/accounts";
 import { getDb, newId, updateDb } from "@/lib/db";
 import { stageName } from "@/lib/derive";
 import { date, num, todayIso } from "@/lib/format";
+import { clearTries, takeTry } from "@/lib/limits";
 import { applyStockMove, describeMove, qty } from "@/lib/inventory";
 import { ORDER_STATUSES, type OrderStatus, type StockMoveKind } from "@/lib/types";
 
@@ -37,21 +38,20 @@ export async function staffLogin(_prev: { error?: string; name?: string } | unde
   const name = str(fd, "name", 40);
   const pin = str(fd, "pin", 12).replace(/\s/g, "");
   if (!name || !/^\d{6}$/.test(pin)) return { error: "Enter your name and your 6-digit PIN.", name };
-  const db = await getDb();
   const lockKey = `staff:${name.toLowerCase()}`;
-  const until = lockedUntil(db, lockKey);
+  const until = await takeTry(lockKey);
   if (until) return { error: `Too many wrong tries. Please try again after ${until}.`, name };
+  const db = await getDb();
   const staff = db.staff.find((x) => x.active && sameName(x.name, name));
   const ok = staff ? await verifySecret(pin, staff.pinHash) : (await hashSecret(pin), false);
   if (!staff || !ok) {
-    await noteFailure(lockKey);
     return { error: "Name or PIN is not right. Ask the owner if you have forgotten your PIN.", name };
   }
   await updateDb((d) => {
     const s = d.staff.find((x) => x.id === staff.id);
     if (s) s.lastSeenAt = new Date().toISOString();
-    if (d.meta.loginFails) delete d.meta.loginFails[lockKey];
   });
+  await clearTries(lockKey);
   await startSession("staff", staff, db);
   redirect("/staff");
 }
