@@ -1,8 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition, type KeyboardEvent } from "react";
-import { colLetter } from "@/lib/sheet-grid";
-import { cellProblem, parseDate, sheetDate, STEP_COL, type RowTiming } from "@/lib/tracking";
+import { colLetter, keyLabel } from "@/lib/sheet-grid";
+import { cellProblem, DONE_STEPS, norm, parseDate, sheetDate, STEP_COL, type RowTiming } from "@/lib/tracking";
 import type { ColumnRule, HistoryEvent } from "@/lib/types";
 import {
   addTrackingColumns,
@@ -54,6 +54,10 @@ export type SheetGridProps = {
   timing: Record<number, RowTiming>;
   tracking: boolean;
   today: string;
+  /** Departments and their steps, for the Department filter. */
+  departments: { name: string; steps: string[] }[];
+  /** Start with this in the search box (from a link, e.g. Find). */
+  initialQuery?: string;
 };
 
 const ROW_H = 30;
@@ -68,6 +72,16 @@ const TYPES: { value: NonNullable<ColumnRule["type"]>; label: string }[] = [
   { value: "person", label: "Person (names)" },
 ];
 const EMPTY_REQUIRED = "This column must be filled.";
+/** Columns offered as filters straight away (others via "Filter by…"). */
+const FILTER_KEYS = /BRAND|COLLECTION|PRODUCT|METAL|STATUS|STEP|ASSIGNED|DESIGNER|CLIENT|PARTY|CUSTOMER|VENDOR|KARIGAR|CATEGORY|PLATING TYPE|^TYPE$|^SIZE$/;
+const BLANK = "\u0000blank";
+const STATUSES: { value: string; label: string }[] = [
+  { value: "late", label: "Late" },
+  { value: "due", label: "Near limit (call day or last day)" },
+  { value: "ok", label: "Within limit" },
+  { value: "done", label: "Finished (shipped, delivered)" },
+  { value: "nostep", label: "No step filled" },
+];
 
 type Res = { error?: string; message?: string } | void;
 
@@ -84,9 +98,13 @@ export function SheetGrid(p: SheetGridProps) {
   };
   const [tool, setTool] = useState<{ kind: "col"; c: number } | { kind: "row"; idx: number } | null>(null);
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
-  const [q, setQ] = useState("");
+  const [q, setQ] = useState(p.initialQuery ?? "");
   const [onlyData, setOnlyData] = useState(false);
-  const [onlyFlagged, setOnlyFlagged] = useState(false);
+  const [skuF, setSkuF] = useState("");
+  const [deptF, setDeptF] = useState("");
+  const [statusF, setStatusF] = useState("");
+  const [colF, setColF] = useState<Record<number, string>>({});
+  const [extraCols, setExtraCols] = useState<number[]>([]);
   const [history, setHistory] = useState<{ sku: string; events: HistoryEvent[] | null } | null>(null);
   const [, start] = useTransition();
   const [saving, setSaving] = useState(0);
@@ -146,19 +164,79 @@ export function SheetGrid(p: SheetGridProps) {
     return { late, due, empty, wrong };
   }, [p.rows, p.rowNums, p.cols, p.rules, p.timing, p.formulas, p.today, headerIdx, isDataRow]);
 
+  /** The department a step belongs to, "Finished" for shipped and delivered, or "". */
+  const deptOfStep = useCallback(
+    (step: string) => {
+      if (!step.trim()) return "";
+      if (DONE_STEPS.some((d) => norm(d) === norm(step))) return "Finished";
+      return p.departments.find((d) => d.steps.some((x) => norm(x) === norm(step)))?.name ?? "";
+    },
+    [p.departments],
+  );
+  /** late / due / ok / done / nostep, for the Status filter; "" when it can't be told. */
+  const rowStatus = useCallback(
+    (i: number) => {
+      const t = p.timing[p.rowNums[i]];
+      if (t) return t.state;
+      const step = stepCol >= 0 ? (p.rows[i]?.[stepCol] ?? "") : "";
+      if (!step.trim()) return isDataRow(i) ? "nostep" : "";
+      const dept = deptOfStep(step);
+      return dept === "Finished" ? "done" : dept ? "ok" : "";
+    },
+    [p.timing, p.rowNums, p.rows, stepCol, isDataRow, deptOfStep],
+  );
+
+  // Columns to filter by: brand, collection, step … with their values (most used first).
+  const filterCols = useMemo(() => {
+    const out: { col: number; values: [string, number][] }[] = [];
+    const want = new Set(extraCols);
+    for (const c of p.cols) {
+      const key = p.keys[c] ?? "";
+      const suggested = FILTER_KEYS.test(key) && !/SKU|DATE|DYE/.test(key) && p.rules[c]?.type !== "date";
+      if (!suggested && !want.has(c)) continue;
+      const seen = new Map<string, [string, number]>();
+      for (let i = headerIdx + 1; i < p.rows.length; i++) {
+        if (!isDataRow(i)) continue;
+        const v = (p.rows[i]?.[c] ?? "").trim();
+        const k = v ? norm(v) : BLANK;
+        const e = seen.get(k);
+        if (e) e[1]++;
+        else seen.set(k, [v || BLANK, 1]);
+      }
+      const values = [...seen.values()].sort((x, y) => y[1] - x[1]);
+      const named = values.filter(([v]) => v !== BLANK).length;
+      if (want.has(c) ? named >= 1 && named <= 500 : named >= 2 && named <= 300) out.push({ col: c, values });
+    }
+    // Suggested ones first, at most eight, then the ones picked with "Filter by…".
+    return [...out.filter((f) => !want.has(f.col)).slice(0, 8), ...out.filter((f) => want.has(f.col))];
+  }, [p.cols, p.keys, p.rules, p.rows, extraCols, headerIdx, isDataRow]);
+  const departmentNames = useMemo(() => {
+    const names = new Set<string>();
+    if (stepCol >= 0) for (let i = headerIdx + 1; i < p.rows.length; i++) { const d = deptOfStep(p.rows[i]?.[stepCol] ?? ""); if (d) names.add(d); }
+    return [...p.departments.map((d) => d.name).filter((n) => names.has(n)), ...(names.has("Finished") ? ["Finished"] : [])];
+  }, [p.rows, p.departments, stepCol, headerIdx, deptOfStep]);
+  const filtering = !!(skuF.trim() || deptF || statusF || Object.values(colF).some(Boolean));
+
   // Body rows (below the header), after the search and filters.
   const body = useMemo(() => {
     const needle = q.trim().toLowerCase();
+    const sku = skuF.trim().toLowerCase();
+    const cf = Object.entries(colF).filter(([, v]) => v);
     const out: number[] = [];
     for (let i = headerIdx + 1; i < p.rows.length; i++) {
-      const vals = p.cols.map((c) => p.rows[i][c] ?? "");
+      const row = p.rows[i] ?? [];
+      const vals = p.cols.map((c) => row[c] ?? "");
       if (onlyData && !vals.some(Boolean)) continue;
-      if (onlyFlagged && !p.timing[p.rowNums[i]]) continue;
       if (needle && !vals.join(" ").toLowerCase().includes(needle)) continue;
+      if (sku && !(p.skuCol >= 0 ? (row[p.skuCol] ?? "") : "").toLowerCase().includes(sku)) continue;
+      // "(empty)" means an SKU row with nothing in that column, not the blank rows below the data.
+      if (cf.some(([c, v]) => (v === BLANK ? !!(row[+c] ?? "").trim() || !isDataRow(i) : norm(row[+c] ?? "") !== norm(v)))) continue;
+      if (deptF && deptOfStep(stepCol >= 0 ? (row[stepCol] ?? "") : "") !== deptF) continue;
+      if (statusF && rowStatus(i) !== statusF) continue;
       out.push(i);
     }
     return out;
-  }, [p.rows, p.cols, p.rowNums, p.timing, q, onlyData, onlyFlagged, headerIdx]);
+  }, [p.rows, p.cols, p.skuCol, q, skuF, colF, deptF, statusF, onlyData, headerIdx, stepCol, deptOfStep, rowStatus, isDataRow]);
 
   useEffect(() => {
     const el = scroller.current;
@@ -364,15 +442,18 @@ export function SheetGrid(p: SheetGridProps) {
         <label className="flex items-center gap-1.5 text-[13px] text-ink-2">
           <input type="checkbox" checked={onlyData} onChange={(e) => setOnlyData(e.target.checked)} /> Only rows with data
         </label>
-        {(counts.late > 0 || counts.due > 0) && (
-          <label className="flex items-center gap-1.5 text-[13px] text-ink-2">
-            <input type="checkbox" checked={onlyFlagged} onChange={(e) => setOnlyFlagged(e.target.checked)} /> Only late or last day
-          </label>
-        )}
         <span className="flex flex-wrap gap-1.5 text-[12px]">
           <span className="text-ink-3">{body.length.toLocaleString("en-IN")} rows</span>
-          {counts.late > 0 && <span className="rounded-full bg-[rgba(208,59,59,0.12)] px-2 text-critical-ink">{counts.late} late</span>}
-          {counts.due > 0 && <span className="rounded-full bg-[rgba(216,174,99,0.22)] px-2 text-[#7a5a1c]">{counts.due} on last day</span>}
+          {counts.late > 0 && (
+            <button type="button" className="rounded-full bg-[rgba(208,59,59,0.12)] px-2 text-critical-ink hover:underline" onClick={() => setStatusF(statusF === "late" ? "" : "late")} title="Show only these">
+              {counts.late} late
+            </button>
+          )}
+          {counts.due > 0 && (
+            <button type="button" className="rounded-full bg-[rgba(216,174,99,0.22)] px-2 text-[#7a5a1c] hover:underline" onClick={() => setStatusF(statusF === "due" ? "" : "due")} title="Show only these">
+              {counts.due} near limit
+            </button>
+          )}
           {counts.empty > 0 && <span className="rounded-full bg-[rgba(240,153,60,0.16)] px-2 text-[#8a4b0f]">{counts.empty} empty required cells</span>}
           {counts.wrong > 0 && <span className="rounded-full bg-[rgba(208,59,59,0.08)] px-2 text-critical-ink">{counts.wrong} don&apos;t fit their column</span>}
         </span>
@@ -387,6 +468,82 @@ export function SheetGrid(p: SheetGridProps) {
         </span>
       </div>
 
+      {/* Filters: SKU, department, status and columns like brand and collection. */}
+      <div className="mb-2 flex flex-wrap items-center gap-2 text-[13px]" aria-label="Filters">
+        <span className="text-ink-3">Filter:</span>
+        {p.skuCol >= 0 && (
+          <input className="input py-1.5 text-[13px]" style={{ width: 150 }} placeholder={keyLabel(p.keys[p.skuCol] ?? "SKU")} value={skuF} onChange={(e) => setSkuF(e.target.value)} aria-label={`Filter by ${keyLabel(p.keys[p.skuCol] ?? "SKU")}`} />
+        )}
+        {departmentNames.length > 0 && (
+          <select className="input max-w-[220px] py-1.5 text-[13px]" style={{ width: "auto" }} value={deptF} onChange={(e) => setDeptF(e.target.value)} aria-label="Filter by department">
+            <option value="">Department: all</option>
+            {departmentNames.map((d) => (
+              <option key={d} value={d}>
+                {d}
+              </option>
+            ))}
+          </select>
+        )}
+        {p.tracking && (
+          <select className="input max-w-[240px] py-1.5 text-[13px]" style={{ width: "auto" }} value={statusF} onChange={(e) => setStatusF(e.target.value)} aria-label="Filter by status">
+            <option value="">Status: all</option>
+            {STATUSES.map((st) => (
+              <option key={st.value} value={st.value}>
+                {st.label}
+              </option>
+            ))}
+          </select>
+        )}
+        {filterCols.map(({ col, values }) => (
+          <select
+            key={col}
+            className="input max-w-[220px] py-1.5 text-[13px]"
+            style={{ width: "auto" }}
+            value={colF[col] ?? ""}
+            onChange={(e) => setColF((f) => ({ ...f, [col]: e.target.value }))}
+            aria-label={`Filter by ${keyLabel(p.keys[col])}`}
+          >
+            <option value="">{keyLabel(p.keys[col])}: all</option>
+            {values.map(([v, n]) => (
+              <option key={v} value={v}>
+                {/* The chosen value names its column, so the closed dropdown reads "Collection: AT". */}
+                {colF[col] === v ? `${keyLabel(p.keys[col])}: ${v === BLANK ? "(empty)" : v}` : `${v === BLANK ? "(empty)" : v} (${n})`}
+              </option>
+            ))}
+          </select>
+        ))}
+        <select
+          className="input max-w-[200px] py-1.5 text-[13px] text-ink-2"
+          style={{ width: "auto" }}
+          value=""
+          onChange={(e) => e.target.value && setExtraCols((x) => [...x, +e.target.value])}
+          aria-label="Filter by another column"
+        >
+          <option value="">+ Filter by…</option>
+          {p.cols
+            .filter((c) => c !== p.skuCol && !filterCols.some((f) => f.col === c) && !(p.keys[c] ?? "").startsWith("COLUMN "))
+            .map((c) => (
+              <option key={c} value={c}>
+                {keyLabel(p.keys[c])} ({colLetter(c)})
+              </option>
+            ))}
+        </select>
+        {filtering && (
+          <button
+            type="button"
+            className="text-[12.5px] text-ink-2 underline"
+            onClick={() => {
+              setSkuF("");
+              setDeptF("");
+              setStatusF("");
+              setColF({});
+            }}
+          >
+            Clear filters
+          </button>
+        )}
+      </div>
+
       {/* Always present, so selecting a cell never moves the grid (a moving grid breaks double-clicks). */}
       {p.skuCol >= 0 && (
         <div className="mb-2 flex min-h-[30px] flex-wrap items-center gap-2 text-[13px]">
@@ -398,7 +555,7 @@ export function SheetGrid(p: SheetGridProps) {
                   <span className={selTiming.state === "late" ? "text-critical-ink" : "text-[#7a5a1c]"}>
                     {" "}
                     · {selTiming.department}: day {selTiming.days} of {selTiming.limit}
-                    {selTiming.state === "late" ? " (late)" : " (last day)"}
+                    {selTiming.state === "late" ? " (late)" : selTiming.call ? " (call today)" : p.today === selTiming.deadline ? " (last day)" : " (near limit)"}
                   </span>
                 )}
               </span>
@@ -629,7 +786,7 @@ export function SheetGrid(p: SheetGridProps) {
                     className={`sticky left-0 z-10 border-b border-r border-line bg-surface-2 text-[11.5px] font-medium ${numBg ? "text-white" : "text-ink-3"} ${p.owner || p.rowTools ? "cursor-pointer hover:text-ink" : ""} ${sel?.i === i && !numBg ? "text-ink" : ""}`}
                     style={numBg ? { background: numBg } : undefined}
                     onClick={p.owner || p.rowTools ? () => setTool({ kind: "row", idx }) : undefined}
-                    title={t ? `${t.department}: day ${t.days} of ${t.limit}${t.state === "late" ? " — late" : " — last day"}` : undefined}
+                    title={t ? `${t.department}: day ${t.days} of ${t.limit}${t.state === "late" ? " — late" : t.call ? " — call today at 10:00" : " — last day"}` : undefined}
                   >
                     {p.rowNums[idx]}
                   </th>
@@ -725,7 +882,7 @@ export function SheetGrid(p: SheetGridProps) {
       <p className="mt-2 text-[12px] text-ink-3">
         {p.live ? "Changes are saved straight into the Google Sheet. " : ""}
         Grey cells can&apos;t be changed by you{p.owner ? "" : " (other departments' columns)"}. Orange cells are required but empty; red text doesn&apos;t fit its column. A red row
-        number is late in its department, amber is its last day. Italic cells are worked out by a formula.
+        is late in its department; amber is near its limit (the call day or the last day). Italic cells are worked out by a formula.
         {p.owner ? " Click a column letter or row number for its tools." : p.rowTools ? " Click a row number to add or delete rows." : ""}
       </p>
     </div>

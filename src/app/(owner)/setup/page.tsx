@@ -373,11 +373,32 @@ function SamplingUpdatesCard({ db }: { db: DB }) {
   );
 }
 
+/** The Bolna agent for department calls. Bolna fills each {{word}} from the call. */
+const DEPT_AGENT_PROMPT = `आप Innov Creation की AI असिस्टेंट हैं। आप {{department}} विभाग के {{person_name}} जी को उन SKU के बारे में कॉल कर रही हैं जो इस विभाग में अपनी समय-सीमा ({{day_limit}} दिन) के पास हैं या उससे ज़्यादा समय से रुके हुए हैं।
+
+कल तक की समय-सीमा वाले SKU ({{due_count}}): {{due_skus}}
+समय-सीमा से ज़्यादा रुके हुए SKU ({{late_count}}): {{late_skus}}
+
+कॉल ऐसे करें:
+1. बताएँ कि आप Innov Creation की AI असिस्टेंट हैं और {{department}} के SKU के बारे में कॉल किया है।
+2. पहले रुके हुए SKU एक-एक करके बताएँ (अगर हैं), फिर कल तक वाले।
+3. हर SKU के लिए पूछें कि वह कब तक अगले स्टेप में चला जाएगा और कोई दिक्कत तो नहीं।
+4. उनके जवाब छोटे में दोहराकर पक्का करें।
+5. धन्यवाद बोलकर कॉल खत्म करें।
+
+नियम:
+- हिंदी में, छोटे वाक्यों में और विनम्रता से बात करें। सामने वाला अंग्रेज़ी मिलाकर बोले, तो आप भी वैसे ही बोलें।
+- अगर कोई सूची "none" है, तो उसके बारे में कुछ न बोलें।
+- पैसे, नए वादे या किसी फ़ैसले की बात खुद न करें। ऐसा कुछ पूछा जाए तो कहें कि आप मालिक को बता देंगी।
+- कॉल 3–4 मिनट से लंबी न करें। व्यक्ति व्यस्त हो तो पूछें कि दोबारा कब कॉल करें।`;
+
+const DEPT_WELCOME = "नमस्ते {{person_name}} जी, मैं Innov Creation की AI असिस्टेंट बोल रही हूँ, {{department}} के कुछ SKU के बारे में। क्या दो मिनट बात हो सकती है?";
+
 /**
  * Departments: which steps belong to each, how many days an SKU may stay, and who is
- * called. The morning check runs each day; on an SKU's last allowed day (one day before
- * it turns late) and every day after, that person gets a call task and, with Bolna set
- * up, a call listing the SKUs.
+ * called. The morning check runs each day; on an SKU's second last allowed day and every
+ * day it's late, that person gets a call task and, with Bolna set up, a call at 10:00
+ * listing the SKUs.
  */
 function DepartmentsCard({ db }: { db: DB }) {
   const deps = departmentsOf(db);
@@ -388,7 +409,7 @@ function DepartmentsCard({ db }: { db: DB }) {
       id="departments"
       className="mt-5"
       title="Departments, day limits and morning calls"
-      subtitle="An SKU's clock starts on its STEP DATE, the day it entered its department. On its last allowed day, and every day it's late, the department's person gets a call with the list of SKUs and a task on Follow-up calls."
+      subtitle="An SKU's clock starts on its STEP DATE, the day it entered its department. At 10:00 on its second last allowed day, and every day it's late, the department's person gets a call with the list of SKUs, and a task goes on Follow-up calls. With a 1-day limit, the call comes on the last day."
       actions={bolnaReady() ? <StatusPill tone="good">Bolna calls on</StatusPill> : <StatusPill tone="warning">Calls: tasks only</StatusPill>}
     >
       <EntryForm action={saveDepartments} submitLabel="Save departments" onDone="keep">
@@ -432,8 +453,8 @@ function DepartmentsCard({ db }: { db: DB }) {
 
       <div className="mt-5 border-t border-line pt-4 text-[13.5px]">
         <div className="flex flex-wrap items-center gap-3">
-          <span className="text-ink-2">{last ? `Last check: ${last.text}` : "The morning check hasn't run yet. It runs each day at about 8:30."}</span>
-          <ActionButton action={runAlertsNow} className="btn btn-sm" confirmText="Run the check now? Each department with due or late SKUs gets a call task, and a call if Bolna is set up.">
+          <span className="text-ink-2">{last ? `Last check: ${last.text}` : "The morning check hasn't run yet. It runs each morning, and the calls go out at 10:00."}</span>
+          <ActionButton action={runAlertsNow} className="btn btn-sm" confirmText="Run the check now? Each department with SKUs on their second last day or late gets a call task, and a call if Bolna is set up (at 10:00 if it's earlier than that, otherwise straight away).">
             Run the check now
           </ActionButton>
         </div>
@@ -441,19 +462,21 @@ function DepartmentsCard({ db }: { db: DB }) {
           <details className="mt-3">
             <summary className="cursor-pointer text-accent">Switch on automatic calls (Bolna)</summary>
             <ol className="mt-2 list-decimal space-y-1.5 pl-5 text-ink-2">
-              <li>In Bolna, open your calling agent. In its prompt, use these words, which the app fills in for each call: {"{person_name}"}, {"{department}"}, {"{day_limit}"}, {"{due_count}"}, {"{due_skus}"}, {"{late_count}"}, {"{late_skus}"}.</li>
+              <li>
+                In Bolna, make a new agent for these calls (keep your follow-up agent as it is). Paste this prompt and welcome message; the app fills in each {"{{word}}"} for every call.
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <CopyButton text={DEPT_AGENT_PROMPT} label="Copy prompt" />
+                  <CopyButton text={DEPT_WELCOME} label="Copy welcome message" />
+                </div>
+                <pre className="mt-2 max-h-64 overflow-y-auto whitespace-pre-wrap rounded-lg bg-surface-2 p-3 text-[12.5px] leading-relaxed">{DEPT_AGENT_PROMPT}</pre>
+              </li>
               <li>Copy the agent&apos;s ID and, under Developers, create an API key.</li>
               <li>
-                In Vercel → this project → Settings → Environment Variables, add <code>BOLNA_API_KEY</code> and <code>BOLNA_AGENT_ID</code>, and <code>CRON_SECRET</code> (any long
-                random text). Then Deployments → Redeploy.
+                In Vercel → this project → Settings → Environment Variables, add <code>BOLNA_API_KEY</code> and <code>BOLNA_AGENT_ID</code>. Optionally add <code>CRON_SECRET</code> (any long random
+                text) so only Vercel can start the morning check. Then Deployments → Redeploy.
               </li>
             </ol>
           </details>
-        )}
-        {bolnaReady() && !process.env.CRON_SECRET && (
-          <p className="mt-3 text-critical-ink">
-            The morning check won&apos;t place calls until <code>CRON_SECRET</code> (any long random text) is added in Vercel and the app is redeployed. &ldquo;Run the check now&rdquo; still works.
-          </p>
         )}
       </div>
     </Card>

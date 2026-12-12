@@ -129,19 +129,35 @@ export function splitNameDate(cell: string, todayIso: string): { name: string; d
 
 /* ---------- Due and late ---------- */
 
-export type RowTiming = { department: string; since: string; deadline: string; days: number; limit: number; state: "ok" | "due" | "late" };
+export type RowTiming = {
+  department: string;
+  /** The day it entered its department (STEP DATE). */
+  since: string;
+  /** The last day it may stay; it is late from the next day. */
+  deadline: string;
+  /** The morning its department's person is called about it: the second last day. */
+  callDay: string;
+  days: number;
+  limit: number;
+  /** "due" from the call day to the last day (amber), "late" after it (red). */
+  state: "ok" | "due" | "late";
+  /** Today is the call day. */
+  call: boolean;
+};
 
 /**
  * Where an SKU stands against its department's limit. STEP DATE is the day it entered
  * its current department; with a 5-day limit, an SKU that came in on the 1st may stay
- * until the 6th (deadline). "due" is that last day, one day before it turns late, when
- * the call is made; "late" is every day after it.
+ * until the 6th (deadline) and is late from the 7th. The call comes on the second last
+ * day, the 5th. With a 1-day limit the second last day is the day it arrives, so the
+ * call comes on its last day instead.
  */
 export function rowTiming(deps: Department[], step: string, stepDate: string, todayIso: string): RowTiming | null {
   const dep = departmentOf(deps, step);
   const since = parseDate(stepDate, todayIso);
   if (!dep || !since || !dep.days) return null;
   const deadline = addDays(since, dep.days);
-  const state = todayIso > deadline ? "late" : todayIso === deadline ? "due" : "ok";
-  return { department: dep.name, since, deadline, days: daysBetween(since, todayIso), limit: dep.days, state };
+  const callDay = addDays(since, Math.max(dep.days - 1, 1));
+  const state = todayIso > deadline ? "late" : todayIso >= callDay ? "due" : "ok";
+  return { department: dep.name, since, deadline, callDay, days: daysBetween(since, todayIso), limit: dep.days, state, call: todayIso === callDay };
 }

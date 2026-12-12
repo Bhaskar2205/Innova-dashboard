@@ -10,7 +10,13 @@ import { Lozenge } from "./jewel";
 type Item = { href: string; label: string; icon: string; live?: boolean };
 
 const groups: { title: string; items: Item[] }[] = [
-  { title: "", items: [{ href: "/", label: "Overview", icon: "overview" }] },
+  {
+    title: "",
+    items: [
+      { href: "/", label: "Overview", icon: "overview" },
+      { href: "/find", label: "Find SKU, brand…", icon: "search" },
+    ],
+  },
   {
     title: "Live from Google Sheets",
     items: [

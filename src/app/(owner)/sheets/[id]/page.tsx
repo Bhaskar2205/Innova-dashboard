@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { getDb } from "@/lib/db";
 import { canWriteSheets } from "@/lib/google";
-import { loadGrid } from "@/lib/sheet-data";
+import { departmentsOf, loadGrid } from "@/lib/sheet-data";
 import { sheetUrl } from "@/lib/sheets/fetch";
 import { requireSheet } from "@/lib/viewer";
 import { ErrorBox, PageHeader, StatusPill, Tabs } from "@/components/ui";
@@ -13,7 +13,7 @@ import { SheetGrid } from "@/components/sheet-grid";
  */
 export default async function SheetPage({ params, searchParams }: PageProps<"/sheets/[id]">) {
   const { id } = await params;
-  const { tab: tabParam } = await searchParams;
+  const { tab: tabParam, q } = await searchParams;
   const v = await requireSheet(id);
   const db = await getDb();
   const source = db.sources.find((s) => s.id === id);
@@ -90,6 +90,8 @@ export default async function SheetPage({ params, searchParams }: PageProps<"/sh
             timing={loaded.grid.timing}
             tracking={loaded.grid.tracking}
             today={loaded.grid.today}
+            departments={departmentsOf(db).map((d) => ({ name: d.name, steps: d.steps }))}
+            initialQuery={typeof q === "string" ? q.slice(0, 100) : undefined}
           />
         </>
       )}

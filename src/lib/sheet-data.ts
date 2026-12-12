@@ -1,5 +1,5 @@
 import "server-only";
-import { a1Tab, canWriteSheets, readRange } from "./google";
+import { a1Tab, canWriteSheets, readRange, readRanges } from "./google";
 import { fetchTabRows } from "./sheets/fetch";
 import { todayIso } from "./format";
 import { cleanCell, columnKeys, detectHeaderRow, keyLabel, ownerOnlyKeys } from "./sheet-grid";
@@ -86,6 +86,34 @@ export function skuColumn(keys: string[], rows: string[][], from: number) {
   const withSku = keys.map((k, c) => [k, c] as const).filter(([k]) => k.includes("SKU"));
   if (withSku.length) return withSku.sort((a, b) => filled(b[1]) - filled(a[1]))[0][1];
   return keys.indexOf("DYE NO");
+}
+
+/** One tab read whole: its rows, header row and column names. */
+export type TabTable = { tab: SheetTab; rows: string[][]; headerIdx: number; keys: string[]; skuCol: number };
+
+/**
+ * Every tab of a sheet, read in one request with the Google key (else each tab's
+ * 5-minute copy). Tabs that can't be read are left out.
+ */
+export async function readTables(db: DB, source: Source): Promise<TabTable[]> {
+  const chosen = settingsFor(db, source.id).headerRows ?? {};
+  let all: (string[][] | null)[];
+  try {
+    if (!canWriteSheets()) throw new Error("no key");
+    all = await readRanges(source.spreadsheetId, source.tabs.map((t) => `${a1Tab(t.name)}!A1:ZZ`));
+  } catch {
+    all = await Promise.all(source.tabs.map((t) => fetchTabRows(source.spreadsheetId, t.gid).catch(() => null)));
+  }
+  const out: TabTable[] = [];
+  source.tabs.forEach((tab, i) => {
+    const raw = all[i];
+    if (!raw) return;
+    const rows = raw.map((r) => r.map(cleanCell));
+    const headerIdx = chosen[tab.gid] && chosen[tab.gid] <= rows.length ? chosen[tab.gid] - 1 : detectHeaderRow(rows);
+    const keys = columnKeys(rows[headerIdx] ?? [], Math.max(0, ...rows.map((r) => r.length)));
+    out.push({ tab, rows, headerIdx, keys, skuCol: skuColumn(keys, rows, headerIdx + 1) });
+  });
+  return out;
 }
 
 export function settingsFor(db: DB, sourceId: string) {
