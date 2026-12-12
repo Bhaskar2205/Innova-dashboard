@@ -39,6 +39,19 @@ export function StaffShell({ name, title, hint, back = true, signOut, children }
   );
 }
 
+/** Shown on a staff page the owner has not given this person. */
+export function NoAccess({ what }: { what: string }) {
+  return (
+    <p className="rounded-xl border border-dashed border-border px-4 py-6 text-center text-[14px] text-ink-2">
+      You don&apos;t have access to {what}. Ask the owner if you need it.
+      <br />
+      <Link href="/staff" className="mt-2 inline-block font-medium text-accent">
+        ← Home · होम
+      </Link>
+    </p>
+  );
+}
+
 /** Top bar and page frame for the client portal. */
 export function ClientShell({ name, signOut, children }: { name: string; signOut: () => Promise<void>; children: ReactNode }) {
   return (

@@ -47,7 +47,7 @@ For everyday use on the office computer, `npm run build && npm start` is faster.
 | Quality | Your data | Log QC rejects; rejects by cause; weekly rejection rate |
 | Inventory | Your data | Workshop stock (metal, stones, findings, plating, packaging, tools): received, issued, counted; running-low list; full history |
 | Clients & requests | Portals | Requests from clients (reply, turn into an order); give clients a login and choose which orders and samples they see |
-| Staff & entries | Portals | Give staff a PIN; see who entered what, and when |
+| Staff & entries | Portals | Give staff a PIN and choose their pages; see who entered what, and when |
 | How portals work | Guide | The three doors, your addresses, step-by-step setup, who can see what |
 | Follow-up calls | Your data | Task list for the Bolna AI calling agent: download for Bolna, upload Bolna's report |
 | Data & setup | Settings | Link sheets and pick tabs, import/export CSV, clear sample data, open items |
@@ -66,12 +66,16 @@ clear the samples.
     too, so both show the same entries.
 - Product photos are downloaded from the sheets and kept with the data (in `data/photos/`
   on the office computer, or in the database online). Online they refresh every night.
-- Google Sheets are read live and never written to. Figures refresh every 5 minutes, or
-  straight away with **Refresh**. A sheet can be read in one of two ways:
+- Google Sheets are read live. Figures refresh every 5 minutes, or straight away with
+  **Refresh**. Sheets change only when someone edits them here: on the
+  [sheet pages](#sheet-pages-synced-with-google), or staff you allow updating the sampling
+  sheet (see [Staff updates to the sampling sheet](#staff-updates-to-the-sampling-sheet)).
+  A sheet can be read in one of two ways:
   - **Private (recommended):** the dashboard has its own Google account (a service
-    account). Put its whole JSON key in `GOOGLE_SERVICE_ACCOUNT`, share each sheet with its
-    email as a Viewer, then set the sheet to Restricted. **Data & setup → Keep your sheets
-    private** has the steps and shows each sheet's status.
+    account). Put its whole JSON key in `GOOGLE_SERVICE_ACCOUNT_KEY`, share each sheet with
+    its email (Viewer to read, Editor to change it from here), then set the sheet to
+    Restricted. **Data & setup → Keep your sheets private** has the steps and shows each
+    sheet's status.
   - **Link sharing:** without that key, sheets must be shared as "Anyone with the link can
     view", which means anyone who gets the link can open them.
 
@@ -113,14 +117,109 @@ These steps are for Vercel.
    turn off **Vercel Authentication** so staff without a Vercel account can open the site.
    The dashboard password above still protects it.
 
+## Sheet pages (synced with Google)
+
+Every linked Google Sheet has its own page under **Sheets** in the menu, laid out like the
+sheet: its tabs, every column with its letter, row numbers, and the rows up to the header
+kept at the top while scrolling. Only the rows in view are drawn, so big tabs stay quick.
+
+- **Syncing.** While a sheet is synced, Google is the master. Every change made here is
+  written straight into the Google Sheet (after reading the cell again, so a change someone
+  just made in Google isn't overwritten), and changes made in Google show here. This needs
+  the Google key (`GOOGLE_SERVICE_ACCOUNT_KEY`, see Data & setup) and the sheet shared with
+  its address as Editor; without it the pages are read-only.
+- **Editing.** Double-click a cell, press Enter or start typing. Enter saves and moves down,
+  Tab moves right, Esc cancels.
+- **Columns (owner only).** Click a column letter to rename it, add a column left or right,
+  delete it, or hide it from staff (money and phone columns are hidden by default).
+- **Rows (owner and Whole table access).** Click a row number to add a row above or below,
+  delete it, or use it as the header row (found automatically otherwise). Staff can only
+  work below the header and can only move the header down.
+- **Staff.** On Staff & entries, tick a sheet under *What can they do?* and choose **Whole
+  table access** (every column they can see, plus the row tools) or **Selected access**
+  (only the columns you tick, e.g. one department's step). Staff can type values or
+  formulas in their columns; a formula can't use other tabs, INDIRECT/OFFSET/IMPORT…, or
+  any column hidden from staff. They never see owner-only columns or the rows above the
+  header. Their changes show in "Who did what".
+- **Stopping the sync** (later): the sheet is copied into the app once and the app becomes
+  the master.
+
+### One value per cell, required columns
+
+- **What a column holds (owner).** Click a column letter → *What it holds*: text, number,
+  date (opens a calendar), dropdown (a list you type in) or person (names of staff and
+  department persons). A cell that doesn't fit shows red and isn't saved.
+- **Required.** *Required* on a column, or *Require every column* above the grid. Empty
+  required cells in SKU rows show orange, and can't be emptied.
+- **Split names and dates.** Older step columns hold "RAMPAL 10/12/2026" in one cell. *Split
+  names and dates…* finds those columns, shows them, and on your OK turns each into a
+  `… BY` column (the name, a person dropdown) and a new `… DATE` column (the date, a calendar).
+
+### SKU tracking: step, assigned to, step date
+
+- *Add to this tab* / *Add to every tab* (owner, shown while a tab doesn't have them) inserts
+  three columns after the SKU column: **STEP** (a dropdown of every step), **ASSIGNED TO**
+  (a person dropdown) and **STEP DATE** (a calendar). All three are required.
+- Changing STEP to a step in another department fills STEP DATE with today.
+- **Day limits** per department (whole group) are on Data & setup: CAD / CAM 3 days, Wax and
+  casting 5, Production 7, QC 1, Packing 2. From an SKU's second last allowed day (its call day)
+  to its last day the row is amber; after that, red.
+- **History.** Click any cell in a row, then *History of …*: every change made in the app to
+  that SKU, with who made it and when (Google's own edit history covers changes made in Google).
+
+### Filters and Find
+
+- **Filters on every sheet page:** the *Filters* button (funnel) opens a panel with SKU,
+  department, status (late, near limit, within limit, finished, no step), and dropdowns for
+  columns like brand, collection, product, metal, step and assigned to, each value with its row
+  count. *+ Add a filter* covers any other column. Filters in use show as chips with an ×, and
+  the *late* / *near limit* counts filter with a click.
+- **Find SKU, brand…** (owner menu): one SKU or dye number, brand or collection across every
+  tab of every linked sheet, with step, who has it and whether it's late. Each row opens its tab.
+
+### Morning check and calls
+
+Every morning the app reads the tabs with STEP and STEP DATE. For each department with SKUs
+on their **second last allowed day** or **already late**, it adds a call task to Follow-up
+calls and, with Bolna set up, books a call for **10:00** (India time) to the department's
+responsible person with the full list. A missed call is tried again after 30 and 60 minutes.
+With a 1-day limit (QC) the second last day is the day the SKU arrives, so its call comes on
+its last day. Set the persons and mobile numbers on Data & setup; *Run the check now* runs it
+at once (calls at 10:00 if it's earlier, otherwise straight away).
+
+Vercel's free plan runs the daily job at some minute between 8:30 and 9:30, so the app books
+the calls with Bolna for 10:00 instead of calling when the job runs.
+
+To turn on the calls, add to Vercel's environment variables and redeploy:
+
+- `BOLNA_API_KEY`: from Bolna's dashboard (Developers → API keys).
+- `BOLNA_AGENT_ID`: the department-call agent's id. Data & setup has a ready Hindi prompt using
+  `{{person_name}}`, `{{department}}`, `{{day_limit}}`, `{{due_count}}`, `{{due_skus}}`,
+  `{{late_count}}` and `{{late_skus}}`.
+- `CRON_SECRET` (optional): any long random text; Vercel sends it with the morning check so
+  nobody else can start it. Without it, the check only runs between 8:30 and 10:00, once a day.
+
+Without Bolna, the call tasks still go on Follow-up calls.
+
 ## Staff and client portals
 
 **Giving access**
 
-- **Staff:** Staff & entries → **Add staff**. Copy the name, PIN and address it shows, or
-  press **Send on WhatsApp**. Staff open the address on their phone and can add it to the
-  home screen. They can record stock in/out, daily production, rejections, and move an
-  order to its next stage. They never see money, clients' details or job workers.
+- **Staff:** Staff & entries → **Give a staff member access**. Under **What can they do?**
+  tick the pages that person needs, from the same list as the menu: Sampling, Silver and
+  Brass batches, Job workers, Product photos, Orders, Inventory, Production, Stones,
+  Quality, Follow-up calls. Copy the name, PIN and address it shows, or press **Send on
+  WhatsApp**. Staff open the address on their phone and can add it to the home screen.
+  - Their staff portal shows quick-entry tiles for the parts that have one (Sampling,
+    Order stage, Stock in / out, Production, Rejection) and links to their dashboard
+    pages. On those pages the menu lists only their pages.
+  - They can add and edit there, but can't delete anything, export CSV files or change
+    settings. They never see money (payments, dues, order values) or job workers' phone
+    numbers; an edit by staff keeps the order value and the call's number as they were.
+  - **Change** next to their name updates their pages from their next tap, without
+    signing them out. Their changes show in "Who did what".
+  - Staff added before pages could be chosen keep stock, production, rejections and order
+    stages until you change it.
 - **Clients:** Clients & requests → **Give a client access**. Under *Show orders and
   samples for*, pick the names they appear under (the client on your orders, the BRAND in
   the sampling sheet). They see only those orders and samples, with photos, and can send
@@ -129,6 +228,22 @@ These steps are for Vercel.
   signing in, but keeps their history.
 - Eight wrong tries pauses that name or login ID for up to 15 minutes. The owner's password
   has the same limit per internet connection (and 60 tries from everywhere together).
+
+**Staff updates to the sampling sheet**
+
+Whoever handles sampling can update the sampling sheet from the staff portal: move a
+sample's step on (done, being worked on by someone, not needed), mark it delivered,
+cancelled or hidden, and write the note in the UPDATES column.
+
+- Give it per person: tick **Sampling** under *What can they do?* when giving access, or
+  press **Change** next to their name on Staff & entries. They then see a **Sampling** tile.
+- Each save writes only the cells that changed, straight into the tracker tab, and shows
+  in the activity feed with their name. Before writing, the row is read again and must
+  still hold the same SKU, so a row added or moved meanwhile is never overwritten.
+- Writing needs the dashboard's own Google account, once. Data & setup → *Keep your sheets
+  private* has the steps: they end with `GOOGLE_SERVICE_ACCOUNT_KEY` in Vercel. Share the
+  sampling sheet with that account's email as **Editor**. Until then, staff with sampling
+  access can see the samples but not save.
 
 **Giving a portal its own address (optional)**
 

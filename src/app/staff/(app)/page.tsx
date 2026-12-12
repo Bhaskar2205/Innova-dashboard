@@ -3,17 +3,24 @@ import { requireStaff } from "@/lib/accounts";
 import { todayIso } from "@/lib/format";
 import { Icon } from "@/components/icons";
 import { StaffShell } from "@/components/portal-shell";
+import { staffAreas, staffCan, staffPages } from "@/lib/staff-access";
+import type { StaffArea } from "@/lib/types";
 import { staffLogout } from "../actions";
 
-const TILES = [
-  { href: "/staff/stock", icon: "box", title: "Stock in / out", hi: "स्टॉक आया / गया", text: "Metal, stones, findings, packaging" },
-  { href: "/staff/production", icon: "production", title: "Production", hi: "आज का उत्पादन", text: "Cast, set, QC, dispatched" },
-  { href: "/staff/qc", icon: "quality", title: "Rejection", hi: "रिजेक्शन / QC", text: "Rejected pieces and why" },
-  { href: "/staff/orders", icon: "orders", title: "Order stage", hi: "ऑर्डर स्टेज", text: "Move an order forward" },
+/** One tile per part of the portal; each person sees only the ones the owner gave them. */
+const TILES: { area: StaffArea; href: string; icon: string; title: string; hi: string; text: string }[] = [
+  { area: "sampling", href: "/staff/sampling", icon: "sampling", title: "Sampling", hi: "सैंपलिंग", text: "Move a sample to its next step" },
+  { area: "stock", href: "/staff/stock", icon: "box", title: "Stock in / out", hi: "स्टॉक आया / गया", text: "Metal, stones, findings, packaging" },
+  { area: "production", href: "/staff/production", icon: "production", title: "Production", hi: "आज का उत्पादन", text: "Cast, set, QC, dispatched" },
+  { area: "qc", href: "/staff/qc", icon: "quality", title: "Rejection", hi: "रिजेक्शन / QC", text: "Rejected pieces and why" },
+  { area: "orders", href: "/staff/orders", icon: "orders", title: "Order stage", hi: "ऑर्डर स्टेज", text: "Move an order forward" },
 ];
 
 export default async function StaffHome() {
   const { db, me } = await requireStaff();
+  const tiles = TILES.filter((t) => staffCan(me, t.area));
+  const pages = staffPages(staffAreas(me));
+  const sheets = db.sources.filter((src) => me.sheets?.[src.id]);
   const today = todayIso();
   const longDate = new Intl.DateTimeFormat("en-IN", { weekday: "long", day: "numeric", month: "long", timeZone: "Asia/Kolkata" }).format(new Date(`${today}T12:00:00+05:30`));
   const mine = db.activity
@@ -36,7 +43,7 @@ export default async function StaffHome() {
         </div>
       </section>
       <div className="grid grid-cols-2 gap-3">
-        {TILES.map((t) => (
+        {tiles.map((t) => (
           <Link
             key={t.href}
             href={t.href}
@@ -51,6 +58,44 @@ export default async function StaffHome() {
           </Link>
         ))}
       </div>
+
+      {pages.length > 0 && (
+        <>
+          <h2 className="mt-8 text-[13px] font-semibold uppercase tracking-[0.14em] text-ink-3">Dashboard pages · डैशबोर्ड</h2>
+          <p className="mt-1 text-[12.5px] text-ink-3">The full pages, as the owner sees them, without money or phone numbers.</p>
+          <ul className="mt-2 divide-y divide-line rounded-2xl border border-border bg-surface">
+            {pages.map((p) => (
+              <li key={p.key}>
+                <Link href={p.href} className="flex items-center justify-between gap-3 px-4 py-3 text-[14px] hover:bg-surface-2">
+                  <span>
+                    {p.label} <span className="text-[12.5px] text-accent">· {p.hi}</span>
+                  </span>
+                  <span className="text-ink-3" aria-hidden>
+                    →
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+
+      {sheets.length > 0 && (
+        <>
+          <h2 className="mt-8 text-[13px] font-semibold uppercase tracking-[0.14em] text-ink-3">Sheets · शीट</h2>
+          <p className="mt-1 text-[12.5px] text-ink-3">Work in the sheet itself. White cells are the ones you can change.</p>
+          <ul className="mt-2 divide-y divide-line rounded-2xl border border-border bg-surface">
+            {sheets.map((src) => (
+              <li key={src.id}>
+                <Link href={`/sheets/${src.id}`} className="flex items-center justify-between gap-3 px-4 py-3 text-[14px] hover:bg-surface-2">
+                  <span className="min-w-0 truncate">{src.label}</span>
+                  <span className="shrink-0 text-[12px] text-ink-3">{me.sheets?.[src.id]?.mode === "all" ? "Whole table" : "Your columns"} →</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
 
       <h2 className="mt-8 text-[13px] font-semibold uppercase tracking-[0.14em] text-ink-3">Your entries today · आज की एंट्री</h2>
       {mine.length === 0 ? (

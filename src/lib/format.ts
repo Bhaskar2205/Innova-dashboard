@@ -50,6 +50,9 @@ export function date(iso: string | null | undefined, short = false) {
   return short ? d : `${d} ${m[1]}`;
 }
 
+/** "Payment due ₹1,48,666." -> "Payment due ₹ •••." Staff never see amounts written into text. */
+export const hideAmounts = (text: string) => text.replace(/₹\s?[\d,]+(?:\.\d+)?/g, "₹ •••");
+
 /** Today in India, as YYYY-MM-DD. */
 export function todayIso() {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());

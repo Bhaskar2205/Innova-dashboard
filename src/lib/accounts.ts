@@ -4,6 +4,7 @@ import { promisify } from "util";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { getDb, newId, updateDb } from "./db";
+import { STAFF_COOKIE_NAME } from "./staff-access";
 import type { Activity, ClientAccount, DB, StaffMember } from "./types";
 
 /**
@@ -20,7 +21,7 @@ import type { Activity, ClientAccount, DB, StaffMember } from "./types";
 const scrypt = promisify(scryptCallback) as (secret: string, salt: Buffer, length: number) => Promise<Buffer>;
 
 export type Role = "staff" | "client";
-export const STAFF_COOKIE = "innov_staff";
+export const STAFF_COOKIE = STAFF_COOKIE_NAME;
 export const CLIENT_COOKIE = "innov_client";
 const cookieName = (role: Role) => (role === "staff" ? STAFF_COOKIE : CLIENT_COOKIE);
 const SESSION_DAYS = 30;

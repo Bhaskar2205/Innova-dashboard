@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { requirePage, seesMoney } from "@/lib/viewer";
 import { getDb } from "@/lib/db";
 import { isOpen, isOverdue, orderStatusLabel, orderTone, stageName } from "@/lib/derive";
 import { date, daysBetween, inr, inrShort, num, todayIso } from "@/lib/format";
@@ -21,6 +22,7 @@ export default async function OrdersPage({ searchParams }: PageProps<"/orders">)
   const metal = typeof sp.metal === "string" ? sp.metal : "";
   const stage = typeof sp.stage === "string" ? sp.stage : "";
   const q = typeof sp.q === "string" ? sp.q.trim() : "";
+  const money = seesMoney(await requirePage("orders"));
 
   const db = await getDb();
   const today = todayIso();
@@ -52,11 +54,13 @@ export default async function OrdersPage({ searchParams }: PageProps<"/orders">)
         subtitle="Every client order with its current production stage. Use “Next stage” as work moves along; it feeds the stage load on Production and the stone needs on Stones."
         actions={
           <>
-            <DownloadLink href="/export/orders">
-              Export CSV
-            </DownloadLink>
+            {money && (
+              <DownloadLink href="/export/orders">
+                Export CSV
+              </DownloadLink>
+            )}
             <FormDialog trigger="+ New order" triggerClassName="btn btn-primary" title="New order" action={saveOrder} wide>
-              <OrderFields db={db} />
+              <OrderFields db={db} money={money} />
             </FormDialog>
           </>
         }
@@ -64,7 +68,11 @@ export default async function OrdersPage({ searchParams }: PageProps<"/orders">)
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatTile label="Open orders" value={num(open.length)} note={`${num(open.reduce((a, o) => a + o.qty, 0))} pcs`} />
-        <StatTile label="Order book" value={inrShort(open.reduce((a, o) => a + o.value, 0))} note="value of open orders" />
+        {money ? (
+          <StatTile label="Order book" value={inrShort(open.reduce((a, o) => a + o.value, 0))} note="value of open orders" />
+        ) : (
+          <StatTile label="At risk" value={num(open.filter((o) => o.status === "At risk").length)} note="open orders marked at risk" />
+        )}
         <StatTile
           label="Late"
           value={num(open.filter((o) => o.status === "Late" || isOverdue(o, today)).length)}
@@ -119,7 +127,7 @@ export default async function OrdersPage({ searchParams }: PageProps<"/orders">)
                   <th>Client</th>
                   <th>Product</th>
                   <th className="num">Pcs</th>
-                  <th className="num">Value</th>
+                  {money && <th className="num">Value</th>}
                   <th>Due</th>
                   <th>Stage</th>
                   <th>Status</th>
@@ -144,7 +152,7 @@ export default async function OrdersPage({ searchParams }: PageProps<"/orders">)
                         </div>
                       </td>
                       <td className="num">{num(o.qty)}</td>
-                      <td className="num">{inr(o.value)}</td>
+                      {money && <td className="num">{inr(o.value)}</td>}
                       <td className="whitespace-nowrap">
                         {date(o.dueDate, true)}
                         {isOpen(o) && (
@@ -175,15 +183,17 @@ export default async function OrdersPage({ searchParams }: PageProps<"/orders">)
                             </ActionButton>
                           )}
                           <FormDialog trigger="Edit" triggerClassName="btn btn-sm" title={`Edit ${o.id}`} action={saveOrder} wide>
-                            <OrderFields db={db} order={o} />
+                            <OrderFields db={db} order={o} money={money} />
                           </FormDialog>
-                          <ActionButton
-                            action={deleteOrder.bind(null, o.id)}
-                            confirmText={`Delete order ${o.id}? This cannot be undone.`}
-                            className="btn btn-sm btn-ghost btn-danger"
-                          >
-                            Delete
-                          </ActionButton>
+                          {money && (
+                            <ActionButton
+                              action={deleteOrder.bind(null, o.id)}
+                              confirmText={`Delete order ${o.id}? This cannot be undone.`}
+                              className="btn btn-sm btn-ghost btn-danger"
+                            >
+                              Delete
+                            </ActionButton>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -198,7 +208,8 @@ export default async function OrdersPage({ searchParams }: PageProps<"/orders">)
   );
 }
 
-function OrderFields({ db, order }: { db: DB; order?: Order }) {
+/** money: false for staff, who don't see or change the order value (the server keeps it as it was). */
+function OrderFields({ db, order, money = true }: { db: DB; order?: Order; money?: boolean }) {
   const units = [...new Set(db.stages.map((s) => s.unit).concat(db.orders.map((o) => o.unit)))].filter(Boolean);
   return (
     <Grid>
@@ -215,7 +226,7 @@ function OrderFields({ db, order }: { db: DB; order?: Order }) {
       <Field label="Stone" name="stone" defaultValue={order?.stone ?? "No stone"} hint="Match a name on the Stones page to track stock" />
       <Field label="Stones per piece" name="stonesPerPc" type="number" defaultValue={order?.stonesPerPc ?? 0} />
       <Field label="Quantity (pcs)" name="qty" type="number" defaultValue={order?.qty} required />
-      <Field label="Order value (₹)" name="value" type="number" defaultValue={order?.value} />
+      {money && <Field label="Order value (₹)" name="value" type="number" defaultValue={order?.value} />}
       <Field label="Order date" name="orderDate" type="date" defaultValue={order?.orderDate} />
       <Field label="Due date" name="dueDate" type="date" defaultValue={order?.dueDate} required />
       <SelectField

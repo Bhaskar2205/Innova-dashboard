@@ -8,9 +8,11 @@ import { cookies } from "next/headers";
 import { AUTH_COOKIE, isSignedIn } from "@/lib/auth";
 import { nextOrderId } from "@/lib/derive";
 import { parseCsvObjects } from "@/lib/csv";
-import { todayIso } from "@/lib/format";
+import { hideAmounts, num, todayIso } from "@/lib/format";
 import { createSeed } from "@/lib/seed";
-import { hashSecret, logActivity, sameName } from "@/lib/accounts";
+import { currentStaff, hashSecret, logActivity, sameName } from "@/lib/accounts";
+import { runAlerts } from "@/lib/alerts";
+import { areaLabels, areasFrom, sheetLabels, sheetsFrom, staffCan } from "@/lib/staff-access";
 import { applyStockMove, describeMove, STARTER_ITEMS } from "@/lib/inventory";
 import { clearTries } from "@/lib/limits";
 import { discoverTabs, SHEETS_TAG, spreadsheetIdFromUrl } from "@/lib/sheets/fetch";
@@ -24,10 +26,12 @@ import {
   type RequestStatus,
   type StockMoveKind,
   type DB,
+  type Department,
   type Order,
   type OrderStatus,
   type SampleCollection,
   type SourceKind,
+  type StaffArea,
   type Task,
   type TaskStatus,
 } from "@/lib/types";
@@ -50,10 +54,29 @@ function done() {
   revalidatePath("/", "layout");
 }
 
+type Editor = { by: string; role: "owner" | "staff" };
+
+/**
+ * The owner, or a staff member who was given one of these pages on Staff & entries.
+ * Staff can add and edit on their pages, but never delete or change settings: those
+ * actions keep requireSignIn, which only the owner passes.
+ */
+async function requireEditor(...areas: StaffArea[]): Promise<Editor> {
+  if (await isSignedIn((await cookies()).get(AUTH_COOKIE)?.value)) return { by: "Owner", role: "owner" };
+  const s = await currentStaff();
+  if (s && areas.some((a) => staffCan(s.me, a))) return { by: s.me.name, role: "staff" };
+  throw new Error("Please sign in again.");
+}
+
+/** A staff member's change goes into the owner's "who did what" feed. Call inside updateDb. */
+function noteStaff(db: DB, who: Editor, text: string) {
+  if (who.role === "staff") logActivity(db, { by: who.by, role: "staff", text });
+}
+
 /* ---------------- Google Sheets ---------------- */
 
 export async function refreshSheets(): Promise<Result> {
-  await requireSignIn();
+  await requireEditor("sampling", "silver", "brass", "jobwork");
   updateTag(SHEETS_TAG);
   done();
   return { message: "Reloaded from Google Sheets." };
@@ -61,7 +84,7 @@ export async function refreshSheets(): Promise<Result> {
 
 /** Download each linked sheet as Excel and save the product photos from its IMAGE column. */
 export async function syncPhotosAction(): Promise<Result> {
-  await requireSignIn();
+  await requireEditor("photos");
   if (!photoSyncAvailable()) {
     return { error: "Photos need the online database. On Vercel, open Storage, connect Upstash Redis to this project, then redeploy." };
   }
@@ -86,7 +109,7 @@ export async function syncPhotosAction(): Promise<Result> {
 /* ---------------- Orders ---------------- */
 
 export async function saveOrder(fd: FormData): Promise<Result> {
-  await requireSignIn();
+  const who = await requireEditor("orders");
   const id = str(fd, "id", 40);
   const status = str(fd, "status") as OrderStatus;
   const order: Omit<Order, "id"> = {
@@ -112,9 +135,13 @@ export async function saveOrder(fd: FormData): Promise<Result> {
   await updateDb((db) => {
     if (id) {
       const i = db.orders.findIndex((o) => o.id === id);
-      if (i >= 0) db.orders[i] = { ...db.orders[i], ...order };
+      // Staff don't see the order value, so an edit by staff keeps it as it was.
+      if (i >= 0) db.orders[i] = { ...db.orders[i], ...order, value: who.role === "staff" ? db.orders[i].value : order.value };
+      noteStaff(db, who, `edited order ${id}`);
     } else {
-      db.orders.unshift({ id: nextOrderId(db.orders), ...order, orderDate: order.orderDate || todayIso() });
+      const orderId = nextOrderId(db.orders);
+      db.orders.unshift({ id: orderId, ...order, value: who.role === "staff" ? 0 : order.value, orderDate: order.orderDate || todayIso() });
+      noteStaff(db, who, `added order ${orderId} (${order.client}, ${num(order.qty)} pcs)`);
     }
   });
   done();
@@ -130,7 +157,7 @@ export async function deleteOrder(id: string): Promise<Result> {
 
 /** Move an order to its next production stage; past the last stage it becomes Dispatched. */
 export async function advanceOrder(id: string): Promise<Result> {
-  await requireSignIn();
+  const who = await requireEditor("orders");
   await updateDb((db) => {
     const o = db.orders.find((x) => x.id === id);
     if (!o || o.status === "Dispatched") return;
@@ -138,6 +165,7 @@ export async function advanceOrder(id: string): Promise<Result> {
     const next = nos.find((n) => n > o.stageNo);
     if (next === undefined) o.status = "Dispatched";
     else o.stageNo = next;
+    noteStaff(db, who, next === undefined ? `marked ${o.id} dispatched` : `moved ${o.id} to stage ${next}`);
   });
   done();
 }
@@ -145,7 +173,7 @@ export async function advanceOrder(id: string): Promise<Result> {
 /* ---------------- Stages & weekly output ---------------- */
 
 export async function saveStage(fd: FormData): Promise<Result> {
-  await requireSignIn();
+  const who = await requireEditor("production");
   const no = numOr(fd, "no", -1);
   const cap = str(fd, "capacity");
   await updateDb((db) => {
@@ -157,12 +185,13 @@ export async function saveStage(fd: FormData): Promise<Result> {
     s.unit = str(fd, "unit", 60);
     s.capacity = cap === "" ? null : numOr(fd, "capacity");
     s.avgDays = numOr(fd, "avgDays");
+    noteStaff(db, who, `edited stage ${s.no} (${s.name})`);
   });
   done();
 }
 
 export async function saveWeekly(fd: FormData): Promise<Result> {
-  await requireSignIn();
+  const who = await requireEditor("production");
   const id = str(fd, "id", 40);
   const weekStart = str(fd, "weekStart", 10);
   if (!isDate(weekStart)) return { error: "Pick the week's start date." };
@@ -178,6 +207,7 @@ export async function saveWeekly(fd: FormData): Promise<Result> {
     const existing = db.weekly.find((w) => (id ? w.id === id : w.weekStart === weekStart));
     if (existing) Object.assign(existing, entry);
     else db.weekly.push({ id: newId("w"), ...entry });
+    noteStaff(db, who, `saved weekly output for the week of ${weekStart}`);
   });
   done();
 }
@@ -193,7 +223,7 @@ export async function deleteWeekly(id: string): Promise<Result> {
 /* ---------------- Stones ---------------- */
 
 export async function saveStone(fd: FormData): Promise<Result> {
-  await requireSignIn();
+  const who = await requireEditor("stones");
   const id = str(fd, "id", 40);
   const name = str(fd, "name", 60);
   if (!name) return { error: "Stone name is required." };
@@ -204,13 +234,14 @@ export async function saveStone(fd: FormData): Promise<Result> {
       const s = db.stones.find((x) => x.id === id);
       if (s) Object.assign(s, data);
     } else db.stones.push({ id: newId("s"), ...data });
+    noteStaff(db, who, `${id ? "edited" : "added"} stone ${name}`);
   });
   if (result === "exists") return { error: `${name} is already in the list.` };
   done();
 }
 
 export async function moveStone(fd: FormData): Promise<Result> {
-  await requireSignIn();
+  const who = await requireEditor("stones");
   const stoneId = str(fd, "stoneId", 40);
   const kind = str(fd, "kind");
   const pcs = Math.abs(numOr(fd, "pcs"));
@@ -231,6 +262,7 @@ export async function moveStone(fd: FormData): Promise<Result> {
       change,
       note: str(fd, "note", 200),
     });
+    noteStaff(db, who, `recorded ${change > 0 ? `${num(change)} received` : `${num(-change)} issued`} for ${s.name}`);
   });
   done();
 }
@@ -247,7 +279,7 @@ export async function deleteStone(id: string): Promise<Result> {
 /* ---------------- Quality ---------------- */
 
 export async function saveQc(fd: FormData): Promise<Result> {
-  await requireSignIn();
+  const who = await requireEditor("qc");
   const id = str(fd, "id", 40);
   const entry = {
     date: str(fd, "date", 10),
@@ -265,6 +297,7 @@ export async function saveQc(fd: FormData): Promise<Result> {
       const e = db.qc.find((x) => x.id === id);
       if (e) Object.assign(e, entry);
     } else db.qc.unshift({ id: newId("q"), ...entry });
+    noteStaff(db, who, `${id ? "edited" : "logged"} ${num(entry.pcs)} rejected pcs: ${entry.defect}`);
   });
   done();
 }
@@ -275,6 +308,39 @@ export async function deleteQc(id: string): Promise<Result> {
     db.qc = db.qc.filter((q) => q.id !== id);
   });
   done();
+}
+
+/* ---------------- Departments, day limits and the morning check ---------------- */
+
+/** Save the departments (owner): name, steps, day limit, responsible person and mobile. */
+export async function saveDepartments(fd: FormData): Promise<Result> {
+  await requireSignIn();
+  const deps: Department[] = [];
+  for (let i = 0; i < 20; i++) {
+    const name = str(fd, `dep-${i}-name`, 60);
+    if (!name) continue;
+    const steps = [...new Set(str(fd, `dep-${i}-steps`, 400).split(",").map((x) => x.trim()).filter(Boolean))].slice(0, 30);
+    const days = Math.max(0, Math.min(365, Math.round(numOr(fd, `dep-${i}-days`))));
+    const rawPhone = str(fd, `dep-${i}-phone`, 20);
+    const phone = rawPhone ? cleanPhone(rawPhone) : "";
+    if (rawPhone && !phone) return { error: `${name}: enter a 10-digit mobile number (or one starting with +91).` };
+    if (!steps.length) return { error: `${name}: list its steps, separated by commas.` };
+    deps.push({ id: str(fd, `dep-${i}-id`, 40) || newId("d"), name, steps, days, person: str(fd, `dep-${i}-person`, 60), phone: phone ?? "" });
+  }
+  if (!deps.length) return { error: "Keep at least one department." };
+  await updateDb((db) => {
+    db.departments = deps;
+  });
+  done();
+  return { message: "Departments saved." };
+}
+
+/** Run the morning check now (owner): call tasks for due and late SKUs, and Bolna calls if set up. */
+export async function runAlertsNow(): Promise<Result> {
+  await requireSignIn();
+  const r = await runAlerts(await getDb(), "owner");
+  done();
+  return { message: r.text };
 }
 
 /* ---------------- Follow-up calls (Bolna task list) ---------------- */
@@ -289,10 +355,12 @@ function cleanPhone(raw: string) {
 }
 
 export async function saveTask(fd: FormData): Promise<Result> {
-  await requireSignIn();
+  const who = await requireEditor("tasks");
   const id = str(fd, "id", 40);
-  const phone = cleanPhone(str(fd, "phone", 20));
-  if (!phone) return { error: "Enter a 10-digit mobile number (or one starting with +91)." };
+  const keepPhone = who.role === "staff" && !!id;
+  const typed = keepPhone ? null : cleanPhone(str(fd, "phone", 20));
+  if (!keepPhone && !typed) return { error: "Enter a 10-digit mobile number (or one starting with +91)." };
+  const phone = typed ?? "";
   const status = str(fd, "status") as TaskStatus;
   const data = {
     phone,
@@ -306,17 +374,29 @@ export async function saveTask(fd: FormData): Promise<Result> {
   await updateDb((db) => {
     if (id) {
       const t = db.tasks.find((x) => x.id === id);
-      if (t) Object.assign(t, data);
+      // Staff see amounts and the number hidden; what they left as shown stays as it was.
+      if (t && keepPhone) {
+        Object.assign(t, {
+          ...data,
+          phone: t.phone,
+          task: data.task === hideAmounts(t.task) ? t.task : data.task,
+          lastUpdate: data.lastUpdate === hideAmounts(t.lastUpdate) ? t.lastUpdate : data.lastUpdate,
+        });
+      } else if (t) Object.assign(t, data);
     } else db.tasks.unshift({ id: newId("t"), ...data, createdAt: todayIso() });
+    noteStaff(db, who, `${id ? "edited" : "added"} the follow-up call to ${data.name}`);
   });
   done();
 }
 
 export async function setTaskStatus(id: string, status: TaskStatus): Promise<Result> {
-  await requireSignIn();
+  const who = await requireEditor("tasks");
   await updateDb((db) => {
     const t = db.tasks.find((x) => x.id === id);
-    if (t && TASK_STATUSES.includes(status)) t.status = status;
+    if (t && TASK_STATUSES.includes(status)) {
+      t.status = status;
+      noteStaff(db, who, `marked the call to ${t.name} ${status}`);
+    }
   });
   done();
 }
@@ -331,7 +411,7 @@ export async function deleteTask(id: string): Promise<Result> {
 
 /** Read a Bolna batch report and copy each person's answer into "last update". */
 export async function importCallResults(fd: FormData): Promise<Result> {
-  await requireSignIn();
+  const who = await requireEditor("tasks");
   const file = fd.get("file");
   if (!(file instanceof File) || file.size === 0) return { error: "Choose the CSV from Bolna's Reports page." };
   if (file.size > 5_000_000) return { error: "That file is too big (over 5 MB)." };
@@ -353,6 +433,7 @@ export async function importCallResults(fd: FormData): Promise<Result> {
       t.status = "Called";
       n++;
     }
+    noteStaff(db, who, `uploaded a Bolna report (${n} calls updated)`);
     return n;
   });
   done();
@@ -586,7 +667,7 @@ export async function importCsv(collection: SampleCollection, fd: FormData): Pro
 /* ---------------- Inventory ---------------- */
 
 export async function saveItem(fd: FormData): Promise<Result> {
-  await requireSignIn();
+  const who = await requireEditor("stock");
   const id = str(fd, "id", 40);
   const name = str(fd, "name", 80);
   if (!name) return { error: "Give the item a name." };
@@ -607,11 +688,13 @@ export async function saveItem(fd: FormData): Promise<Result> {
       const item = db.inventory.find((i) => i.id === id);
       if (!item) return "That item was removed.";
       Object.assign(item, fields);
+      noteStaff(db, who, `edited inventory item ${name}`);
       return null;
     }
     const item = { id: newId("i"), ...fields, createdAt: new Date().toISOString() };
     db.inventory.push(item);
-    if (opening > 0) applyStockMove(db, { itemId: item.id, kind: "count", qty: opening, date: todayIso(), ref: "", note: "Opening stock", by: "Owner" });
+    if (opening > 0) applyStockMove(db, { itemId: item.id, kind: "count", qty: opening, date: todayIso(), ref: "", note: "Opening stock", by: who.by });
+    noteStaff(db, who, `added inventory item ${name}`);
     return null;
   });
   if (err) return { error: err };
@@ -619,7 +702,7 @@ export async function saveItem(fd: FormData): Promise<Result> {
 }
 
 export async function addStarterItems(): Promise<Result> {
-  await requireSignIn();
+  const who = await requireEditor("stock");
   const added = await updateDb((db) => {
     let n = 0;
     for (const s of STARTER_ITEMS) {
@@ -627,6 +710,7 @@ export async function addStarterItems(): Promise<Result> {
       db.inventory.push({ id: newId("i"), ...s, location: "", note: "", createdAt: new Date().toISOString() });
       n++;
     }
+    noteStaff(db, who, `added ${n} starter inventory items`);
     return n;
   });
   done();
@@ -647,7 +731,7 @@ export async function removeItem(id: string): Promise<Result> {
 }
 
 export async function ownerStockMove(fd: FormData): Promise<Result> {
-  await requireSignIn();
+  const who = await requireEditor("stock");
   const kind = str(fd, "kind") as StockMoveKind;
   if (!["in", "out", "count"].includes(kind)) return { error: "Pick received, issued or count." };
   const dateIn = str(fd, "date");
@@ -659,10 +743,10 @@ export async function ownerStockMove(fd: FormData): Promise<Result> {
       date: isDate(dateIn) ? dateIn : todayIso(),
       ref: str(fd, "ref", 80),
       note: str(fd, "note", 200),
-      by: "Owner",
+      by: who.by,
     });
     if ("error" in r) return r;
-    logActivity(db, { by: "Owner", role: "owner", text: describeMove(r.item, r.move, r.stock) });
+    logActivity(db, { by: who.by, role: who.role, text: describeMove(r.item, r.move, r.stock) });
     return null;
   });
   if (res) return res;
@@ -677,18 +761,23 @@ export async function addStaff(fd: FormData): Promise<Result & { share?: string 
   await requireSignIn();
   const name = str(fd, "name", 40);
   const pin = str(fd, "pin", 6);
+  const access = areasFrom(fd);
   if (!name) return { error: "Enter the staff member's name." };
   if (!pinOk(pin)) return { error: "The PIN must be 6 digits." };
   const pinHash = await hashSecret(pin);
+  let canUse = "";
   const err = await updateDb((db) => {
+    const sheets = sheetsFrom(fd, db.sources.map((s) => s.id));
+    if (!access.length && !Object.keys(sheets).length) return "Choose at least one page or sheet they can use.";
     if (db.staff.some((x) => sameName(x.name, name))) return `There is already a staff member called ${name}. Add a surname or number.`;
-    db.staff.push({ id: newId("st"), name, pinHash, active: true, createdAt: new Date().toISOString(), v: 1 });
-    logActivity(db, { by: "Owner", role: "owner", text: `gave ${name} access to the staff portal` });
+    db.staff.push({ id: newId("st"), name, pinHash, active: true, createdAt: new Date().toISOString(), v: 1, access, sheets });
+    canUse = whatTheyUse(db, access, sheets);
+    logActivity(db, { by: "Owner", role: "owner", text: `gave ${name} access to the staff portal: ${canUse}` });
     return null;
   });
   if (err) return { error: err };
   done();
-  return { message: "Added.", share: `${str(fd, "address", 200)}\nName: ${name}\nPIN: ${pin}` };
+  return { message: "Added.", share: `${str(fd, "address", 200)}\nName: ${name}\nPIN: ${pin}\nYou can use: ${canUse}` };
 }
 
 export async function resetStaffPin(id: string, fd: FormData): Promise<Result & { share?: string }> {
@@ -718,6 +807,31 @@ export async function setStaffActive(id: string, active: boolean): Promise<Resul
     s.v++;
     logActivity(db, { by: "Owner", role: "owner", text: `${active ? "restored" : "removed"} ${s.name}'s staff portal access` });
   });
+  done();
+}
+
+/** "Orders, Inventory · Sampling sheet (whole table)": what a staff member can use, for the feed and WhatsApp. */
+function whatTheyUse(db: DB, access: StaffArea[], sheets: Record<string, { mode: "all" | "some"; cols: string[] }>) {
+  const names = Object.fromEntries(db.sources.map((s) => [s.id, s.label]));
+  return [access.length ? areaLabels(access) : "", sheetLabels(sheets, names)].filter(Boolean).join(" · ");
+}
+
+/** Change what a staff member can do: pages and sheets. Takes effect on their next tap; they stay signed in. */
+export async function setStaffAccess(id: string, fd: FormData): Promise<Result> {
+  await requireSignIn();
+  const access = areasFrom(fd);
+  const err = await updateDb((db) => {
+    const sheets = sheetsFrom(fd, db.sources.map((s) => s.id));
+    if (!access.length && !Object.keys(sheets).length) return "Choose at least one page or sheet they can use. To stop them signing in, use Remove access.";
+    const s = db.staff.find((x) => x.id === id);
+    if (!s) return "That staff member was removed.";
+    s.access = access;
+    s.sheets = sheets;
+    delete s.sampling;
+    logActivity(db, { by: "Owner", role: "owner", text: `set what ${s.name} can do: ${whatTheyUse(db, access, sheets)}` });
+    return null;
+  });
+  if (err) return { error: err };
   done();
 }
 

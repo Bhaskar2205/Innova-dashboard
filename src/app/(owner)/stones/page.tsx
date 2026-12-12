@@ -1,4 +1,5 @@
 import { getDb } from "@/lib/db";
+import { requirePage } from "@/lib/viewer";
 import { stoneNeeds } from "@/lib/derive";
 import { date, num, pct, todayIso } from "@/lib/format";
 import { Card, Empty, PageHeader, SourceBadge, StatTile, StatusPill, DownloadLink } from "@/components/ui";
@@ -8,6 +9,7 @@ import { deleteStone, moveStone, saveStone } from "@/app/actions";
 import type { Stone } from "@/lib/types";
 
 export default async function StonesPage() {
+  const owner = (await requirePage("stones")).role === "owner";
   const db = await getDb();
   const rows = stoneNeeds(db);
   const short = rows.filter((r) => r.shortfall > 0);
@@ -24,9 +26,11 @@ export default async function StonesPage() {
         subtitle="Stone stock against what open orders still need. “Needed” counts orders that haven't passed stone setting: pieces × stones per piece."
         actions={
           <>
-            <DownloadLink href="/export/stones">
-              Export CSV
-            </DownloadLink>
+            {owner && (
+              <DownloadLink href="/export/stones">
+                Export CSV
+              </DownloadLink>
+            )}
             <FormDialog trigger="+ Add stone" triggerClassName="btn btn-primary" title="Add a stone type" action={saveStone}>
               <StoneFields />
             </FormDialog>
@@ -114,13 +118,15 @@ export default async function StonesPage() {
                         <FormDialog trigger="Edit" triggerClassName="btn btn-sm" title={`Edit ${r.stone.name}`} action={saveStone}>
                           <StoneFields stone={r.stone} />
                         </FormDialog>
-                        <ActionButton
-                          action={deleteStone.bind(null, r.stone.id)}
-                          confirmText={`Remove ${r.stone.name} and its stock history?`}
-                          className="btn btn-sm btn-ghost btn-danger"
-                        >
-                          Delete
-                        </ActionButton>
+                        {owner && (
+                          <ActionButton
+                            action={deleteStone.bind(null, r.stone.id)}
+                            confirmText={`Remove ${r.stone.name} and its stock history?`}
+                            className="btn btn-sm btn-ghost btn-danger"
+                          >
+                            Delete
+                          </ActionButton>
+                        )}
                       </div>
                     </td>
                   </tr>

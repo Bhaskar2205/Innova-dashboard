@@ -1,5 +1,6 @@
 import { getDb } from "@/lib/db";
-import { num } from "@/lib/format";
+import { requirePage, seesMoney } from "@/lib/viewer";
+import { hideAmounts, num } from "@/lib/format";
 import { TASK_STATUSES, type Task } from "@/lib/types";
 import { Card, Empty, PageHeader, SourceBadge, StatTile, StatusPill, Tabs, DownloadLink } from "@/components/ui";
 import { ActionButton, CopyButton, FormDialog, UploadForm } from "@/components/client";
@@ -37,6 +38,7 @@ export default async function TasksPage({ searchParams }: PageProps<"/tasks">) {
     task: typeof sp.task === "string" ? sp.task : "",
   };
 
+  const money = seesMoney(await requirePage("tasks"));
   const db = await getDb();
   const tasks = db.tasks.filter((t) => (filter === "open" ? t.status !== "Done" : filter === "done" ? t.status === "Done" : true));
   const pending = db.tasks.filter((t) => t.status === "Pending");
@@ -50,9 +52,11 @@ export default async function TasksPage({ searchParams }: PageProps<"/tasks">) {
         subtitle="Who to call about which job. Download the list for your Bolna AI calling agent, then upload Bolna's report to bring everyone's answers back here."
         actions={
           <>
-            <DownloadLink href="/export/bolna">
-              Download for Bolna ({pending.length})
-            </DownloadLink>
+            {money && (
+              <DownloadLink href="/export/bolna">
+                Download for Bolna ({pending.length})
+              </DownloadLink>
+            )}
             <FormDialog
               trigger="+ New call"
               triggerClassName="btn btn-primary"
@@ -105,13 +109,17 @@ export default async function TasksPage({ searchParams }: PageProps<"/tasks">) {
                   <tr key={t.id}>
                     <td className="whitespace-nowrap">
                       <div className="font-medium">{t.name}</div>
-                      <a className="text-xs text-ink-3 hover:underline" href={`tel:${t.phone}`}>
-                        {t.phone}
-                      </a>
+                      {money ? (
+                        <a className="text-xs text-ink-3 hover:underline" href={`tel:${t.phone}`}>
+                          {t.phone}
+                        </a>
+                      ) : (
+                        <div className="text-xs text-ink-3">{hidePhone(t.phone)}</div>
+                      )}
                     </td>
-                    <td className="max-w-[300px]">{t.task}</td>
+                    <td className="max-w-[300px]">{money ? t.task : hideAmounts(t.task)}</td>
                     <td className="whitespace-nowrap">{t.deadline}</td>
-                    <td className="max-w-[300px] text-ink-2">{t.lastUpdate}</td>
+                    <td className="max-w-[300px] text-ink-2">{money ? t.lastUpdate : hideAmounts(t.lastUpdate)}</td>
                     <td>
                       <StatusPill tone={t.status === "Done" ? "good" : t.status === "Called" ? "neutral" : "warning"}>{t.status}</StatusPill>
                     </td>
@@ -128,11 +136,13 @@ export default async function TasksPage({ searchParams }: PageProps<"/tasks">) {
                           </ActionButton>
                         )}
                         <FormDialog trigger="Edit" triggerClassName="btn btn-sm" title={`Edit call: ${t.name}`} action={saveTask}>
-                          <TaskFields task={t} />
+                          <TaskFields task={money ? t : { ...t, task: hideAmounts(t.task), lastUpdate: hideAmounts(t.lastUpdate) }} showPhone={money} />
                         </FormDialog>
-                        <ActionButton action={deleteTask.bind(null, t.id)} confirmText={`Delete the call to ${t.name}?`} className="btn btn-sm btn-ghost btn-danger">
-                          Delete
-                        </ActionButton>
+                        {money && (
+                          <ActionButton action={deleteTask.bind(null, t.id)} confirmText={`Delete the call to ${t.name}?`} className="btn btn-sm btn-ghost btn-danger">
+                            Delete
+                          </ActionButton>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -181,12 +191,23 @@ export default async function TasksPage({ searchParams }: PageProps<"/tasks">) {
   );
 }
 
-function TaskFields({ task }: { task?: Partial<Task> }) {
+/** "+919883433238" -> "•••••• 3238", for staff, who don't see phone numbers. */
+const hidePhone = (p: string) => (p ? `•••••• ${p.slice(-4)}` : "");
+
+/** showPhone: false when staff edit a call; they don't see the number and the server keeps it. A new call still needs one. */
+function TaskFields({ task, showPhone = true }: { task?: Partial<Task>; showPhone?: boolean }) {
   return (
     <Grid>
       {task?.id && <input type="hidden" name="id" value={task.id} />}
       <Field label="Name (naam)" name="name" defaultValue={task?.name} required />
-      <Field label="Mobile number" name="phone" defaultValue={task?.phone} required placeholder="98xxxxxxxx or +9198xxxxxxxx" />
+      {showPhone || !task?.id ? (
+        <Field label="Mobile number" name="phone" defaultValue={task?.phone} required placeholder="98xxxxxxxx or +9198xxxxxxxx" />
+      ) : (
+        <div className="field">
+          Mobile number
+          <div className="input bg-surface-2 text-ink-3">{hidePhone(task.phone ?? "")}</div>
+        </div>
+      )}
       <TextArea label="Task to ask about (kaam)" name="task" defaultValue={task?.task} rows={2} />
       <Field label="Deadline" name="deadline" defaultValue={task?.deadline} placeholder="e.g. 12 December" />
       <SelectField label="Status" name="status" defaultValue={task?.status ?? "Pending"} options={[...TASK_STATUSES]} />

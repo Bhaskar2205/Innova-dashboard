@@ -148,6 +148,19 @@ const PATHS: Record<string, ReactNode> = {
       <path d="M12.5 7.5l4 4" />
     </>
   ),
+  grid: (
+    <>
+      <rect x="3.5" y="4" width="17" height="16" rx="1.5" />
+      <path d="M3.5 9h17M3.5 14.5h17M9 4v16M14.5 4v16" />
+    </>
+  ),
+  filter: <path d="M4 5h16l-6.2 7.4V19l-3.6-1.8v-4.8z" />,
+  search: (
+    <>
+      <circle cx="10.5" cy="10.5" r="6" />
+      <path d="M15 15l5 5" />
+    </>
+  ),
   logout: (
     <>
       <path d="M14 4.5h4.5a1.5 1.5 0 011.5 1.5v12a1.5 1.5 0 01-1.5 1.5H14" />

@@ -6,16 +6,19 @@ import { Card, PageHeader, SectionTitle } from "@/components/ui";
 import { CopyButton } from "@/components/client";
 import { Icon } from "@/components/icons";
 
-const CAN: { what: string; owner: boolean; staff: boolean; client: boolean | "own" }[] = [
+const CAN: { what: string; owner: boolean; staff: boolean | "allowed"; client: boolean | "own" }[] = [
   { what: "See all orders, money and payments", owner: true, staff: false, client: false },
-  { what: "See job workers, phone numbers and dues", owner: true, staff: false, client: false },
+  { what: "See job workers' phone numbers and dues", owner: true, staff: false, client: false },
+  { what: "Open a dashboard page (Sampling, Silver, Brass, Job workers, Photos, Orders, Inventory, Production, Stones, Quality, Calls)", owner: true, staff: "allowed", client: false },
+  { what: "Add and edit on those pages (orders, stock, production, stones, rejections, calls)", owner: true, staff: "allowed", client: false },
+  { what: "Update samples in the sampling sheet (step, delivery, note)", owner: true, staff: "allowed", client: false },
+  { what: "Change cells in a sheet page, values or formulas (whole table, or only selected columns)", owner: true, staff: "allowed", client: false },
+  { what: "Add or delete rows in a sheet, choose its header row (Whole table access)", owner: true, staff: "allowed", client: false },
+  { what: "Add, delete or rename columns, hide columns from staff", owner: true, staff: false, client: false },
+  { what: "Delete entries, export CSV files", owner: true, staff: false, client: false },
   { what: "See their own orders and samples, with photos", owner: true, staff: false, client: "own" },
   { what: "Send a request: new order, new sample, feedback, question", owner: false, staff: false, client: true },
-  { what: "Record stock received, issued or counted", owner: true, staff: true, client: false },
-  { what: "Record daily production (cast, set, QC, dispatched)", owner: true, staff: true, client: false },
-  { what: "Record rejections (QC log)", owner: true, staff: true, client: false },
-  { what: "Move an order to its next stage", owner: true, staff: true, client: false },
-  { what: "Add or remove staff and clients", owner: true, staff: false, client: false },
+  { what: "Add or remove staff and clients, choose their pages", owner: true, staff: false, client: false },
   { what: "Change Google Sheet links and settings", owner: true, staff: false, client: false },
 ];
 
@@ -39,7 +42,7 @@ export default async function PortalsPage() {
       who: "Your staff, on their phones",
       address: addr.staff,
       signIn: "Their name + a 6-digit PIN",
-      does: "Quick entry: stock in/out, production, rejections, order stages.",
+      does: "Quick entry on their phones, plus the dashboard pages you give them, without money or phone numbers.",
       count: `${num(db.staff.filter((s) => s.active).length)} staff with access`,
       manage: { href: "/team", label: "Manage staff" },
     },
@@ -126,6 +129,7 @@ export default async function PortalsPage() {
               Open <Link className="font-medium text-accent hover:underline" href="/team">Staff &amp; entries</Link> and press <strong>Give a staff member access</strong>.
             </li>
             <li>Type their name. A 6-digit PIN is suggested; keep it or type your own.</li>
+            <li>Under What can they do?, tick only the pages they need. They can add and edit there, but not delete, and never see money or phone numbers.</li>
             <li>
               Press <strong>Send on WhatsApp</strong>. They get the staff portal address, their name and PIN.
             </li>
@@ -175,6 +179,8 @@ export default async function PortalsPage() {
                     <td key={i} className="text-center">
                       {v === "own" ? (
                         <span className="text-[12.5px] font-medium text-good-ink">only their own</span>
+                      ) : v === "allowed" ? (
+                        <span className="text-[12.5px] font-medium text-good-ink">those you allow</span>
                       ) : v ? (
                         <span className="font-medium text-good-ink" aria-label="yes">✓</span>
                       ) : (

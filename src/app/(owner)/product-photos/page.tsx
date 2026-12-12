@@ -1,4 +1,5 @@
 import { getDb } from "@/lib/db";
+import { requirePage } from "@/lib/viewer";
 import { photosOnline, photoStatus, photoSyncAvailable, readPhotoIndex } from "@/lib/photos";
 import { Card, Empty, PageHeader, SourceBadge } from "@/components/ui";
 import { ActionButton } from "@/components/client";
@@ -7,6 +8,7 @@ import { SheetPhotoLine } from "@/components/photo-status";
 import { syncPhotosAction } from "@/app/actions";
 
 export default async function ProductPhotosPage() {
+  await requirePage("photos");
   const db = await getDb();
   const [idx, status] = await Promise.all([readPhotoIndex(), photoStatus(db)]);
   const online = photosOnline();

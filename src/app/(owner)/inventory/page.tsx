@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { requirePage } from "@/lib/viewer";
 import { getDb } from "@/lib/db";
 import { MOVE_LABEL, qty, stockByItem, stockRows } from "@/lib/inventory";
 import { date, daysAgoIso, num, todayIso } from "@/lib/format";
@@ -10,6 +11,7 @@ import { addStarterItems, ownerStockMove, removeItem, saveItem } from "@/app/act
 
 export default async function InventoryPage({ searchParams }: PageProps<"/inventory">) {
   const { cat: catParam } = await searchParams;
+  const owner = (await requirePage("stock")).role === "owner";
   const db = await getDb();
   const rows = stockRows(db);
   const stock = stockByItem(db);
@@ -35,8 +37,12 @@ export default async function InventoryPage({ searchParams }: PageProps<"/invent
         subtitle="Metal, stones, findings, packaging and supplies. Stock is the total of every movement: received, issued or counted, by you here or by staff from the staff portal."
         actions={
           <>
-            <DownloadLink href="/export/inventory">Export stock</DownloadLink>
-            <DownloadLink href="/export/stock-moves">Export history</DownloadLink>
+            {owner && (
+              <>
+                <DownloadLink href="/export/inventory">Export stock</DownloadLink>
+                <DownloadLink href="/export/stock-moves">Export history</DownloadLink>
+              </>
+            )}
             {items.length > 0 && (
               <FormDialog trigger="Record stock in / out" triggerClassName="btn" title="Record a stock movement" action={ownerStockMove}>
                 <MoveFields items={items} stock={stock} />
@@ -166,9 +172,11 @@ export default async function InventoryPage({ searchParams }: PageProps<"/invent
                           <FormDialog trigger="Edit" triggerClassName="btn btn-sm" title={`Edit ${r.item.name}`} action={saveItem}>
                             <ItemFields item={r.item} />
                           </FormDialog>
-                          <ActionButton action={removeItem.bind(null, r.item.id)} confirmText={`Remove ${r.item.name} from the list?`} className="btn btn-sm btn-ghost btn-danger">
-                            Remove
-                          </ActionButton>
+                          {owner && (
+                            <ActionButton action={removeItem.bind(null, r.item.id)} confirmText={`Remove ${r.item.name} from the list?`} className="btn btn-sm btn-ghost btn-danger">
+                              Remove
+                            </ActionButton>
+                          )}
                         </div>
                       </td>
                     </tr>

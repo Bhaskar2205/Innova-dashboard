@@ -46,7 +46,7 @@ export function SheetPrivacyCard({ sheets, account }: { sheets: { source: Source
       )}
       {"problem" in account && account.problem === "unreadable" && (
         <p className="mb-4">
-          <StatusPill tone="critical">GOOGLE_SERVICE_ACCOUNT is set but can&apos;t be read. Paste the whole key file again, from {"{"} to {"}"}.</StatusPill>
+          <StatusPill tone="critical">GOOGLE_SERVICE_ACCOUNT_KEY is set but can&apos;t be read. Paste the whole key file again, from {"{"} to {"}"}.</StatusPill>
         </p>
       )}
       <ul className="divide-y divide-line">
@@ -70,20 +70,33 @@ export function SheetPrivacyCard({ sheets, account }: { sheets: { source: Source
           <summary className="cursor-pointer font-medium text-accent">How to make them private (about 10 minutes, free)</summary>
           <ol className="mt-3 list-decimal space-y-2 pl-5 text-ink-2">
             <li>
-              Open <strong>console.cloud.google.com</strong>, sign in with the Google account that owns the sheets, and create a project (for example “Innov dashboard”).
+              Open{" "}
+              <a className="underline" href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noreferrer">
+                Google Cloud ↗
+              </a>
+              , sign in with the Google account that owns the sheets, and create a project (for example “Innov dashboard”).
             </li>
             <li>
-              Search for <strong>Google Sheets API</strong> and press <strong>Enable</strong>.
+              In that project, open{" "}
+              <a className="underline" href="https://console.cloud.google.com/apis/library/sheets.googleapis.com" target="_blank" rel="noreferrer">
+                Google Sheets API ↗
+              </a>{" "}
+              and press <strong>Enable</strong>.
             </li>
             <li>
-              Go to <strong>IAM &amp; Admin → Service Accounts → Create service account</strong>. Give it a name and press Done; it needs no roles.
+              Open{" "}
+              <a className="underline" href="https://console.cloud.google.com/iam-admin/serviceaccounts" target="_blank" rel="noreferrer">
+                Service accounts ↗
+              </a>{" "}
+              and press <strong>Create service account</strong>. Give it a name and press Done; it needs no roles.
             </li>
             <li>
               Open that account, then <strong>Keys → Add key → Create new key → JSON</strong>. A file downloads. In Vercel, open <strong>Settings → Environment Variables</strong>, add{" "}
-              <code className="rounded bg-surface-2 px-1">GOOGLE_SERVICE_ACCOUNT</code>, paste everything in the file as its value, save, and <strong>Redeploy</strong>.
+              <code className="rounded bg-surface-2 px-1">GOOGLE_SERVICE_ACCOUNT_KEY</code>, paste everything in the file as its value, save, and <strong>Redeploy</strong>.
             </li>
             <li>
-              Come back here. The dashboard&apos;s address appears above: in each sheet press <strong>Share</strong>, add that address as <strong>Viewer</strong>, then press <strong>Refresh sheets</strong>.
+              Come back here. The dashboard&apos;s address appears above: in each sheet press <strong>Share</strong>, add that address as <strong>Viewer</strong>, or as <strong>Editor</strong> if you or
+              your staff change that sheet from the dashboard. Then press <strong>Refresh sheets</strong>.
             </li>
             <li>
               When a sheet says “Ready”, change its General access to <strong>Restricted</strong>. Do one sheet first, and check its page and photos here the next day before doing the rest.

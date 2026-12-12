@@ -138,6 +138,26 @@ export type StockMove = {
 
 /* ---------- Portals: staff and clients ---------- */
 
+/**
+ * What a staff member can be given, in the order of the dashboard's menu. Each one opens
+ * that dashboard page (href) for them; five also have a quick-entry screen in the staff
+ * portal (Sampling, Orders, Inventory, Production, Quality). Keys are stored, so never rename one.
+ */
+export const STAFF_AREAS = [
+  { key: "sampling", label: "Sampling", hi: "सैंपलिंग", href: "/sampling" },
+  { key: "silver", label: "Silver batches", hi: "सिल्वर बैच", href: "/silver" },
+  { key: "brass", label: "Brass batches", hi: "ब्रास बैच", href: "/brass" },
+  { key: "jobwork", label: "Job workers", hi: "जॉब वर्कर", href: "/job-workers" },
+  { key: "photos", label: "Product photos", hi: "प्रोडक्ट फ़ोटो", href: "/product-photos" },
+  { key: "orders", label: "Orders", hi: "ऑर्डर", href: "/orders" },
+  { key: "stock", label: "Inventory", hi: "स्टॉक", href: "/inventory" },
+  { key: "production", label: "Production", hi: "उत्पादन", href: "/production" },
+  { key: "stones", label: "Stones", hi: "स्टोन", href: "/stones" },
+  { key: "qc", label: "Quality", hi: "रिजेक्शन", href: "/quality" },
+  { key: "tasks", label: "Follow-up calls", hi: "फ़ॉलो-अप कॉल", href: "/tasks" },
+] as const;
+export type StaffArea = (typeof STAFF_AREAS)[number]["key"];
+
 export type StaffMember = {
   id: string;
   name: string;
@@ -146,8 +166,39 @@ export type StaffMember = {
   active: boolean;
   createdAt: string;
   lastSeenAt?: string;
+  /** What they may do in the staff portal. Missing for staff added before access could be chosen (see staffAreas). */
+  access?: StaffArea[];
+  /** Older switch for sampling alone, from before access could be chosen. Read by staffAreas only. */
+  sampling?: boolean;
+  /** Sheet pages they may edit, by linked sheet (Source id): every column, or only some (by column name). */
+  sheets?: Record<string, SheetAccess>;
   /** Raised when the PIN is reset or access removed, which signs out old sessions. */
   v: number;
+};
+
+/** "all": every column staff may see. "some": only the listed columns (names from the header row). */
+export type SheetAccess = { mode: "all" | "some"; cols: string[] };
+
+/**
+ * What one column holds, by column name, for every tab of a sheet: one kind of value per
+ * cell. "person" is a dropdown of names; "choice" a dropdown of the listed options.
+ */
+export type ColumnRule = { type?: "text" | "number" | "date" | "choice" | "person"; options?: string[]; required?: boolean };
+
+/** A department: its steps, how many days an SKU may stay in them, and who is called. */
+export type Department = { id: string; name: string; steps: string[]; days: number; person: string; phone: string };
+
+/** One change to an SKU made in a sheet page, for its history. */
+export type HistoryEvent = { at: string; by: string; tab: string; row: number; col: string; from: string; to: string };
+
+/** The owner's choices for one linked sheet's page. */
+export type SheetSettings = {
+  /** Column types and required columns, by column name. */
+  columns?: Record<string, ColumnRule>;
+  /** Columns hidden from staff, by name. Missing until the owner changes it: then money and phone columns are hidden. */
+  ownerOnly?: string[];
+  /** Header row (1 = first row) per tab gid, when the owner picked it instead of the one found automatically. */
+  headerRows?: Record<string, number>;
 };
 
 export type ClientAccount = {
@@ -218,6 +269,12 @@ export type DB = {
   clients: ClientAccount[];
   requests: ClientRequest[];
   activity: Activity[];
+  /** Per linked sheet (Source id): owner-only columns and header rows for its sheet page. */
+  sheetSettings?: Record<string, SheetSettings>;
+  /** Departments with day limits and the person called (missing: DEFAULT_DEPARTMENTS). */
+  departments?: Department[];
+  /** The morning check of due and late SKUs: when it last ran and what it did. */
+  alerts?: { lastRun?: string; log?: { at: string; text: string }[] };
   meta: {
     createdAt: string;
     sample: Record<SampleCollection, boolean>;

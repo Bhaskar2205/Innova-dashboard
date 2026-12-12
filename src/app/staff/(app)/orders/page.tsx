@@ -3,11 +3,19 @@ import { isOpen, stageName } from "@/lib/derive";
 import { date, num, todayIso } from "@/lib/format";
 import { ORDER_STATUSES } from "@/lib/types";
 import { EntryForm } from "@/components/portal-forms";
-import { StaffShell } from "@/components/portal-shell";
+import { NoAccess, StaffShell } from "@/components/portal-shell";
+import { staffCan } from "@/lib/staff-access";
 import { staffLogout, staffOrderStage } from "../../actions";
 
 export default async function StaffOrders() {
   const { db, me } = await requireStaff();
+  if (!staffCan(me, "orders")) {
+    return (
+      <StaffShell name={me.name} title="Order stage" signOut={staffLogout}>
+        <NoAccess what="order stages" />
+      </StaffShell>
+    );
+  }
   const today = todayIso();
   const open = db.orders.filter(isOpen).sort((a, b) => a.dueDate.localeCompare(b.dueDate));
   const last = Math.max(...db.stages.map((s) => s.no));

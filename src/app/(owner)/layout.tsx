@@ -1,13 +1,29 @@
-import { Nav } from "@/components/nav";
+import { Suspense } from "react";
+import { Nav, NavFallback } from "@/components/nav";
 import { StatusIcon } from "@/components/ui";
 import { passwordEnabled } from "@/lib/auth";
-import { storageMode } from "@/lib/db";
+import { getDb, storageMode } from "@/lib/db";
+import { staffPages } from "@/lib/staff-access";
+import { viewer } from "@/lib/viewer";
 
-/** The owner's dashboard: dark sidebar on the left, pages on the right. */
+/** The menu for whoever is signed in: everything for the owner, only their pages for staff. */
+async function SideNav() {
+  const v = await viewer();
+  const sources = v ? (await getDb()).sources : [];
+  const sheets = sources
+    .filter((s) => v?.role === "owner" || (v?.role === "staff" && v.me.sheets?.[s.id]))
+    .map((s) => ({ href: `/sheets/${s.id}`, label: s.label }));
+  if (v?.role === "staff") return <Nav signOut staff={{ name: v.me.name, hrefs: staffPages(v.areas).map((a) => a.href) }} sheets={sheets} />;
+  return <Nav signOut={passwordEnabled()} sheets={sheets} />;
+}
+
+/** The owner's dashboard: dark sidebar on the left, pages on the right. Staff see the pages they were given. */
 export default function OwnerLayout({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex min-h-screen flex-col md:flex-row">
-      <Nav signOut={passwordEnabled()} />
+      <Suspense fallback={<NavFallback />}>
+        <SideNav />
+      </Suspense>
       <main className="min-w-0 flex-1 px-4 py-6 md:px-10 md:py-9">
         <div className="rise mx-auto max-w-[1280px]">
           {storageMode() === "temporary" && (

@@ -3,13 +3,20 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { logout } from "@/app/login/actions";
+import { staffLogout } from "@/app/staff/actions";
 import { BrandMark, Icon } from "./icons";
 import { Lozenge } from "./jewel";
 
 type Item = { href: string; label: string; icon: string; live?: boolean };
 
 const groups: { title: string; items: Item[] }[] = [
-  { title: "", items: [{ href: "/", label: "Overview", icon: "overview" }] },
+  {
+    title: "",
+    items: [
+      { href: "/", label: "Overview", icon: "overview" },
+      { href: "/find", label: "Find SKU, brand…", icon: "search" },
+    ],
+  },
   {
     title: "Live from Google Sheets",
     items: [
@@ -57,9 +64,51 @@ function SignOutButton({ compact = false }: { compact?: boolean }) {
   );
 }
 
-export function Nav({ signOut }: { signOut: boolean }) {
+/**
+ * The empty sidebar shown for a moment while the menu for the signed-in person loads.
+ * It reads nothing from the address, so pages with an id in it (/sheets/…) can be prepared ahead.
+ */
+export function NavFallback() {
+  return (
+    <aside className="relative overflow-hidden bg-side text-side-ink md:sticky md:top-0 md:flex md:h-screen md:w-[264px] md:shrink-0 md:flex-col md:border-r md:border-side-line">
+      <div className="relative flex items-center gap-3 px-5 py-4 md:px-6 md:pb-5 md:pt-7">
+        <BrandMark size={36} />
+        <div className="min-w-0 leading-tight">
+          <div className="font-display text-gold-leaf whitespace-nowrap text-[16px] font-semibold uppercase tracking-[0.1em]">Innov Creaton</div>
+          <div className="mt-0.5 whitespace-nowrap text-[8.5px] font-medium uppercase tracking-[0.2em] text-side-ink-2">Fine jewellery · Jaipur</div>
+        </div>
+      </div>
+    </aside>
+  );
+}
+
+/**
+ * The sidebar. For a staff member (staff set) it lists only the pages they were given,
+ * links back to their staff portal, and signs them out of the staff portal.
+ */
+export function Nav({
+  signOut,
+  staff,
+  sheets = [],
+}: {
+  signOut: boolean;
+  staff?: { name: string; hrefs: string[] };
+  /** The sheet pages this person can open (each linked Google Sheet). */
+  sheets?: { href: string; label: string }[];
+}) {
   const pathname = usePathname();
   const isActive = (href: string) => (href === "/" ? pathname === "/" : pathname.startsWith(href));
+  const sheetGroup = sheets.length ? [{ title: "Sheets", items: sheets.map((s) => ({ href: s.href, label: s.label, icon: "grid" })) }] : [];
+  const withSheets = [groups[0], groups[1], ...sheetGroup, ...groups.slice(2)];
+  const shown: { title: string; items: Item[] }[] = staff
+    ? [
+        ...(staff.name ? [{ title: "", items: [{ href: "/staff", label: "Staff portal", icon: "pen" }] }] : []),
+        ...withSheets
+          .map((g) => ({ ...g, items: g.title === "Sheets" ? g.items : g.items.filter((it) => staff.hrefs.includes(it.href)) }))
+          .filter((g) => g.items.length),
+      ]
+    : withSheets;
+  const signOutAction = staff ? staffLogout : logout;
 
   return (
     <aside className="relative overflow-hidden bg-side text-side-ink md:sticky md:top-0 md:flex md:h-screen md:w-[264px] md:shrink-0 md:flex-col md:border-r md:border-side-line">
@@ -80,14 +129,19 @@ export function Nav({ signOut }: { signOut: boolean }) {
           <div className="mt-0.5 whitespace-nowrap text-[8.5px] font-medium uppercase tracking-[0.2em] text-side-ink-2">Fine jewellery · Jaipur</div>
         </div>
         {signOut && (
-          <form action={logout} className="ml-auto md:hidden">
+          <form action={signOutAction} className="ml-auto md:hidden">
             <SignOutButton compact />
           </form>
         )}
       </div>
       <div className="hairline-gold relative mx-6 mb-4 hidden h-px opacity-40 md:block" aria-hidden />
       <nav className="relative flex gap-1 overflow-x-auto px-3 pb-3 md:flex-1 md:flex-col md:gap-0 md:overflow-y-auto md:px-4 md:pb-4">
-        {groups.map((g) => (
+        {staff?.name && (
+          <div className="hidden px-3 pb-3 text-[12px] text-side-ink-2 md:block">
+            Signed in as <span className="font-medium text-side-ink">{staff.name}</span>
+          </div>
+        )}
+        {shown.map((g) => (
           <div key={g.title || "home"} className="flex gap-1 md:mb-4 md:flex-col md:gap-0.5">
             {g.title && (
               <div className="hidden items-center gap-2 px-3 pb-1.5 pt-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-side-ink-2/80 md:flex">
@@ -110,7 +164,9 @@ export function Nav({ signOut }: { signOut: boolean }) {
                 >
                   {active && <span className="absolute inset-y-1.5 left-0 hidden w-[3px] rounded-full bg-gold md:block" aria-hidden />}
                   <Icon name={it.icon} className={active ? "text-gold" : "text-side-ink-2 group-hover:text-side-ink"} />
-                  <span className="flex-1">{it.label}</span>
+                  <span className="min-w-0 flex-1 truncate" title={it.label}>
+                    {it.label}
+                  </span>
                   {it.live && <span className="ml-1 h-1.5 w-1.5 rounded-full bg-good shadow-[0_0_0_3px_rgba(10,172,35,0.18)]" aria-label="live" />}
                 </Link>
               );
@@ -119,7 +175,7 @@ export function Nav({ signOut }: { signOut: boolean }) {
         ))}
       </nav>
       {signOut && (
-        <form action={logout} className="relative hidden border-t border-side-line px-4 py-4 md:block">
+        <form action={signOutAction} className="relative hidden border-t border-side-line px-4 py-4 md:block">
           <SignOutButton />
         </form>
       )}

@@ -17,6 +17,8 @@ export type SampleState = "in-progress" | "ready" | "delivered" | "cancelled" | 
 
 export type Sample = {
   key: string;
+  /** The sample's row in the sheet (1 = the sheet's first row). */
+  row: number;
   sku: string;
   vendorSku: string;
   addedOn: string | null;
@@ -39,11 +41,26 @@ export type Sample = {
   state: SampleState;
   urgent: boolean;
   deliveredOn: string | null;
+  /** The DELIVERY cell as written (DELIVERED, CANCEL, HIDE …), or empty. */
+  delivery: string;
+};
+
+/** Where things are in the tracker tab (0 = column A; -1 = the tab has no such column). */
+export type TrackerColumns = {
+  sku: number;
+  delivery: number;
+  deliveredOn: number;
+  updates: number;
+  /** One per step, in the order of stageNames. */
+  stages: number[];
+  /** Columns in the header row. */
+  width: number;
 };
 
 export type TrackerData = {
   stageNames: string[];
   samples: Sample[];
+  cols: TrackerColumns;
 };
 
 export type StoneNeed = { shape: string; size: string; qty: number };
@@ -181,6 +198,7 @@ export function parseTracker(rows: string[][], todayIso: string): TrackerData {
     const productKey = norm(product);
     samples.push({
       key: sku || `row-${ri + 1}`,
+      row: ri + 1,
       sku,
       vendorSku: cell(r, c.vendorSku),
       addedOn: sheetDate(cell(r, c.date), todayIso),
@@ -203,9 +221,14 @@ export function parseTracker(rows: string[][], todayIso: string): TrackerData {
       state,
       urgent: norm(status).includes("URGENT"),
       deliveredOn: state === "delivered" ? sheetDate(cell(r, c.delivered), todayIso) : null,
+      delivery: cell(r, cDelivery),
     });
   }
-  return { stageNames, samples };
+  return {
+    stageNames,
+    samples,
+    cols: { sku: c.sku, delivery: cDelivery, deliveredOn: c.delivered, updates: cUpdates, stages: stageCols, width: H.length },
+  };
 }
 
 export function parseStoneSummary(rows: string[][]): StoneNeed[] {
