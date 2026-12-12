@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { AUTH_COOKIE, isSignedIn } from "./lib/auth";
 import { clientDomain, hostOnly, staffDomain } from "./lib/portals";
-import { STAFF_COOKIE_NAME, staffPageArea } from "./lib/staff-access";
+import { isSheetPath, STAFF_COOKIE_NAME, staffPageArea } from "./lib/staff-access";
 
 /**
  * Decides which dashboard a request belongs to.
@@ -27,7 +27,7 @@ export async function proxy(request: NextRequest) {
   const path = request.nextUrl.pathname;
   const host = hostOnly(request.headers.get("host") ?? "");
   const shared = path.startsWith("/photos/");
-  const staffPage = !!staffPageArea(path) && request.cookies.has(STAFF_COOKIE_NAME);
+  const staffPage = (!!staffPageArea(path) || isSheetPath(path)) && request.cookies.has(STAFF_COOKIE_NAME);
 
   for (const [domain, prefix] of [
     [staffDomain(), "/staff"],
@@ -52,5 +52,5 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!api/photo-sync|_next/static|_next/image|favicon.ico|icon.svg).*)"],
+  matcher: ["/((?!api/photo-sync|api/alerts|_next/static|_next/image|favicon.ico|icon.svg).*)"],
 };

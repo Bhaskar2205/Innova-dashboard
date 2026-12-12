@@ -35,3 +35,14 @@ export async function requirePage(area: StaffArea): Promise<Viewer> {
 
 /** Money (payments, dues, order values) and job workers' phone numbers are for the owner only. */
 export const seesMoney = (v: Viewer) => v.role === "owner";
+
+/** For a sheet page: the owner, or a staff member given that sheet. Staff without it go back to their portal. */
+export async function requireSheet(sheetId: string): Promise<Viewer> {
+  const v = await viewer();
+  if (v?.role === "owner") return v;
+  if (v?.role === "staff") {
+    if (v.me.sheets?.[sheetId]) return v;
+    redirect("/staff");
+  }
+  redirect((await cookies()).has(STAFF_COOKIE) ? "/staff/login" : "/login");
+}

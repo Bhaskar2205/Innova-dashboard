@@ -1,0 +1,254 @@
+import Link from "next/link";
+import { redirect } from "next/navigation";
+import { getDb } from "@/lib/db";
+import { todayIso } from "@/lib/format";
+import { departmentOf, DONE_STEPS, norm, rowTiming, STEP_COL, STEP_DATE_COL, type RowTiming } from "@/lib/tracking";
+import { departmentsOf, readTables, type TabTable } from "@/lib/sheet-data";
+import { keyLabel } from "@/lib/sheet-grid";
+import { viewer } from "@/lib/viewer";
+import { Card, Empty, PageHeader, StatusPill } from "@/components/ui";
+import type { Source } from "@/lib/types";
+
+/**
+ * Find (owner only): one SKU, brand or collection across every linked sheet and tab, with
+ * where each row is, its step, who has it and whether it's late. Each row links to its tab.
+ */
+
+type By = "all" | "sku" | "brand" | "collection";
+const BY: { value: By; label: string }[] = [
+  { value: "all", label: "Anything" },
+  { value: "sku", label: "SKU / dye no" },
+  { value: "brand", label: "Brand" },
+  { value: "collection", label: "Collection" },
+];
+const SHOW = /^(SKU|BRAND SKU|DYE NO|BRAND|COLLECTION|PRODUCT|METAL|STEP|ASSIGNED TO|STEP DATE|STATUS|ORDER|QTY|DATE)$/;
+const MAX_ROWS = 100;
+
+const isSkuKey = (k: string) => k.includes("SKU") || k === "DYE NO";
+const isBrandKey = (k: string) => k.includes("BRAND") && !k.includes("SKU");
+const isCollectionKey = (k: string) => k.includes("COLLECTION");
+/** A row with something typed in it (two or more cells besides the first, often a serial number). */
+const hasData = (r: string[]) => r.slice(1).filter((c) => c.trim() && c !== "0" && c !== "-").length >= 2;
+
+type Hit = { rowNum: number; cells: string[]; timing: RowTiming | null; step: string; link: string };
+type TabHits = { source: Source; t: TabTable; cols: number[]; hits: Hit[]; total: number };
+
+export default async function FindPage({ searchParams }: PageProps<"/find">) {
+  const v = await viewer();
+  if (v?.role !== "owner") redirect("/staff");
+  const sp = await searchParams;
+  const q = (typeof sp.q === "string" ? sp.q : "").trim().slice(0, 100);
+  const by: By = BY.some((b) => b.value === sp.by) ? (sp.by as By) : "all";
+
+  const db = await getDb();
+  const deps = departmentsOf(db);
+  const today = todayIso();
+  const sheets = await Promise.all(db.sources.map(async (source) => ({ source, tables: await readTables(db, source).catch(() => [] as TabTable[]) })));
+
+  // Brands and collections found in the sheets, most rows first, for one-click searches.
+  const tally = (pick: (k: string) => boolean) => {
+    const m = new Map<string, [string, number]>();
+    for (const { tables } of sheets)
+      for (const t of tables)
+        t.keys.forEach((k, c) => {
+          if (!pick(k)) return;
+          for (const r of t.rows.slice(t.headerIdx + 1)) {
+            const val = (r[c] ?? "").trim();
+            if (!val || val.length > 40 || /^\d+([.,]\d+)?$/.test(val)) continue;
+            const e = m.get(norm(val));
+            if (e) e[1]++;
+            else m.set(norm(val), [val, 1]);
+          }
+        });
+    return [...m.values()].sort((a, b) => b[1] - a[1]).slice(0, 30);
+  };
+  const brands = tally(isBrandKey);
+  const collections = tally(isCollectionKey);
+
+  // Matching rows, tab by tab.
+  const results: TabHits[] = [];
+  if (q) {
+    const needle = q.toLowerCase();
+    for (const { source, tables } of sheets) {
+      for (const t of tables) {
+        const matchCols = t.keys.map((k, c) => [k, c] as const).filter(([k]) => (by === "sku" ? isSkuKey(k) : by === "brand" ? isBrandKey(k) : by === "collection" ? isCollectionKey(k) : true)).map(([, c]) => c);
+        if (!matchCols.length) continue;
+        const stepC = t.keys.indexOf(STEP_COL);
+        const dateC = t.keys.indexOf(STEP_DATE_COL);
+        const hits: Hit[] = [];
+        let total = 0;
+        t.rows.forEach((r, i) => {
+          if (i <= t.headerIdx || !hasData(r)) return;
+          const ok = matchCols.some((c) => {
+            const cell = (r[c] ?? "").trim();
+            return by === "brand" || by === "collection" ? norm(cell) === norm(q) : cell.toLowerCase().includes(needle);
+          });
+          if (!ok) return;
+          total++;
+          if (hits.length >= MAX_ROWS) return;
+          const step = stepC >= 0 ? (r[stepC] ?? "") : "";
+          const sku = t.skuCol >= 0 ? (r[t.skuCol] ?? "").trim() : "";
+          hits.push({
+            rowNum: i + 1,
+            cells: r,
+            step,
+            timing: stepC >= 0 && dateC >= 0 ? rowTiming(deps, step, r[dateC] ?? "", today) : null,
+            link: `/sheets/${source.id}?tab=${encodeURIComponent(t.tab.gid)}&q=${encodeURIComponent(sku || q)}`,
+          });
+        });
+        if (!total) continue;
+        // Columns to show: the useful ones this tab has, else its first filled columns.
+        let cols = t.keys.map((k, c) => [k, c] as const).filter(([k]) => SHOW.test(k)).map(([, c]) => c);
+        if (cols.length < 4) cols = [...new Set([...cols, ...t.keys.map((_, c) => c).filter((c) => hits.some((h) => (h.cells[c] ?? "").trim()))])].slice(0, 8);
+        results.push({ source, t, cols: cols.slice(0, 10), hits, total });
+      }
+    }
+  }
+
+  // Summary of what was found.
+  const all = results.flatMap((r) => r.hits);
+  const totalRows = results.reduce((n, r) => n + r.total, 0);
+  const late = all.filter((h) => h.timing?.state === "late").length;
+  const near = all.filter((h) => h.timing?.state === "due").length;
+  const byDept = new Map<string, number>();
+  for (const h of all) {
+    if (!h.step.trim()) continue;
+    const d = DONE_STEPS.some((s) => norm(s) === norm(h.step)) ? "Finished" : (departmentOf(deps, h.step)?.name ?? "Other step");
+    byDept.set(d, (byDept.get(d) ?? 0) + 1);
+  }
+  const searchHref = (b: By, value: string) => `/find?by=${b}&q=${encodeURIComponent(value)}`;
+
+  return (
+    <>
+      <PageHeader eyebrow="Owner" title="Find an SKU, brand or collection" subtitle="Searches every tab of every linked sheet at once. Click a row to open it in its sheet." />
+
+      <form action="/find" className="mb-5 flex flex-wrap items-center gap-2">
+        <input className="input" style={{ width: 300, maxWidth: "100%" }} name="q" defaultValue={q} placeholder="SKU, dye no, brand, collection…" aria-label="Search for" autoFocus={!q} />
+        <select className="input" style={{ width: "auto" }} name="by" defaultValue={by} aria-label="Search in">
+          {BY.map((b) => (
+            <option key={b.value} value={b.value}>
+              {b.label}
+            </option>
+          ))}
+        </select>
+        <button type="submit" className="btn btn-primary">
+          Find
+        </button>
+        {q && (
+          <Link href="/find" className="text-[13px] text-ink-2 underline">
+            Clear
+          </Link>
+        )}
+      </form>
+
+      {(brands.length > 0 || collections.length > 0) && (
+        <div className="mb-6 space-y-2 text-[13px]">
+          {[
+            ["Brands", "brand", brands],
+            ["Collections", "collection", collections],
+          ].map(([label, b, list]) =>
+            (list as [string, number][]).length ? (
+              <div key={b as string} className="flex flex-wrap items-center gap-1.5">
+                <span className="w-[86px] text-ink-3">{label as string}</span>
+                {(list as [string, number][]).map(([val, n]) => (
+                  <Link
+                    key={val}
+                    href={searchHref(b as By, val)}
+                    className={`rounded-full border px-2.5 py-0.5 ${by === b && norm(q) === norm(val) ? "border-gold bg-[rgba(216,174,99,0.2)] text-ink" : "border-line text-ink-2 hover:border-gold"}`}
+                  >
+                    {val} <span className="text-ink-3">{n}</span>
+                  </Link>
+                ))}
+              </div>
+            ) : null,
+          )}
+        </div>
+      )}
+
+      {!q ? (
+        <Empty>Type an SKU or dye number, or pick a brand or collection above.</Empty>
+      ) : results.length === 0 ? (
+        <Empty>Nothing found for “{q}”{by === "all" ? "" : ` in ${BY.find((b) => b.value === by)?.label.toLowerCase()} columns`}.</Empty>
+      ) : (
+        <>
+          <div className="mb-4 flex flex-wrap items-center gap-2 text-[13.5px]">
+            <b>
+              {totalRows.toLocaleString("en-IN")} row{totalRows === 1 ? "" : "s"}
+            </b>
+            <span className="text-ink-2">
+              in {results.length} tab{results.length === 1 ? "" : "s"}
+            </span>
+            {late > 0 && <StatusPill tone="critical">{late} late</StatusPill>}
+            {near > 0 && <StatusPill tone="warning">{near} near limit</StatusPill>}
+            {[...byDept].map(([d, n]) => (
+              <span key={d} className="rounded-full bg-surface-2 px-2.5 py-0.5 text-ink-2">
+                {d}: {n}
+              </span>
+            ))}
+          </div>
+          <div className="space-y-5">
+            {results.map(({ source, t, cols, hits, total }) => (
+              <Card
+                key={`${source.id}-${t.tab.gid}`}
+                title={`${source.label} · ${t.tab.name.trim()}`}
+                subtitle={`${total} row${total === 1 ? "" : "s"}${total > hits.length ? `, showing the first ${hits.length}` : ""}`}
+                actions={
+                  <Link className="btn btn-sm" href={`/sheets/${source.id}?tab=${encodeURIComponent(t.tab.gid)}&q=${encodeURIComponent(q)}`}>
+                    Open tab
+                  </Link>
+                }
+              >
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[640px] text-[13px]">
+                    <thead>
+                      <tr className="text-left text-[12px] text-ink-3">
+                        <th className="py-1.5 pr-3 font-medium">Row</th>
+                        {cols.map((c) => (
+                          <th key={c} className="py-1.5 pr-3 font-medium">
+                            {keyLabel(t.keys[c])}
+                          </th>
+                        ))}
+                        <th className="py-1.5 font-medium">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {hits.map((h) => (
+                        <tr key={h.rowNum} className="border-t border-line align-top">
+                          <td className="py-1.5 pr-3">
+                            <Link href={h.link} className="text-accent underline">
+                              {h.rowNum}
+                            </Link>
+                          </td>
+                          {cols.map((c) => (
+                            <td key={c} className={`max-w-[220px] truncate py-1.5 pr-3 ${c === t.skuCol ? "font-medium" : ""}`} title={h.cells[c] ?? ""}>
+                              {h.cells[c] ?? ""}
+                            </td>
+                          ))}
+                          <td className="whitespace-nowrap py-1.5">
+                            {h.timing?.state === "late" ? (
+                              <StatusPill tone="critical">
+                                Late · day {h.timing.days} of {h.timing.limit}
+                              </StatusPill>
+                            ) : h.timing?.state === "due" ? (
+                              <StatusPill tone="warning">
+                                Near limit · day {h.timing.days} of {h.timing.limit}
+                              </StatusPill>
+                            ) : h.timing ? (
+                              <span className="text-ink-3">
+                                Day {h.timing.days} of {h.timing.limit}
+                              </span>
+                            ) : null}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </Card>
+            ))}
+          </div>
+        </>
+      )}
+    </>
+  );
+}

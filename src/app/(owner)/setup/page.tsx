@@ -6,6 +6,8 @@ import { discoverTabs, sheetUrl } from "@/lib/sheets/fetch";
 import { num } from "@/lib/format";
 import { canWriteSheets, serviceEmail, serviceKeyBroken } from "@/lib/google";
 import { staffCan } from "@/lib/staff-access";
+import { bolnaReady } from "@/lib/alerts";
+import { departmentsOf } from "@/lib/sheet-data";
 import { SAMPLE_COLLECTIONS, type DB, type SampleCollection, type Source } from "@/lib/types";
 import { Card, PageHeader, StatusPill, DownloadLink } from "@/components/ui";
 import { ActionButton, CopyButton, FormDialog, UploadForm } from "@/components/client";
@@ -19,9 +21,12 @@ import {
   importCsv,
   refreshSheets,
   restoreDemo,
+  runAlertsNow,
+  saveDepartments,
   setSourceTabs,
   toggleOpenItem,
 } from "@/app/actions";
+import { EntryForm } from "@/components/portal-forms";
 
 const KIND_LABEL = { jobwork: "Job workers page", silver: "Silver batches page", brass: "Brass batches page", sampling: "Sampling page" } as const;
 
@@ -92,6 +97,8 @@ export default async function SetupPage() {
       </Card>
 
       <SamplingUpdatesCard db={db} />
+
+      <DepartmentsCard db={db} />
 
       <Card className="mt-5" title="Your records" subtitle="These started as the demo's sample data. Import your own CSV (export first to get the right columns), or clear the samples and add entries by hand." pad={false}>
         <div className="divide-y divide-line">
@@ -362,6 +369,116 @@ function SamplingUpdatesCard({ db }: { db: DB }) {
           <p className="mt-3 text-ink-2">Until then, staff with sampling access can see every sample but can&apos;t save changes.</p>
         </div>
       )}
+    </Card>
+  );
+}
+
+/** The Bolna agent for department calls. Bolna fills each {{word}} from the call. */
+const DEPT_AGENT_PROMPT = `आप Innov Creation की AI असिस्टेंट हैं। आप {{department}} विभाग के {{person_name}} जी को उन SKU के बारे में कॉल कर रही हैं जो इस विभाग में अपनी समय-सीमा ({{day_limit}} दिन) के पास हैं या उससे ज़्यादा समय से रुके हुए हैं।
+
+समय-सीमा के पास वाले SKU ({{due_count}}): {{due_skus}}
+समय-सीमा से ज़्यादा रुके हुए SKU ({{late_count}}): {{late_skus}}
+
+कॉल ऐसे करें:
+1. बताएँ कि आप Innov Creation की AI असिस्टेंट हैं और {{department}} के SKU के बारे में कॉल किया है।
+2. पहले रुके हुए SKU एक-एक करके बताएँ (अगर हैं), फिर समय-सीमा के पास वाले।
+3. हर SKU के लिए पूछें कि वह कब तक अगले स्टेप में चला जाएगा और कोई दिक्कत तो नहीं।
+4. उनके जवाब छोटे में दोहराकर पक्का करें।
+5. धन्यवाद बोलकर कॉल खत्म करें।
+
+नियम:
+- हिंदी में, छोटे वाक्यों में और विनम्रता से बात करें। सामने वाला अंग्रेज़ी मिलाकर बोले, तो आप भी वैसे ही बोलें।
+- अगर कोई सूची "none" है, तो उसके बारे में कुछ न बोलें।
+- पैसे, नए वादे या किसी फ़ैसले की बात खुद न करें। ऐसा कुछ पूछा जाए तो कहें कि आप मालिक को बता देंगी।
+- कॉल 3–4 मिनट से लंबी न करें। व्यक्ति व्यस्त हो तो पूछें कि दोबारा कब कॉल करें।`;
+
+const DEPT_WELCOME = "नमस्ते {{person_name}} जी, मैं Innov Creation की AI असिस्टेंट बोल रही हूँ, {{department}} के कुछ SKU के बारे में। क्या दो मिनट बात हो सकती है?";
+
+/**
+ * Departments: which steps belong to each, how many days an SKU may stay, and who is
+ * called. The morning check runs each day; on an SKU's second last allowed day and every
+ * day it's late, that person gets a call task and, with Bolna set up, a call at 10:00
+ * listing the SKUs.
+ */
+function DepartmentsCard({ db }: { db: DB }) {
+  const deps = departmentsOf(db);
+  const rows = [...deps, { id: "", name: "", steps: [], days: 0, person: "", phone: "" }];
+  const last = db.alerts?.log?.[0];
+  return (
+    <Card
+      id="departments"
+      className="mt-5"
+      title="Departments, day limits and morning calls"
+      subtitle="An SKU's clock starts on its STEP DATE, the day it entered its department. At 10:00 on its second last allowed day, and every day it's late, the department's person gets a call with the list of SKUs, and a task goes on Follow-up calls. With a 1-day limit, the call comes on the last day."
+      actions={bolnaReady() ? <StatusPill tone="good">Bolna calls on</StatusPill> : <StatusPill tone="warning">Calls: tasks only</StatusPill>}
+    >
+      <EntryForm action={saveDepartments} submitLabel="Save departments" onDone="keep">
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[760px] text-[13.5px]">
+            <thead>
+              <tr className="text-left text-[12px] text-ink-3">
+                <th className="py-1.5 pr-2 font-medium">Department</th>
+                <th className="py-1.5 pr-2 font-medium">Steps (comma separated, as in the STEP dropdown)</th>
+                <th className="py-1.5 pr-2 font-medium">Max days</th>
+                <th className="py-1.5 pr-2 font-medium">Responsible person</th>
+                <th className="py-1.5 font-medium">Mobile</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((d, i) => (
+                <tr key={d.id || `new-${i}`} className="align-top">
+                  <td className="py-1 pr-2">
+                    <input type="hidden" name={`dep-${i}-id`} value={d.id} />
+                    <input className="input" name={`dep-${i}-name`} defaultValue={d.name} placeholder={d.id ? "" : "Add a department"} />
+                  </td>
+                  <td className="py-1 pr-2">
+                    <input className="input" name={`dep-${i}-steps`} defaultValue={d.steps.join(", ")} />
+                  </td>
+                  <td className="w-[90px] py-1 pr-2">
+                    <input className="input" type="number" min={0} name={`dep-${i}-days`} defaultValue={d.days || ""} />
+                  </td>
+                  <td className="py-1 pr-2">
+                    <input className="input" name={`dep-${i}-person`} defaultValue={d.person} placeholder="Name" />
+                  </td>
+                  <td className="py-1">
+                    <input className="input" name={`dep-${i}-phone`} defaultValue={d.phone} placeholder="98xxxxxxxx" inputMode="tel" />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="text-[12.5px] text-ink-3">To remove a department, clear its name. Steps after the last department (Shipped, Delivered) have no limit.</p>
+      </EntryForm>
+
+      <div className="mt-5 border-t border-line pt-4 text-[13.5px]">
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="text-ink-2">{last ? `Last check: ${last.text}` : "The morning check hasn't run yet. It runs each morning, and the calls go out at 10:00."}</span>
+          <ActionButton action={runAlertsNow} className="btn btn-sm" confirmText="Run the check now? Each department with SKUs on their second last day or late gets a call task, and a call if Bolna is set up (at 10:00 if it's earlier than that, otherwise straight away).">
+            Run the check now
+          </ActionButton>
+        </div>
+        {!bolnaReady() && (
+          <details className="mt-3">
+            <summary className="cursor-pointer text-accent">Switch on automatic calls (Bolna)</summary>
+            <ol className="mt-2 list-decimal space-y-1.5 pl-5 text-ink-2">
+              <li>
+                In Bolna, make a new agent for these calls (keep your follow-up agent as it is). Paste this prompt and welcome message; the app fills in each {"{{word}}"} for every call.
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <CopyButton text={DEPT_AGENT_PROMPT} label="Copy prompt" />
+                  <CopyButton text={DEPT_WELCOME} label="Copy welcome message" />
+                </div>
+                <pre className="mt-2 max-h-64 overflow-y-auto whitespace-pre-wrap rounded-lg bg-surface-2 p-3 text-[12.5px] leading-relaxed">{DEPT_AGENT_PROMPT}</pre>
+              </li>
+              <li>Copy the agent&apos;s ID and, under Developers, create an API key.</li>
+              <li>
+                In Vercel → this project → Settings → Environment Variables, add <code>BOLNA_API_KEY</code> and <code>BOLNA_AGENT_ID</code>. Optionally add <code>CRON_SECRET</code> (any long random
+                text) so only Vercel can start the morning check. Then Deployments → Redeploy.
+              </li>
+            </ol>
+          </details>
+        )}
+      </div>
     </Card>
   );
 }

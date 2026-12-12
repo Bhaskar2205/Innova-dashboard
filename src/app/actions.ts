@@ -11,7 +11,8 @@ import { parseCsvObjects } from "@/lib/csv";
 import { hideAmounts, num, todayIso } from "@/lib/format";
 import { createSeed } from "@/lib/seed";
 import { currentStaff, hashSecret, logActivity, sameName } from "@/lib/accounts";
-import { areaLabels, areasFrom, staffCan } from "@/lib/staff-access";
+import { runAlerts } from "@/lib/alerts";
+import { areaLabels, areasFrom, sheetLabels, sheetsFrom, staffCan } from "@/lib/staff-access";
 import { applyStockMove, describeMove, STARTER_ITEMS } from "@/lib/inventory";
 import { discoverTabs, SHEETS_TAG, spreadsheetIdFromUrl } from "@/lib/sheets/fetch";
 import {
@@ -24,6 +25,7 @@ import {
   type RequestStatus,
   type StockMoveKind,
   type DB,
+  type Department,
   type Order,
   type OrderStatus,
   type SampleCollection,
@@ -305,6 +307,39 @@ export async function deleteQc(id: string): Promise<Result> {
     db.qc = db.qc.filter((q) => q.id !== id);
   });
   done();
+}
+
+/* ---------------- Departments, day limits and the morning check ---------------- */
+
+/** Save the departments (owner): name, steps, day limit, responsible person and mobile. */
+export async function saveDepartments(fd: FormData): Promise<Result> {
+  await requireSignIn();
+  const deps: Department[] = [];
+  for (let i = 0; i < 20; i++) {
+    const name = str(fd, `dep-${i}-name`, 60);
+    if (!name) continue;
+    const steps = [...new Set(str(fd, `dep-${i}-steps`, 400).split(",").map((x) => x.trim()).filter(Boolean))].slice(0, 30);
+    const days = Math.max(0, Math.min(365, Math.round(numOr(fd, `dep-${i}-days`))));
+    const rawPhone = str(fd, `dep-${i}-phone`, 20);
+    const phone = rawPhone ? cleanPhone(rawPhone) : "";
+    if (rawPhone && !phone) return { error: `${name}: enter a 10-digit mobile number (or one starting with +91).` };
+    if (!steps.length) return { error: `${name}: list its steps, separated by commas.` };
+    deps.push({ id: str(fd, `dep-${i}-id`, 40) || newId("d"), name, steps, days, person: str(fd, `dep-${i}-person`, 60), phone: phone ?? "" });
+  }
+  if (!deps.length) return { error: "Keep at least one department." };
+  await updateDb((db) => {
+    db.departments = deps;
+  });
+  done();
+  return { message: "Departments saved." };
+}
+
+/** Run the morning check now (owner): call tasks for due and late SKUs, and Bolna calls if set up. */
+export async function runAlertsNow(): Promise<Result> {
+  await requireSignIn();
+  const r = await runAlerts(await getDb(), "owner");
+  done();
+  return { message: r.text };
 }
 
 /* ---------------- Follow-up calls (Bolna task list) ---------------- */
@@ -728,17 +763,20 @@ export async function addStaff(fd: FormData): Promise<Result & { share?: string 
   const access = areasFrom(fd);
   if (!name) return { error: "Enter the staff member's name." };
   if (!pinOk(pin)) return { error: "The PIN must be 6 digits." };
-  if (!access.length) return { error: "Choose at least one thing they can do." };
   const pinHash = await hashSecret(pin);
+  let canUse = "";
   const err = await updateDb((db) => {
+    const sheets = sheetsFrom(fd, db.sources.map((s) => s.id));
+    if (!access.length && !Object.keys(sheets).length) return "Choose at least one page or sheet they can use.";
     if (db.staff.some((x) => sameName(x.name, name))) return `There is already a staff member called ${name}. Add a surname or number.`;
-    db.staff.push({ id: newId("st"), name, pinHash, active: true, createdAt: new Date().toISOString(), v: 1, access });
-    logActivity(db, { by: "Owner", role: "owner", text: `gave ${name} access to the staff portal: ${areaLabels(access)}` });
+    db.staff.push({ id: newId("st"), name, pinHash, active: true, createdAt: new Date().toISOString(), v: 1, access, sheets });
+    canUse = whatTheyUse(db, access, sheets);
+    logActivity(db, { by: "Owner", role: "owner", text: `gave ${name} access to the staff portal: ${canUse}` });
     return null;
   });
   if (err) return { error: err };
   done();
-  return { message: "Added.", share: `${str(fd, "address", 200)}\nName: ${name}\nPIN: ${pin}\nYou can use: ${areaLabels(access)}` };
+  return { message: "Added.", share: `${str(fd, "address", 200)}\nName: ${name}\nPIN: ${pin}\nYou can use: ${canUse}` };
 }
 
 export async function resetStaffPin(id: string, fd: FormData): Promise<Result & { share?: string }> {
@@ -770,17 +808,25 @@ export async function setStaffActive(id: string, active: boolean): Promise<Resul
   done();
 }
 
-/** Change what a staff member can do in the staff portal. Takes effect on their next tap; they stay signed in. */
+/** "Orders, Inventory · Sampling sheet (whole table)": what a staff member can use, for the feed and WhatsApp. */
+function whatTheyUse(db: DB, access: StaffArea[], sheets: Record<string, { mode: "all" | "some"; cols: string[] }>) {
+  const names = Object.fromEntries(db.sources.map((s) => [s.id, s.label]));
+  return [access.length ? areaLabels(access) : "", sheetLabels(sheets, names)].filter(Boolean).join(" · ");
+}
+
+/** Change what a staff member can do: pages and sheets. Takes effect on their next tap; they stay signed in. */
 export async function setStaffAccess(id: string, fd: FormData): Promise<Result> {
   await requireSignIn();
   const access = areasFrom(fd);
-  if (!access.length) return { error: "Choose at least one thing they can do. To stop them signing in, use Remove access." };
   const err = await updateDb((db) => {
+    const sheets = sheetsFrom(fd, db.sources.map((s) => s.id));
+    if (!access.length && !Object.keys(sheets).length) return "Choose at least one page or sheet they can use. To stop them signing in, use Remove access.";
     const s = db.staff.find((x) => x.id === id);
     if (!s) return "That staff member was removed.";
     s.access = access;
+    s.sheets = sheets;
     delete s.sampling;
-    logActivity(db, { by: "Owner", role: "owner", text: `set what ${s.name} can do: ${areaLabels(access)}` });
+    logActivity(db, { by: "Owner", role: "owner", text: `set what ${s.name} can do: ${whatTheyUse(db, access, sheets)}` });
     return null;
   });
   if (err) return { error: err };

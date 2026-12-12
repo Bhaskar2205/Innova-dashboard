@@ -112,12 +112,52 @@ export function a1Col(index: number) {
 /** A tab name as it must be written in a range: 'INNOV SAMPLING'. */
 export const a1Tab = (name: string) => `'${name.replace(/'/g, "''")}'`;
 
-/** Read a range as text, exactly as the sheet shows it. Row 1 of the result is the range's first row. */
-export async function readRange(spreadsheetId: string, range: string): Promise<string[][]> {
-  const body = (await sheetsApi(`${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(range)}?valueRenderOption=FORMATTED_VALUE&majorDimension=ROWS`)) as {
+const asRows = (values: unknown[][] | undefined) => (values ?? []).map((r) => r.map((v) => (v == null ? "" : String(v))));
+
+/**
+ * Read a range as text, exactly as the sheet shows it (or, with "FORMULA", each cell's
+ * formula where it has one). Row 1 of the result is the range's first row.
+ */
+export async function readRange(spreadsheetId: string, range: string, render: "FORMATTED_VALUE" | "FORMULA" = "FORMATTED_VALUE"): Promise<string[][]> {
+  const body = (await sheetsApi(`${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(range)}?valueRenderOption=${render}&majorDimension=ROWS`)) as {
     values?: unknown[][];
   };
-  return (body.values ?? []).map((r) => r.map((v) => (v == null ? "" : String(v))));
+  return asRows(body.values);
+}
+
+/** Several ranges in one request, as the sheet shows them. */
+export async function readRanges(spreadsheetId: string, ranges: string[], render: "FORMATTED_VALUE" | "FORMULA" = "FORMATTED_VALUE"): Promise<string[][][]> {
+  const q = ranges.map((r) => `ranges=${encodeURIComponent(r)}`).join("&");
+  const body = (await sheetsApi(`${encodeURIComponent(spreadsheetId)}/values:batchGet?${q}&valueRenderOption=${render}&majorDimension=ROWS`)) as {
+    valueRanges?: { values?: unknown[][] }[];
+  };
+  return ranges.map((_, i) => asRows(body.valueRanges?.[i]?.values));
+}
+
+/**
+ * Change a sheet's layout: add or delete rows and columns. tabId is the tab's gid.
+ * Rows and columns count from 0 here, as Google's API does.
+ */
+export async function changeLayout(
+  spreadsheetId: string,
+  change: { insert: "ROWS" | "COLUMNS"; tabId: number; at: number; count?: number } | { remove: "ROWS" | "COLUMNS"; tabId: number; at: number },
+  more: { insert: "COLUMNS"; tabId: number; at: number }[] = [],
+) {
+  const one = (c: typeof change) =>
+    "insert" in c
+      ? { insertDimension: { range: { sheetId: c.tabId, dimension: c.insert, startIndex: c.at, endIndex: c.at + (c.count ?? 1) }, inheritFromBefore: c.at > 0 } }
+      : { deleteDimension: { range: { sheetId: c.tabId, dimension: c.remove, startIndex: c.at, endIndex: c.at + 1 } } };
+  // Several column inserts go in one request, applied in order.
+  await sheetsApi(`${encodeURIComponent(spreadsheetId)}:batchUpdate`, { method: "POST", body: JSON.stringify({ requests: [change, ...more].map(one) }) });
+}
+
+/** Write blocks of cells (each range a rectangle, values row by row), as if typed. */
+export async function writeRanges(spreadsheetId: string, blocks: { range: string; values: string[][] }[]) {
+  if (!blocks.length) return;
+  await sheetsApi(`${encodeURIComponent(spreadsheetId)}/values:batchUpdate`, {
+    method: "POST",
+    body: JSON.stringify({ valueInputOption: "USER_ENTERED", data: blocks.map((b) => ({ range: b.range, majorDimension: "ROWS", values: b.values })) }),
+  });
 }
 
 /**

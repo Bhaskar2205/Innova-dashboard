@@ -1,4 +1,4 @@
-import { STAFF_AREAS, type StaffArea, type StaffMember } from "./types";
+import { STAFF_AREAS, type SheetAccess, type StaffArea, type StaffMember } from "./types";
 
 /**
  * What each staff member may do. The owner chooses it on Staff & entries. Each area
@@ -11,6 +11,39 @@ import { STAFF_AREAS, type StaffArea, type StaffMember } from "./types";
 
 /** The staff sign-in cookie (set in lib/accounts). */
 export const STAFF_COOKIE_NAME = "innov_staff";
+
+/** Sheet pages live under /sheets/<sheet id>; each checks the person's sheet access itself. */
+export const isSheetPath = (path: string) => path.startsWith("/sheets/");
+
+/**
+ * The sheets ticked in a form's "sheets" field: JSON of { sheetId: { mode, cols } },
+ * kept only for sheets that exist, with "all" (whole table) or "some" (selected columns).
+ */
+export function sheetsFrom(fd: FormData, sheetIds: string[]): Record<string, SheetAccess> {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(String(fd.get("sheets") ?? "{}"));
+  } catch {
+    return {};
+  }
+  const out: Record<string, SheetAccess> = {};
+  if (!raw || typeof raw !== "object") return out;
+  for (const id of sheetIds) {
+    const a = (raw as Record<string, { mode?: unknown; cols?: unknown }>)[id];
+    if (!a || (a.mode !== "all" && a.mode !== "some")) continue;
+    const cols = Array.isArray(a.cols) ? [...new Set(a.cols.filter((c): c is string => typeof c === "string").map((c) => c.slice(0, 120)))].slice(0, 300) : [];
+    out[id] = { mode: a.mode, cols: a.mode === "all" ? [] : cols };
+  }
+  return out;
+}
+
+/** "Sampling sheet (whole table)", "Silver order sheet (2 columns)". */
+export function sheetLabels(access: Record<string, SheetAccess> | undefined, names: Record<string, string>) {
+  return Object.entries(access ?? {})
+    .filter(([id]) => names[id])
+    .map(([id, a]) => `${names[id]} (${a.mode === "all" ? "whole table" : a.cols.length === 1 ? "1 column" : `${a.cols.length} columns`})`)
+    .join(", ");
+}
 
 /** The area a dashboard page belongs to, if staff can be given it. */
 export function staffPageArea(path: string): StaffArea | null {
