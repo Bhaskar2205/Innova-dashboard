@@ -376,12 +376,12 @@ function SamplingUpdatesCard({ db }: { db: DB }) {
 /** The Bolna agent for department calls. Bolna fills each {{word}} from the call. */
 const DEPT_AGENT_PROMPT = `आप Innov Creation की AI असिस्टेंट हैं। आप {{department}} विभाग के {{person_name}} जी को उन SKU के बारे में कॉल कर रही हैं जो इस विभाग में अपनी समय-सीमा ({{day_limit}} दिन) के पास हैं या उससे ज़्यादा समय से रुके हुए हैं।
 
-कल तक की समय-सीमा वाले SKU ({{due_count}}): {{due_skus}}
+समय-सीमा के पास वाले SKU ({{due_count}}): {{due_skus}}
 समय-सीमा से ज़्यादा रुके हुए SKU ({{late_count}}): {{late_skus}}
 
 कॉल ऐसे करें:
 1. बताएँ कि आप Innov Creation की AI असिस्टेंट हैं और {{department}} के SKU के बारे में कॉल किया है।
-2. पहले रुके हुए SKU एक-एक करके बताएँ (अगर हैं), फिर कल तक वाले।
+2. पहले रुके हुए SKU एक-एक करके बताएँ (अगर हैं), फिर समय-सीमा के पास वाले।
 3. हर SKU के लिए पूछें कि वह कब तक अगले स्टेप में चला जाएगा और कोई दिक्कत तो नहीं।
 4. उनके जवाब छोटे में दोहराकर पक्का करें।
 5. धन्यवाद बोलकर कॉल खत्म करें।
