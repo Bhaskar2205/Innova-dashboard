@@ -11,6 +11,7 @@ import { parseCsvObjects } from "@/lib/csv";
 import { hideAmounts, num, todayIso } from "@/lib/format";
 import { createSeed } from "@/lib/seed";
 import { currentStaff, hashSecret, logActivity, sameName } from "@/lib/accounts";
+import { runAlerts } from "@/lib/alerts";
 import { areaLabels, areasFrom, sheetLabels, sheetsFrom, staffCan } from "@/lib/staff-access";
 import { applyStockMove, describeMove, STARTER_ITEMS } from "@/lib/inventory";
 import { discoverTabs, SHEETS_TAG, spreadsheetIdFromUrl } from "@/lib/sheets/fetch";
@@ -24,6 +25,7 @@ import {
   type RequestStatus,
   type StockMoveKind,
   type DB,
+  type Department,
   type Order,
   type OrderStatus,
   type SampleCollection,
@@ -305,6 +307,39 @@ export async function deleteQc(id: string): Promise<Result> {
     db.qc = db.qc.filter((q) => q.id !== id);
   });
   done();
+}
+
+/* ---------------- Departments, day limits and the morning check ---------------- */
+
+/** Save the departments (owner): name, steps, day limit, responsible person and mobile. */
+export async function saveDepartments(fd: FormData): Promise<Result> {
+  await requireSignIn();
+  const deps: Department[] = [];
+  for (let i = 0; i < 20; i++) {
+    const name = str(fd, `dep-${i}-name`, 60);
+    if (!name) continue;
+    const steps = [...new Set(str(fd, `dep-${i}-steps`, 400).split(",").map((x) => x.trim()).filter(Boolean))].slice(0, 30);
+    const days = Math.max(0, Math.min(365, Math.round(numOr(fd, `dep-${i}-days`))));
+    const rawPhone = str(fd, `dep-${i}-phone`, 20);
+    const phone = rawPhone ? cleanPhone(rawPhone) : "";
+    if (rawPhone && !phone) return { error: `${name}: enter a 10-digit mobile number (or one starting with +91).` };
+    if (!steps.length) return { error: `${name}: list its steps, separated by commas.` };
+    deps.push({ id: str(fd, `dep-${i}-id`, 40) || newId("d"), name, steps, days, person: str(fd, `dep-${i}-person`, 60), phone: phone ?? "" });
+  }
+  if (!deps.length) return { error: "Keep at least one department." };
+  await updateDb((db) => {
+    db.departments = deps;
+  });
+  done();
+  return { message: "Departments saved." };
+}
+
+/** Run the morning check now (owner): call tasks for due and late SKUs, and Bolna calls if set up. */
+export async function runAlertsNow(): Promise<Result> {
+  await requireSignIn();
+  const r = await runAlerts(await getDb(), "owner");
+  done();
+  return { message: r.text };
 }
 
 /* ---------------- Follow-up calls (Bolna task list) ---------------- */

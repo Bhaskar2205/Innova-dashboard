@@ -6,6 +6,8 @@ import { discoverTabs, sheetUrl } from "@/lib/sheets/fetch";
 import { num } from "@/lib/format";
 import { canWriteSheets, serviceEmail, serviceKeyBroken } from "@/lib/google";
 import { staffCan } from "@/lib/staff-access";
+import { bolnaReady } from "@/lib/alerts";
+import { departmentsOf } from "@/lib/sheet-data";
 import { SAMPLE_COLLECTIONS, type DB, type SampleCollection, type Source } from "@/lib/types";
 import { Card, PageHeader, StatusPill, DownloadLink } from "@/components/ui";
 import { ActionButton, CopyButton, FormDialog, UploadForm } from "@/components/client";
@@ -19,9 +21,12 @@ import {
   importCsv,
   refreshSheets,
   restoreDemo,
+  runAlertsNow,
+  saveDepartments,
   setSourceTabs,
   toggleOpenItem,
 } from "@/app/actions";
+import { EntryForm } from "@/components/portal-forms";
 
 const KIND_LABEL = { jobwork: "Job workers page", silver: "Silver batches page", brass: "Brass batches page", sampling: "Sampling page" } as const;
 
@@ -92,6 +97,8 @@ export default async function SetupPage() {
       </Card>
 
       <SamplingUpdatesCard db={db} />
+
+      <DepartmentsCard db={db} />
 
       <Card className="mt-5" title="Your records" subtitle="These started as the demo's sample data. Import your own CSV (export first to get the right columns), or clear the samples and add entries by hand." pad={false}>
         <div className="divide-y divide-line">
@@ -362,6 +369,93 @@ function SamplingUpdatesCard({ db }: { db: DB }) {
           <p className="mt-3 text-ink-2">Until then, staff with sampling access can see every sample but can&apos;t save changes.</p>
         </div>
       )}
+    </Card>
+  );
+}
+
+/**
+ * Departments: which steps belong to each, how many days an SKU may stay, and who is
+ * called. The morning check runs each day; on an SKU's last allowed day (one day before
+ * it turns late) and every day after, that person gets a call task and, with Bolna set
+ * up, a call listing the SKUs.
+ */
+function DepartmentsCard({ db }: { db: DB }) {
+  const deps = departmentsOf(db);
+  const rows = [...deps, { id: "", name: "", steps: [], days: 0, person: "", phone: "" }];
+  const last = db.alerts?.log?.[0];
+  return (
+    <Card
+      id="departments"
+      className="mt-5"
+      title="Departments, day limits and morning calls"
+      subtitle="An SKU's clock starts on its STEP DATE, the day it entered its department. On its last allowed day, and every day it's late, the department's person gets a call with the list of SKUs and a task on Follow-up calls."
+      actions={bolnaReady() ? <StatusPill tone="good">Bolna calls on</StatusPill> : <StatusPill tone="warning">Calls: tasks only</StatusPill>}
+    >
+      <EntryForm action={saveDepartments} submitLabel="Save departments" onDone="keep">
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[760px] text-[13.5px]">
+            <thead>
+              <tr className="text-left text-[12px] text-ink-3">
+                <th className="py-1.5 pr-2 font-medium">Department</th>
+                <th className="py-1.5 pr-2 font-medium">Steps (comma separated, as in the STEP dropdown)</th>
+                <th className="py-1.5 pr-2 font-medium">Max days</th>
+                <th className="py-1.5 pr-2 font-medium">Responsible person</th>
+                <th className="py-1.5 font-medium">Mobile</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((d, i) => (
+                <tr key={d.id || `new-${i}`} className="align-top">
+                  <td className="py-1 pr-2">
+                    <input type="hidden" name={`dep-${i}-id`} value={d.id} />
+                    <input className="input" name={`dep-${i}-name`} defaultValue={d.name} placeholder={d.id ? "" : "Add a department"} />
+                  </td>
+                  <td className="py-1 pr-2">
+                    <input className="input" name={`dep-${i}-steps`} defaultValue={d.steps.join(", ")} />
+                  </td>
+                  <td className="w-[90px] py-1 pr-2">
+                    <input className="input" type="number" min={0} name={`dep-${i}-days`} defaultValue={d.days || ""} />
+                  </td>
+                  <td className="py-1 pr-2">
+                    <input className="input" name={`dep-${i}-person`} defaultValue={d.person} placeholder="Name" />
+                  </td>
+                  <td className="py-1">
+                    <input className="input" name={`dep-${i}-phone`} defaultValue={d.phone} placeholder="98xxxxxxxx" inputMode="tel" />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="text-[12.5px] text-ink-3">To remove a department, clear its name. Steps after the last department (Shipped, Delivered) have no limit.</p>
+      </EntryForm>
+
+      <div className="mt-5 border-t border-line pt-4 text-[13.5px]">
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="text-ink-2">{last ? `Last check: ${last.text}` : "The morning check hasn't run yet. It runs each day at about 8:30."}</span>
+          <ActionButton action={runAlertsNow} className="btn btn-sm" confirmText="Run the check now? Each department with due or late SKUs gets a call task, and a call if Bolna is set up.">
+            Run the check now
+          </ActionButton>
+        </div>
+        {!bolnaReady() && (
+          <details className="mt-3">
+            <summary className="cursor-pointer text-accent">Switch on automatic calls (Bolna)</summary>
+            <ol className="mt-2 list-decimal space-y-1.5 pl-5 text-ink-2">
+              <li>In Bolna, open your calling agent. In its prompt, use these words, which the app fills in for each call: {"{person_name}"}, {"{department}"}, {"{day_limit}"}, {"{due_count}"}, {"{due_skus}"}, {"{late_count}"}, {"{late_skus}"}.</li>
+              <li>Copy the agent&apos;s ID and, under Developers, create an API key.</li>
+              <li>
+                In Vercel → this project → Settings → Environment Variables, add <code>BOLNA_API_KEY</code> and <code>BOLNA_AGENT_ID</code>, and <code>CRON_SECRET</code> (any long
+                random text). Then Deployments → Redeploy.
+              </li>
+            </ol>
+          </details>
+        )}
+        {bolnaReady() && !process.env.CRON_SECRET && (
+          <p className="mt-3 text-critical-ink">
+            The morning check won&apos;t place calls until <code>CRON_SECRET</code> (any long random text) is added in Vercel and the app is redeployed. &ldquo;Run the check now&rdquo; still works.
+          </p>
+        )}
+      </div>
     </Card>
   );
 }

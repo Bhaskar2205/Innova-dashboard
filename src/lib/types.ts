@@ -179,8 +179,22 @@ export type StaffMember = {
 /** "all": every column staff may see. "some": only the listed columns (names from the header row). */
 export type SheetAccess = { mode: "all" | "some"; cols: string[] };
 
+/**
+ * What one column holds, by column name, for every tab of a sheet: one kind of value per
+ * cell. "person" is a dropdown of names; "choice" a dropdown of the listed options.
+ */
+export type ColumnRule = { type?: "text" | "number" | "date" | "choice" | "person"; options?: string[]; required?: boolean };
+
+/** A department: its steps, how many days an SKU may stay in them, and who is called. */
+export type Department = { id: string; name: string; steps: string[]; days: number; person: string; phone: string };
+
+/** One change to an SKU made in a sheet page, for its history. */
+export type HistoryEvent = { at: string; by: string; tab: string; row: number; col: string; from: string; to: string };
+
 /** The owner's choices for one linked sheet's page. */
 export type SheetSettings = {
+  /** Column types and required columns, by column name. */
+  columns?: Record<string, ColumnRule>;
   /** Columns hidden from staff, by name. Missing until the owner changes it: then money and phone columns are hidden. */
   ownerOnly?: string[];
   /** Header row (1 = first row) per tab gid, when the owner picked it instead of the one found automatically. */
@@ -257,6 +271,10 @@ export type DB = {
   activity: Activity[];
   /** Per linked sheet (Source id): owner-only columns and header rows for its sheet page. */
   sheetSettings?: Record<string, SheetSettings>;
+  /** Departments with day limits and the person called (missing: DEFAULT_DEPARTMENTS). */
+  departments?: Department[];
+  /** The morning check of due and late SKUs: when it last ran and what it did. */
+  alerts?: { lastRun?: string; log?: { at: string; text: string }[] };
   meta: {
     createdAt: string;
     sample: Record<SampleCollection, boolean>;

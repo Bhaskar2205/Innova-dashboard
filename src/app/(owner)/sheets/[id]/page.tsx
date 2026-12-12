@@ -85,6 +85,11 @@ export default async function SheetPage({ params, searchParams }: PageProps<"/sh
             ownerOnly={loaded.grid.ownerOnly}
             owner={owner}
             live={loaded.grid.live}
+            rules={loaded.grid.rules}
+            skuCol={loaded.grid.skuCol}
+            timing={loaded.grid.timing}
+            tracking={loaded.grid.tracking}
+            today={loaded.grid.today}
           />
         </>
       )}

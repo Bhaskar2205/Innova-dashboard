@@ -3,7 +3,12 @@
 import { revalidatePath, updateTag } from "next/cache";
 import { logActivity } from "@/lib/accounts";
 import { getDb, updateDb } from "@/lib/db";
-import { a1Col, a1Tab, canWriteSheets, changeLayout, readRange, writeCells } from "@/lib/google";
+import { todayIso } from "@/lib/format";
+import { a1Col, a1Tab, canWriteSheets, changeLayout, readRange, writeCells, writeRanges } from "@/lib/google";
+import { addHistory, getHistory } from "@/lib/history";
+import { columnRules, departmentsOf } from "@/lib/sheet-data";
+import { ASSIGNED_COL, cellProblem, departmentOf, parseDate, sheetDate, splitNameDate, STEP_COL, STEP_DATE_COL } from "@/lib/tracking";
+import type { ColumnRule, HistoryEvent } from "@/lib/types";
 import { cleanCell, columnKeys, detectHeaderRow, formulaProblem, ownerOnlyKeys } from "@/lib/sheet-grid";
 import { SHEETS_TAG } from "@/lib/sheets/fetch";
 import { viewer } from "@/lib/viewer";
@@ -32,7 +37,19 @@ async function context(sheetId: string, gid: string) {
   if (!source || !tab) return { error: "That sheet or tab is no longer linked. Open the page again." } as const;
   const access = v.role === "staff" ? v.me.sheets?.[sheetId] : undefined;
   if (v.role === "staff" && !access) return { error: "You don't have access to this sheet. Ask the owner if you need it." } as const;
-  return { v, source, tab, access, settings: db.sheetSettings?.[sheetId] ?? {} } as const;
+  return { v, db, source, tab, access, settings: db.sheetSettings?.[sheetId] ?? {} } as const;
+}
+
+const whoIs = (v: NonNullable<Awaited<ReturnType<typeof viewer>>>) => (v.role === "owner" ? "Owner" : v.me.name);
+
+/** The SKU named on a row: the SKU column, else the first column with SKU in its name that has a value, else DYE NO. */
+function rowSku(keys: string[], row: string[]) {
+  const exact = keys.indexOf("SKU");
+  if (exact >= 0 && cleanCell(row[exact])) return cleanCell(row[exact]);
+  const c = keys.findIndex((k, i) => k.includes("SKU") && cleanCell(row[i]));
+  if (c >= 0) return cleanCell(row[c]);
+  const dye = keys.indexOf("DYE NO");
+  return dye >= 0 ? cleanCell(row[dye]) : "";
 }
 
 async function ownerContext(sheetId: string, gid: string) {
@@ -77,20 +94,32 @@ export async function saveSheetCell(sheetId: string, gid: string, row: number, c
   if (!canWriteSheets()) return { error: NOT_SET_UP };
   const ctx = await context(sheetId, gid);
   if ("error" in ctx) return ctx;
-  const { v, source, tab, access, settings } = ctx;
+  const { v, db, source, tab, access, settings } = ctx;
   if (!Number.isInteger(row) || row < 1 || !Number.isInteger(col) || col < 0 || col > 701) return { error: "That cell isn't in the sheet." };
   const text = String(value ?? "").slice(0, 5000);
   const cell = `${a1Tab(tab.name)}!${a1Col(col)}${row}`;
   try {
-    const [{ headerIdx, keys }, shown, formulas] = await Promise.all([
+    const [{ headerIdx, keys }, rowNow, formulas] = await Promise.all([
       headerNow(source.spreadsheetId, tab.name, settings.headerRows?.[gid], col + 1),
-      readRange(source.spreadsheetId, cell),
+      readRange(source.spreadsheetId, `${a1Tab(tab.name)}!A${row}:ZZ${row}`),
       readRange(source.spreadsheetId, cell, "FORMULA"),
     ]);
-    const now = cleanCell(shown[0]?.[0]);
+    const cells = (rowNow[0] ?? []).map(cleanCell);
+    const now = cells[col] ?? "";
     const formula = formulas[0]?.[0] ?? "";
     const key = keys[col] ?? "";
     let input = text;
+    const today = todayIso();
+    const rules = columnRules(db, sheetId, keys);
+    const rule: ColumnRule | undefined = rules[key];
+    if (row > headerIdx + 1) {
+      // One kind of value per cell: a date from the calendar is written as a date the sheet reads.
+      if (rule?.type === "date" && /^\d{4}-\d{2}-\d{2}$/.test(input.trim())) input = sheetDate(input.trim());
+      const problem = cellProblem(rule, input, today);
+      if (problem) return { error: `${keyLabelOf(key)}: ${problem}` };
+      // A dropdown keeps the list's own spelling.
+      if ((rule?.type === "choice" || rule?.type === "person") && input.trim()) input = rule.options?.find((o) => o.trim().toUpperCase() === input.trim().toUpperCase()) ?? input;
+    }
     if (v.role === "staff") {
       if (row <= headerIdx + 1) return { error: "Only the owner can change the header and the rows above it." };
       const hidden = ownerOnlyKeys(keys, settings.ownerOnly);
@@ -103,15 +132,212 @@ export async function saveSheetCell(sheetId: string, gid: string, row: number, c
       return { error: `Someone changed this cell to “${now || "empty"}” just now. Your change wasn't saved; open the page again to see it.` };
     }
     if (input === (formula.startsWith("=") ? formula : now)) return { message: "No change." };
-    await writeCells(source.spreadsheetId, [{ range: cell, value: input }]);
+    const writes = [{ range: cell, value: input }];
+    const at = new Date().toISOString();
+    const events: HistoryEvent[] = [{ at, by: whoIs(v), tab: tab.name.trim(), row, col: key, from: now, to: input }];
+    // Moving to a step in another department starts its clock: STEP DATE becomes today.
+    const dateC = keys.indexOf(STEP_DATE_COL);
+    let extra = "";
+    if (key === STEP_COL && dateC >= 0 && row > headerIdx + 1) {
+      const deps = departmentsOf(db);
+      const before = departmentOf(deps, now);
+      const after = departmentOf(deps, input);
+      if (after && before?.id !== after.id) {
+        const d = sheetDate(today);
+        writes.push({ range: `${a1Tab(tab.name)}!${a1Col(dateC)}${row}`, value: d });
+        events.push({ at, by: whoIs(v), tab: tab.name.trim(), row, col: STEP_DATE_COL, from: cells[dateC] ?? "", to: d });
+        extra = `, step date set to today (${after.name}: ${after.days} days)`;
+      }
+    }
+    await writeCells(source.spreadsheetId, writes);
+    await addHistory(sheetId, rowSku(keys, cells), events).catch(() => undefined);
     if (v.role === "staff") {
       await updateDb((db) => logActivity(db, { by: v.me.name, role: "staff", text: `changed ${key.toLowerCase()} in row ${row} of ${source.label} · ${tab.name.trim()} to “${text.slice(0, 60)}”` }));
+    }
+    changed();
+    return { message: `Saved ${a1Col(col)}${row}${extra}.` };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+const keyLabelOf = (key: string) => key.charAt(0) + key.slice(1).toLowerCase();
+
+/** An SKU's history, newest first: the owner, or staff with that sheet. */
+export async function getSkuHistory(sheetId: string, sku: string): Promise<{ events?: HistoryEvent[]; error?: string }> {
+  const v = await viewer();
+  if (!v) return { error: "Please sign in again." };
+  if (v.role === "staff" && !v.me.sheets?.[sheetId]) return { error: "You don't have access to this sheet." };
+  try {
+    return { events: await getHistory(sheetId, String(sku).slice(0, 80)) };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+/** Set what a column holds (owner): type, dropdown choices, required. Applies to every tab of the sheet. */
+export async function setColumnRule(sheetId: string, key: string, rule: ColumnRule): Promise<Result> {
+  const v = await viewer();
+  if (v?.role !== "owner") return { error: "Only the owner can set what a column holds." };
+  const type = ["text", "number", "date", "choice", "person"].includes(String(rule.type)) ? rule.type : "text";
+  const options = Array.isArray(rule.options) ? [...new Set(rule.options.map((o) => String(o).trim().slice(0, 60)).filter(Boolean))].slice(0, 200) : undefined;
+  await updateDb((db) => {
+    db.sheetSettings ??= {};
+    const s = (db.sheetSettings[sheetId] ??= {});
+    s.columns ??= {};
+    s.columns[key.slice(0, 120)] = { type, ...(options?.length ? { options } : {}), required: !!rule.required };
+  });
+  revalidatePath("/", "layout");
+  return { message: `${keyLabelOf(key)} saved.` };
+}
+
+/** Make every listed column required, or none of them (owner). */
+export async function setAllRequired(sheetId: string, keys: string[], required: boolean): Promise<Result> {
+  const v = await viewer();
+  if (v?.role !== "owner") return { error: "Only the owner can choose required columns." };
+  const list = (Array.isArray(keys) ? keys : []).filter((k) => typeof k === "string" && k && !k.startsWith("COLUMN ")).slice(0, 300);
+  await updateDb((db) => {
+    db.sheetSettings ??= {};
+    const s = (db.sheetSettings[sheetId] ??= {});
+    s.columns ??= {};
+    for (const k of list) s.columns[k] = { ...s.columns[k], required };
+  });
+  revalidatePath("/", "layout");
+  return { message: required ? `All ${list.length} columns are now required.` : "No column is required now." };
+}
+
+/**
+ * Add STEP, ASSIGNED TO and STEP DATE right after the SKU column (owner), in this tab or
+ * in every tab of the sheet that doesn't have them yet.
+ */
+export async function addTrackingColumns(sheetId: string, gid: string, everyTab: boolean): Promise<Result> {
+  const ctx = await ownerContext(sheetId, gid);
+  if ("error" in ctx) return ctx;
+  const tabs = everyTab ? ctx.source.tabs : [ctx.tab];
+  const done: string[] = [];
+  try {
+    for (const tab of tabs) {
+      const top = (await readRange(ctx.source.spreadsheetId, `${a1Tab(tab.name)}!A1:ZZ40`)).map((r) => r.map(cleanCell));
+      const chosen = ctx.settings.headerRows?.[tab.gid];
+      const headerIdx = chosen ? chosen - 1 : detectHeaderRow(top);
+      const keys = columnKeys(top[headerIdx] ?? [], Math.max(0, ...top.map((r) => r.length)));
+      if (keys.includes(STEP_COL)) continue;
+      let after = keys.indexOf("SKU");
+      if (after < 0) after = keys.findIndex((k) => k.includes("SKU"));
+      if (after < 0) after = keys.indexOf("DYE NO");
+      const at = after + 1;
+      await changeLayout(ctx.source.spreadsheetId, { insert: "COLUMNS", tabId: Number(tab.gid), at, count: 3 });
+      await writeRanges(ctx.source.spreadsheetId, [{ range: `${a1Tab(tab.name)}!${a1Col(at)}${headerIdx + 1}:${a1Col(at + 2)}${headerIdx + 1}`, values: [[STEP_COL, ASSIGNED_COL, STEP_DATE_COL]] }]);
+      done.push(tab.name.trim());
     }
   } catch (e) {
     return fail(e);
   }
   changed();
-  return { message: `Saved ${a1Col(col)}${row}.` };
+  revalidatePath("/", "layout");
+  return { message: done.length ? `Added STEP, ASSIGNED TO and STEP DATE to ${done.join(", ")}.` : "Every tab already has them." };
+}
+
+/** Columns whose cells hold a name and a date together, like "RAMPAL 10/12/2026". */
+function splittable(rows: string[][], headerIdx: number, keys: string[]) {
+  const today = todayIso();
+  return keys
+    .map((key, c) => {
+      let both = 0;
+      const examples: string[] = [];
+      for (const r of rows.slice(headerIdx + 1)) {
+        const v = r[c] ?? "";
+        const p = splitNameDate(v, today);
+        if (p.name && p.date) {
+          both++;
+          if (examples.length < 2) examples.push(v);
+        }
+      }
+      return { key, c, both, examples };
+    })
+    .filter((x) => x.both >= 3 && !x.key.endsWith(" BY") && !x.key.endsWith(" DATE") && !parseDate(x.key, today));
+}
+
+/** What splitting would do on this tab (owner): the columns found and how many cells move. */
+export async function previewSplit(sheetId: string, gid: string): Promise<{ error?: string; columns?: { key: string; cells: number; examples: string[] }[] }> {
+  const ctx = await ownerContext(sheetId, gid);
+  if ("error" in ctx) return ctx;
+  try {
+    const rows = (await readRange(ctx.source.spreadsheetId, `${a1Tab(ctx.tab.name)}!A1:ZZ`)).map((r) => r.map(cleanCell));
+    const chosen = ctx.settings.headerRows?.[gid];
+    const headerIdx = chosen ? chosen - 1 : detectHeaderRow(rows);
+    const keys = columnKeys(rows[headerIdx] ?? [], Math.max(0, ...rows.map((r) => r.length)));
+    return { columns: splittable(rows, headerIdx, keys).map((x) => ({ key: x.key, cells: x.both, examples: x.examples })) };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+/**
+ * Split step cells into two columns (owner): "CASTING" holding "RAMPAL 10/12/2026"
+ * becomes "CASTING BY" (RAMPAL) and a new "CASTING DATE" right after it (10-Dec-2026).
+ * Cells with only a name stay in BY; cells with only a date move to DATE.
+ */
+export async function runSplit(sheetId: string, gid: string): Promise<Result> {
+  const ctx = await ownerContext(sheetId, gid);
+  if ("error" in ctx) return ctx;
+  const today = todayIso();
+  let moved = 0;
+  let found: string[] = [];
+  try {
+    const rows = (await readRange(ctx.source.spreadsheetId, `${a1Tab(ctx.tab.name)}!A1:ZZ`)).map((r) => r.map(cleanCell));
+    const chosen = ctx.settings.headerRows?.[gid];
+    const headerIdx = chosen ? chosen - 1 : detectHeaderRow(rows);
+    const keys = columnKeys(rows[headerIdx] ?? [], Math.max(0, ...rows.map((r) => r.length)));
+    const cols = splittable(rows, headerIdx, keys).sort((a, b) => a.c - b.c);
+    if (!cols.length) return { message: "No column here holds names and dates together." };
+    found = cols.map((x) => x.key);
+    // Insert from the right so the earlier positions don't move.
+    const inserts = cols.map((x) => ({ insert: "COLUMNS" as const, tabId: Number(gid), at: x.c + 1 })).reverse();
+    await changeLayout(ctx.source.spreadsheetId, inserts[0], inserts.slice(1));
+    const header = rows[headerIdx] ?? [];
+    const first = headerIdx + 2;
+    const last = rows.length;
+    const blocks: { range: string; values: string[][] }[] = [];
+    const names = new Map<string, string[]>();
+    cols.forEach((x, k) => {
+      const byCol = x.c + k;
+      const title = cleanCell(header[x.c]) || x.key;
+      const by: string[][] = [];
+      const date: string[][] = [];
+      const seen = new Set<string>();
+      for (let r = headerIdx + 1; r < last; r++) {
+        const p = splitNameDate(rows[r]?.[x.c] ?? "", today);
+        if (p.date) moved++;
+        by.push([p.name]);
+        date.push([p.date ? sheetDate(p.date) : ""]);
+        if (p.name) seen.add(p.name);
+      }
+      names.set(`${title.toUpperCase()} BY`, [...seen].slice(0, 100));
+      blocks.push({ range: `${a1Tab(ctx.tab.name)}!${a1Col(byCol)}${headerIdx + 1}:${a1Col(byCol + 1)}${headerIdx + 1}`, values: [[`${title} BY`, `${title} DATE`]] });
+      if (last >= first) {
+        blocks.push({ range: `${a1Tab(ctx.tab.name)}!${a1Col(byCol)}${first}:${a1Col(byCol)}${last}`, values: by });
+        blocks.push({ range: `${a1Tab(ctx.tab.name)}!${a1Col(byCol + 1)}${first}:${a1Col(byCol + 1)}${last}`, values: date });
+      }
+    });
+    await writeRanges(ctx.source.spreadsheetId, blocks);
+    // BY columns become name dropdowns (with the names already used), DATE columns dates.
+    await updateDb((db) => {
+      db.sheetSettings ??= {};
+      const s = (db.sheetSettings[sheetId] ??= {});
+      s.columns ??= {};
+      for (const [byKey, list] of names) {
+        s.columns[byKey] = { type: "person", options: list, required: s.columns[byKey]?.required };
+        const dateKey = byKey.replace(/ BY$/, " DATE");
+        s.columns[dateKey] = { type: "date", required: s.columns[dateKey]?.required };
+      }
+    });
+  } catch (e) {
+    return fail(e);
+  }
+  changed();
+  revalidatePath("/", "layout");
+  return { message: `Split ${found.length} columns (${found.map((k) => k.toLowerCase()).join(", ")}); ${moved} dates moved to their own columns.` };
 }
 
 /** Add an empty row so it becomes row `at` (1 = first row). */

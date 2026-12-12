@@ -52,5 +52,5 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!api/photo-sync|_next/static|_next/image|favicon.ico|icon.svg).*)"],
+  matcher: ["/((?!api/photo-sync|api/alerts|_next/static|_next/image|favicon.ico|icon.svg).*)"],
 };

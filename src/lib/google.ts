@@ -140,13 +140,24 @@ export async function readRanges(spreadsheetId: string, ranges: string[], render
  */
 export async function changeLayout(
   spreadsheetId: string,
-  change: { insert: "ROWS" | "COLUMNS"; tabId: number; at: number } | { remove: "ROWS" | "COLUMNS"; tabId: number; at: number },
+  change: { insert: "ROWS" | "COLUMNS"; tabId: number; at: number; count?: number } | { remove: "ROWS" | "COLUMNS"; tabId: number; at: number },
+  more: { insert: "COLUMNS"; tabId: number; at: number }[] = [],
 ) {
-  const request =
-    "insert" in change
-      ? { insertDimension: { range: { sheetId: change.tabId, dimension: change.insert, startIndex: change.at, endIndex: change.at + 1 }, inheritFromBefore: change.at > 0 } }
-      : { deleteDimension: { range: { sheetId: change.tabId, dimension: change.remove, startIndex: change.at, endIndex: change.at + 1 } } };
-  await sheetsApi(`${encodeURIComponent(spreadsheetId)}:batchUpdate`, { method: "POST", body: JSON.stringify({ requests: [request] }) });
+  const one = (c: typeof change) =>
+    "insert" in c
+      ? { insertDimension: { range: { sheetId: c.tabId, dimension: c.insert, startIndex: c.at, endIndex: c.at + (c.count ?? 1) }, inheritFromBefore: c.at > 0 } }
+      : { deleteDimension: { range: { sheetId: c.tabId, dimension: c.remove, startIndex: c.at, endIndex: c.at + 1 } } };
+  // Several column inserts go in one request, applied in order.
+  await sheetsApi(`${encodeURIComponent(spreadsheetId)}:batchUpdate`, { method: "POST", body: JSON.stringify({ requests: [change, ...more].map(one) }) });
+}
+
+/** Write blocks of cells (each range a rectangle, values row by row), as if typed. */
+export async function writeRanges(spreadsheetId: string, blocks: { range: string; values: string[][] }[]) {
+  if (!blocks.length) return;
+  await sheetsApi(`${encodeURIComponent(spreadsheetId)}/values:batchUpdate`, {
+    method: "POST",
+    body: JSON.stringify({ valueInputOption: "USER_ENTERED", data: blocks.map((b) => ({ range: b.range, majorDimension: "ROWS", values: b.values })) }),
+  });
 }
 
 /**

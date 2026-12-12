@@ -1,9 +1,11 @@
 import "server-only";
 import { a1Tab, canWriteSheets, readRange } from "./google";
 import { fetchTabRows } from "./sheets/fetch";
+import { todayIso } from "./format";
 import { cleanCell, columnKeys, detectHeaderRow, keyLabel, ownerOnlyKeys } from "./sheet-grid";
+import { allSteps, ASSIGNED_COL, DEFAULT_DEPARTMENTS, norm, rowTiming, STEP_COL, STEP_DATE_COL, type RowTiming } from "./tracking";
 import type { Viewer } from "./viewer";
-import type { DB, SheetTab, Source } from "./types";
+import type { ColumnRule, DB, SheetTab, Source } from "./types";
 
 /**
  * What a sheet page shows: one tab of a linked Google Sheet, as the person may see it.
@@ -38,7 +40,53 @@ export type GridData = {
   /** Read from Google just now, and edits are saved to Google. */
   live: boolean;
   warning?: string;
+  /** What each shown column holds (by sheet column), with the choices for dropdowns. */
+  rules: Record<number, ColumnRule>;
+  /** The column that names the SKU on each row (for its history), or -1. */
+  skuCol: number;
+  /** Rows (by sheet row) that are due today or late in their department. */
+  timing: Record<number, RowTiming>;
+  /** The tab has STEP and STEP DATE columns. */
+  tracking: boolean;
+  today: string;
 };
+
+export const departmentsOf = (db: DB) => db.departments?.length ? db.departments : DEFAULT_DEPARTMENTS;
+
+/** Names for ASSIGNED TO and other person columns: active staff and each department's person. */
+export const personNames = (db: DB) =>
+  [...new Set([...db.staff.filter((s) => s.active).map((s) => s.name), ...departmentsOf(db).map((d) => d.person)].map((n) => n.trim()).filter(Boolean))].sort();
+
+/**
+ * Every column's rule, by name: the owner's choices, with sensible ones for the tracking
+ * columns (STEP a dropdown of steps, ASSIGNED TO a dropdown of names, STEP DATE a date).
+ */
+export function columnRules(db: DB, sheetId: string, keys: string[]): Record<string, ColumnRule> {
+  const saved = db.sheetSettings?.[sheetId]?.columns ?? {};
+  const names = personNames(db);
+  const out: Record<string, ColumnRule> = {};
+  for (const key of new Set(keys)) {
+    const own = saved[key];
+    let rule: ColumnRule | undefined = own;
+    if (key === STEP_COL) rule = { type: "choice", options: allSteps(departmentsOf(db)), required: true, ...own };
+    else if (key === ASSIGNED_COL) rule = { type: "person", required: true, ...own };
+    else if (key === STEP_DATE_COL) rule = { type: "date", required: true, ...own };
+    // A person column offers its own names (e.g. found when splitting cells) and everyone in the app.
+    if (rule?.type === "person") rule = { ...rule, options: [...new Set([...(rule.options ?? []), ...names])] };
+    if (rule) out[key] = rule;
+  }
+  return out;
+}
+
+/** The column naming each row's SKU: "SKU" if there is one, else the fullest column with SKU in its name, else DYE NO. */
+export function skuColumn(keys: string[], rows: string[][], from: number) {
+  const filled = (c: number) => rows.slice(from).filter((r) => (r[c] ?? "").trim()).length;
+  const exact = keys.indexOf("SKU");
+  if (exact >= 0) return exact;
+  const withSku = keys.map((k, c) => [k, c] as const).filter(([k]) => k.includes("SKU"));
+  if (withSku.length) return withSku.sort((a, b) => filled(b[1]) - filled(a[1]))[0][1];
+  return keys.indexOf("DYE NO");
+}
 
 export function settingsFor(db: DB, sourceId: string) {
   return db.sheetSettings?.[sourceId] ?? {};
@@ -97,6 +145,24 @@ export async function loadGrid(db: DB, source: Source, tab: SheetTab, v: Viewer)
     }
   }
 
+  const ruleByKey = columnRules(db, source.id, keys);
+  const rules: Record<number, ColumnRule> = {};
+  cols.forEach((c) => {
+    if (ruleByKey[keys[c]]) rules[c] = ruleByKey[keys[c]];
+  });
+  const today = todayIso();
+  const stepC = keys.indexOf(STEP_COL);
+  const dateC = keys.indexOf(STEP_DATE_COL);
+  const timing: Record<number, RowTiming> = {};
+  if (stepC >= 0 && dateC >= 0) {
+    const deps = departmentsOf(db);
+    rows.forEach((r, i) => {
+      if (i <= headerIdx || !norm(r[stepC] ?? "")) return;
+      const t = rowTiming(deps, r[stepC] ?? "", r[dateC] ?? "", today);
+      if (t && t.state !== "ok") timing[i + 1] = t;
+    });
+  }
+
   return {
     ok: true,
     grid: {
@@ -113,6 +179,11 @@ export async function loadGrid(db: DB, source: Source, tab: SheetTab, v: Viewer)
       ownerOnly: owner ? [...ownerOnly] : [],
       live,
       warning,
+      rules,
+      skuCol: skuColumn(keys, rows, headerIdx + 1),
+      timing,
+      tracking: stepC >= 0 && dateC >= 0,
+      today,
     },
   };
 }

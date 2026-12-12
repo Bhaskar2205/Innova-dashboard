@@ -2,17 +2,36 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition, type KeyboardEvent } from "react";
 import { colLetter } from "@/lib/sheet-grid";
-import { deleteSheetColumn, deleteSheetRow, insertSheetColumn, insertSheetRow, saveSheetCell, setSheetHeaderRow, setSheetOwnerOnly } from "@/app/sheet-actions";
+import { cellProblem, parseDate, sheetDate, STEP_COL, type RowTiming } from "@/lib/tracking";
+import type { ColumnRule, HistoryEvent } from "@/lib/types";
+import {
+  addTrackingColumns,
+  deleteSheetColumn,
+  deleteSheetRow,
+  getSkuHistory,
+  insertSheetColumn,
+  insertSheetRow,
+  previewSplit,
+  runSplit,
+  saveSheetCell,
+  setAllRequired,
+  setColumnRule,
+  setSheetHeaderRow,
+  setSheetOwnerOnly,
+} from "@/app/sheet-actions";
 
 /**
  * One tab of a sheet, laid out like Google Sheets: column letters, row numbers, the rows
  * up to the header kept at the top while scrolling. Only the rows in view are drawn, so
  * tabs with thousands of rows stay quick.
  *
- * Click a cell to select it; double-click, Enter or start typing to change it (a value or
- * a formula). Enter saves and moves down, Tab saves and moves right, Esc cancels. Arrow
- * keys move. Clicking a row number gives row tools (owner and Whole table access);
- * clicking a column letter gives column tools (owner only).
+ * Click a cell to select it; double-click, Enter or start typing to change it. Date
+ * columns open a calendar and dropdown columns a list, so each cell holds one value.
+ * Enter saves and moves down, Tab saves and moves right, Esc cancels.
+ *
+ * Orange cells are required but empty, red text doesn't fit its column, and a red or
+ * amber row number is an SKU past its department's limit or on its last day. Selecting
+ * a row offers its SKU's history.
  */
 
 export type SheetGridProps = {
@@ -26,17 +45,29 @@ export type SheetGridProps = {
   headerFound: "auto" | "chosen";
   formulas: Record<string, string>;
   editable: number[];
-  /** May add and delete rows and choose the header row. */
   rowTools: boolean;
   ownerOnly: string[];
   owner: boolean;
   live: boolean;
+  rules: Record<number, ColumnRule>;
+  skuCol: number;
+  timing: Record<number, RowTiming>;
+  tracking: boolean;
+  today: string;
 };
 
 const ROW_H = 30;
 const COL_W = 136;
 const NUM_W = 54;
 const OVERSCAN = 12;
+const TYPES: { value: NonNullable<ColumnRule["type"]>; label: string }[] = [
+  { value: "text", label: "Text" },
+  { value: "number", label: "Number" },
+  { value: "date", label: "Date (calendar)" },
+  { value: "choice", label: "Dropdown" },
+  { value: "person", label: "Person (names)" },
+];
+const EMPTY_REQUIRED = "This column must be filled.";
 
 type Res = { error?: string; message?: string } | void;
 
@@ -55,6 +86,8 @@ export function SheetGrid(p: SheetGridProps) {
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [q, setQ] = useState("");
   const [onlyData, setOnlyData] = useState(false);
+  const [onlyFlagged, setOnlyFlagged] = useState(false);
+  const [history, setHistory] = useState<{ sku: string; events: HistoryEvent[] | null } | null>(null);
   const [, start] = useTransition();
   const [saving, setSaving] = useState(0);
   const scroller = useRef<HTMLDivElement>(null);
@@ -65,19 +98,67 @@ export function SheetGrid(p: SheetGridProps) {
   const hidden = useMemo(() => new Set(p.ownerOnly), [p.ownerOnly]);
   const headerIdx = Math.max(0, p.rowNums.indexOf(p.headerRow));
   const frozen = useMemo(() => p.rows.slice(0, headerIdx + 1).map((_, i) => i), [p.rows, headerIdx]);
+  const stepCol = p.keys.indexOf(STEP_COL);
 
-  // Body rows (below the header), after the search and "only rows with data".
+  const cellKey = (idx: number, col: number) => `${p.rowNums[idx]}:${col}`;
+  const valueOf = (idx: number, col: number) => edits[cellKey(idx, col)] ?? p.rows[idx]?.[col] ?? "";
+  const formulaOf = (idx: number, col: number) => p.formulas[cellKey(idx, col)];
+  const canEdit = (idx: number, col: number) => p.live && editableCols.has(col) && (p.owner || idx > headerIdx);
+  /**
+   * A data row, whose required cells must be filled: it names an SKU, or has at least two
+   * typed entries (not counting the first column, often a serial number, formula results,
+   * or 0 and - placeholders). Empty template rows stay unflagged.
+   */
+  const isDataRow = useCallback(
+    (idx: number) => {
+      const row = p.rows[idx] ?? [];
+      if (p.skuCol >= 0 && (row[p.skuCol] ?? "").trim()) return true;
+      let typed = 0;
+      for (const c of p.cols.slice(1)) {
+        const v = (row[c] ?? "").trim();
+        if (v && v !== "0" && v !== "-" && !p.formulas[`${p.rowNums[idx]}:${c}`] && ++typed >= 2) return true;
+      }
+      return false;
+    },
+    [p.rows, p.rowNums, p.skuCol, p.cols, p.formulas],
+  );
+  const problemOf = (idx: number, col: number) => (idx > headerIdx && isDataRow(idx) && !formulaOf(idx, col) ? cellProblem(p.rules[col], valueOf(idx, col), p.today) : null);
+
+  // Counts for the bar above the grid.
+  const counts = useMemo(() => {
+    let late = 0;
+    let due = 0;
+    let empty = 0;
+    let wrong = 0;
+    for (let i = headerIdx + 1; i < p.rows.length; i++) {
+      const t = p.timing[p.rowNums[i]];
+      if (t?.state === "late") late++;
+      if (t?.state === "due") due++;
+      if (!isDataRow(i)) continue;
+      for (const c of p.cols) {
+        const rule = p.rules[c];
+        if (!rule || p.formulas[`${p.rowNums[i]}:${c}`]) continue;
+        const prob = cellProblem(rule, p.rows[i][c] ?? "", p.today);
+        if (prob === EMPTY_REQUIRED) empty++;
+        else if (prob) wrong++;
+      }
+    }
+    return { late, due, empty, wrong };
+  }, [p.rows, p.rowNums, p.cols, p.rules, p.timing, p.formulas, p.today, headerIdx, isDataRow]);
+
+  // Body rows (below the header), after the search and filters.
   const body = useMemo(() => {
     const needle = q.trim().toLowerCase();
     const out: number[] = [];
     for (let i = headerIdx + 1; i < p.rows.length; i++) {
       const vals = p.cols.map((c) => p.rows[i][c] ?? "");
       if (onlyData && !vals.some(Boolean)) continue;
+      if (onlyFlagged && !p.timing[p.rowNums[i]]) continue;
       if (needle && !vals.join(" ").toLowerCase().includes(needle)) continue;
       out.push(i);
     }
     return out;
-  }, [p.rows, p.cols, q, onlyData, headerIdx]);
+  }, [p.rows, p.cols, p.rowNums, p.timing, q, onlyData, onlyFlagged, headerIdx]);
 
   useEffect(() => {
     const el = scroller.current;
@@ -91,11 +172,6 @@ export function SheetGrid(p: SheetGridProps) {
   // Body row i sits at headH + i × ROW_H; the frozen rows cover the top of the view.
   const first = Math.max(0, Math.floor(scrollTop / ROW_H) - OVERSCAN);
   const last = Math.min(body.length, Math.ceil((scrollTop + viewH - headH) / ROW_H) + OVERSCAN);
-
-  const cellKey = (idx: number, col: number) => `${p.rowNums[idx]}:${col}`;
-  const valueOf = (idx: number, col: number) => edits[cellKey(idx, col)] ?? p.rows[idx]?.[col] ?? "";
-  const formulaOf = (idx: number, col: number) => p.formulas[cellKey(idx, col)];
-  const canEdit = (idx: number, col: number) => p.live && editableCols.has(col) && (p.owner || idx > headerIdx);
 
   const run = useCallback(
     (work: () => Promise<Res>, onError?: () => void) => {
@@ -122,8 +198,18 @@ export function SheetGrid(p: SheetGridProps) {
     const key = cellKey(idx, col);
     const was = valueOf(idx, col);
     const formula = formulaOf(idx, col);
-    if (text === (formula ?? was)) return;
-    setEdits((e) => ({ ...e, [key]: text }));
+    const rule = p.rules[col];
+    // A date from the calendar shows as the sheet will show it.
+    const shown = rule?.type === "date" && /^\d{4}-\d{2}-\d{2}$/.test(text) ? sheetDate(text) : text;
+    if (shown === (formula ?? was)) return;
+    if (idx > headerIdx) {
+      const problem = cellProblem(rule, shown, p.today);
+      if (problem) {
+        setStatus({ ok: false, text: problem });
+        return;
+      }
+    }
+    setEdits((e) => ({ ...e, [key]: shown }));
     run(
       () => saveSheetCell(p.sheetId, p.gid, p.rowNums[idx], col, text, was),
       () =>
@@ -138,6 +224,8 @@ export function SheetGrid(p: SheetGridProps) {
   /** Selection lives in body coordinates: i = position in the body list, c = position in p.cols. */
   const selIdx = sel ? body[sel.i] : undefined;
   const selCol = sel ? p.cols[sel.c] : undefined;
+  const selSku = selIdx !== undefined && p.skuCol >= 0 ? (p.rows[selIdx]?.[p.skuCol] ?? "").trim() : "";
+  const selTiming = selIdx !== undefined ? p.timing[p.rowNums[selIdx]] : undefined;
 
   function move(di: number, dc: number) {
     if (!sel) return;
@@ -152,12 +240,23 @@ export function SheetGrid(p: SheetGridProps) {
     }
   }
 
+  /** What the editor starts with: the formula, the date as YYYY-MM-DD for the calendar, or the value. */
+  function initialDraft(idx: number, col: number) {
+    const formula = formulaOf(idx, col);
+    if (formula) return formula;
+    const v = valueOf(idx, col);
+    if (p.rules[col]?.type === "date") return parseDate(v, p.today) ?? "";
+    return v;
+  }
+
   function startEdit(initial?: string) {
     if (selIdx === undefined || selCol === undefined || !canEdit(selIdx, selCol)) {
       if (selIdx !== undefined && selCol !== undefined && p.live) setStatus({ ok: false, text: "You can't change this column." });
       return;
     }
-    setDraft(initial ?? formulaOf(selIdx, selCol) ?? valueOf(selIdx, selCol));
+    const type = p.rules[selCol]?.type;
+    // Dropdowns and dates open their picker rather than taking typed letters.
+    setDraft(initial !== undefined && type !== "date" && type !== "choice" && type !== "person" ? initial : initialDraft(selIdx, selCol));
   }
 
   function onKey(e: KeyboardEvent<HTMLDivElement>) {
@@ -173,29 +272,110 @@ export function SheetGrid(p: SheetGridProps) {
     e.preventDefault();
   }
 
-  function finish(save: boolean, then?: [number, number]) {
+  function finish(save: boolean, then?: [number, number], value?: string) {
     if (!editing.current) return;
     editing.current = false;
-    if (save && draft !== null && selIdx !== undefined && selCol !== undefined) commit(selIdx, selCol, draft);
+    const text = value ?? draft;
+    if (save && text !== null && selIdx !== undefined && selCol !== undefined) commit(selIdx, selCol, text);
     setDraft(null);
     if (then) move(then[0], then[1]);
     scroller.current?.focus();
   }
 
-  // Owner tools for a column or a row.
+  function openHistory(sku: string) {
+    setHistory({ sku, events: null });
+    getSkuHistory(p.sheetId, sku).then(
+      (r) => {
+        if (r.error) {
+          setStatus({ ok: false, text: r.error });
+          setHistory(null);
+        } else setHistory({ sku, events: r.events ?? [] });
+      },
+      (e) => setStatus({ ok: false, text: String(e) }),
+    );
+  }
+
+  function editRule(col: number) {
+    const key = p.keys[col];
+    const rule = p.rules[col] ?? {};
+    const current = Math.max(1, TYPES.findIndex((t) => t.value === (rule.type ?? "text")) + 1);
+    const typeText = window.prompt(`What does ${key.toLowerCase()} hold? Type a number:\n${TYPES.map((t, n) => `${n + 1} = ${t.label}`).join("\n")}`, String(current));
+    if (typeText === null) return;
+    const type = TYPES[Number(typeText) - 1]?.value;
+    if (!type) return setStatus({ ok: false, text: "Type a number from the list." });
+    let options = rule.options;
+    if (type === "choice") {
+      const list = window.prompt("The choices, separated by commas", (rule.options ?? []).join(", "));
+      if (list === null) return;
+      options = list.split(",").map((x) => x.trim()).filter(Boolean);
+    }
+    run(() => setColumnRule(p.sheetId, key, { type, options: type === "choice" ? options : undefined, required: !!rule.required }));
+  }
+
+  function split() {
+    run(async () => {
+      const r = await previewSplit(p.sheetId, p.gid);
+      if (r.error) return { error: r.error };
+      if (!r.columns?.length) return { message: "No column on this tab holds names and dates together." };
+      const lines = r.columns.map((c) => `• ${c.key.toLowerCase()}: ${c.cells} cells, e.g. “${c.examples[0] ?? ""}”`).join("\n");
+      if (!window.confirm(`These columns hold a name and a date together:\n${lines}\n\nEach becomes a BY column (the name) with a new DATE column right after it (the date), in the Google Sheet. Go ahead?`)) {
+        return { message: "Nothing changed." };
+      }
+      return runSplit(p.sheetId, p.gid);
+    });
+  }
+
+  // Owner tools for a column, and row tools.
   const toolCol = tool?.kind === "col" ? p.cols[tool.c] : undefined;
   const toolIdx = tool?.kind === "row" ? tool.idx : undefined;
-
   const td = "border-b border-r border-line px-2 text-[13px] leading-[30px] whitespace-nowrap overflow-hidden text-ellipsis";
+  const sheetKeys = p.cols.map((c) => p.keys[c]);
 
   return (
     <div>
+      {p.owner && p.live && (
+        <div className="mb-2 flex flex-wrap items-center gap-2 text-[13px]">
+          {!p.tracking && (
+            <>
+              <span className="text-ink-2">This tab has no STEP, ASSIGNED TO and STEP DATE columns yet:</span>
+              <button type="button" className="btn btn-sm" onClick={() => run(() => addTrackingColumns(p.sheetId, p.gid, false))}>
+                Add to this tab
+              </button>
+              <button type="button" className="btn btn-sm" onClick={() => run(() => addTrackingColumns(p.sheetId, p.gid, true))}>
+                Add to every tab
+              </button>
+            </>
+          )}
+          <button type="button" className="btn btn-sm btn-ghost" onClick={split}>
+            Split names and dates…
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost"
+            onClick={() => window.confirm("Make every column on this tab required? Empty cells in SKU rows will show orange.") && run(() => setAllRequired(p.sheetId, sheetKeys, true))}
+          >
+            Require every column
+          </button>
+        </div>
+      )}
+
       <div className="mb-2 flex flex-wrap items-center gap-2">
-        <input className="input max-w-[260px] py-1.5 text-[13px]" placeholder="Search this tab" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search this tab" />
+        <input className="input max-w-[220px] py-1.5 text-[13px]" placeholder="Search this tab" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search this tab" />
         <label className="flex items-center gap-1.5 text-[13px] text-ink-2">
           <input type="checkbox" checked={onlyData} onChange={(e) => setOnlyData(e.target.checked)} /> Only rows with data
         </label>
-        <span className="text-[12.5px] text-ink-3">{body.length.toLocaleString("en-IN")} rows</span>
+        {(counts.late > 0 || counts.due > 0) && (
+          <label className="flex items-center gap-1.5 text-[13px] text-ink-2">
+            <input type="checkbox" checked={onlyFlagged} onChange={(e) => setOnlyFlagged(e.target.checked)} /> Only late or last day
+          </label>
+        )}
+        <span className="flex flex-wrap gap-1.5 text-[12px]">
+          <span className="text-ink-3">{body.length.toLocaleString("en-IN")} rows</span>
+          {counts.late > 0 && <span className="rounded-full bg-[rgba(208,59,59,0.12)] px-2 text-critical-ink">{counts.late} late</span>}
+          {counts.due > 0 && <span className="rounded-full bg-[rgba(216,174,99,0.22)] px-2 text-[#7a5a1c]">{counts.due} on last day</span>}
+          {counts.empty > 0 && <span className="rounded-full bg-[rgba(240,153,60,0.16)] px-2 text-[#8a4b0f]">{counts.empty} empty required cells</span>}
+          {counts.wrong > 0 && <span className="rounded-full bg-[rgba(208,59,59,0.08)] px-2 text-critical-ink">{counts.wrong} don&apos;t fit their column</span>}
+        </span>
         <span className="ml-auto text-[12.5px]" role="status">
           {saving > 0 ? (
             <span className="text-ink-2">Saving…</span>
@@ -207,13 +387,81 @@ export function SheetGrid(p: SheetGridProps) {
         </span>
       </div>
 
+      {/* Always present, so selecting a cell never moves the grid (a moving grid breaks double-clicks). */}
+      {p.skuCol >= 0 && (
+        <div className="mb-2 flex min-h-[30px] flex-wrap items-center gap-2 text-[13px]">
+          {selSku ? (
+            <>
+              <span className="text-ink-2">
+                Row {selIdx !== undefined ? p.rowNums[selIdx] : ""} · <b className="text-ink">{selSku}</b>
+                {selTiming && (
+                  <span className={selTiming.state === "late" ? "text-critical-ink" : "text-[#7a5a1c]"}>
+                    {" "}
+                    · {selTiming.department}: day {selTiming.days} of {selTiming.limit}
+                    {selTiming.state === "late" ? " (late)" : " (last day)"}
+                  </span>
+                )}
+              </span>
+              <button type="button" className="btn btn-sm" onClick={() => openHistory(selSku)}>
+                History of {selSku}
+              </button>
+            </>
+          ) : (
+            <span className="text-ink-3">Click any cell in a row to see that SKU&apos;s history.</span>
+          )}
+        </div>
+      )}
+
+      {history && (
+        <div className="mb-2 rounded-xl border border-border bg-surface px-4 py-3 text-[13px]">
+          <div className="mb-2 flex items-center gap-2">
+            <b>History of {history.sku}</b>
+            <span className="text-ink-3">changes made in this app, newest first</span>
+            <button type="button" className="ml-auto text-[12.5px] text-ink-2 underline" onClick={() => setHistory(null)}>
+              Close
+            </button>
+          </div>
+          {history.events === null ? (
+            <p className="text-ink-3">Loading…</p>
+          ) : history.events.length === 0 ? (
+            <p className="text-ink-3">No changes recorded yet. Changes made here from now on will show, with who made them.</p>
+          ) : (
+            <ul className="max-h-60 space-y-1 overflow-y-auto">
+              {history.events.map((e, n) => (
+                <li key={n} className="flex flex-wrap gap-x-2">
+                  <span className="tnum text-ink-3">{new Date(e.at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</span>
+                  <b>{e.by}</b>
+                  <span>
+                    {e.col.toLowerCase()}: {e.from || "empty"} → <b>{e.to || "empty"}</b>
+                  </span>
+                  <span className="text-ink-3">
+                    ({e.tab}, row {e.row})
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+
       {(p.owner || p.rowTools) && tool && (
         <div className="mb-2 flex flex-wrap items-center gap-2 rounded-xl border border-border bg-surface-2 px-3 py-2 text-[13px]">
           {toolCol !== undefined ? (
             <>
               <span className="font-medium">
                 Column {colLetter(toolCol)} · {p.keys[toolCol]?.toLowerCase()}
+                <span className="font-normal text-ink-3">
+                  {" "}
+                  ({TYPES.find((t) => t.value === (p.rules[toolCol]?.type ?? "text"))?.label}
+                  {p.rules[toolCol]?.required ? ", required" : ""})
+                </span>
               </span>
+              <button type="button" className="btn btn-sm" onClick={() => editRule(toolCol)}>
+                What it holds
+              </button>
+              <button type="button" className="btn btn-sm" onClick={() => run(() => setColumnRule(p.sheetId, p.keys[toolCol], { ...p.rules[toolCol], required: !p.rules[toolCol]?.required }))}>
+                {p.rules[toolCol]?.required ? "Not required" : "Required"}
+              </button>
               <button
                 type="button"
                 className="btn btn-sm"
@@ -239,11 +487,7 @@ export function SheetGrid(p: SheetGridProps) {
                   Add column {side}
                 </button>
               ))}
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => run(() => setSheetOwnerOnly(p.sheetId, p.keys[toolCol], !hidden.has(p.keys[toolCol]), p.ownerOnly))}
-              >
+              <button type="button" className="btn btn-sm" onClick={() => run(() => setSheetOwnerOnly(p.sheetId, p.keys[toolCol], !hidden.has(p.keys[toolCol]), p.ownerOnly))}>
                 {hidden.has(p.keys[toolCol]) ? "Show to staff" : "Hide from staff"}
               </button>
               <button
@@ -327,9 +571,14 @@ export function SheetGrid(p: SheetGridProps) {
                   key={c}
                   className={`sticky top-0 z-20 border-b border-r border-line bg-surface-2 text-center text-[11.5px] font-medium text-ink-3 ${p.owner ? "cursor-pointer hover:text-ink" : ""} ${selCol === c ? "text-ink" : ""}`}
                   onClick={p.owner ? () => setTool({ kind: "col", c: ci }) : undefined}
-                  title={p.owner ? `Column ${colLetter(c)}: rename, add, delete, hide from staff` : undefined}
+                  title={p.owner ? `Column ${colLetter(c)}: what it holds, required, rename, add, delete, hide from staff` : undefined}
                 >
                   {colLetter(c)}
+                  {p.rules[c]?.required && (
+                    <span className="ml-0.5 text-[#b8650f]" title="Required">
+                      *
+                    </span>
+                  )}
                   {p.owner && hidden.has(p.keys[c]) && (
                     <span className="ml-1" title="Hidden from staff">
                       🔒
@@ -371,11 +620,16 @@ export function SheetGrid(p: SheetGridProps) {
             )}
             {body.slice(first, last).map((idx, k) => {
               const i = first + k;
+              const t = p.timing[p.rowNums[idx]];
+              // Solid colours: the row numbers stay put while the row scrolls under them.
+              const numBg = t?.state === "late" ? "#d75858" : t?.state === "due" ? "#e0be82" : undefined;
               return (
                 <tr key={idx} style={{ height: ROW_H }}>
                   <th
-                    className={`sticky left-0 z-10 border-b border-r border-line bg-surface-2 text-[11.5px] font-medium text-ink-3 ${p.owner || p.rowTools ? "cursor-pointer hover:text-ink" : ""} ${sel?.i === i ? "text-ink" : ""}`}
+                    className={`sticky left-0 z-10 border-b border-r border-line bg-surface-2 text-[11.5px] font-medium ${numBg ? "text-white" : "text-ink-3"} ${p.owner || p.rowTools ? "cursor-pointer hover:text-ink" : ""} ${sel?.i === i && !numBg ? "text-ink" : ""}`}
+                    style={numBg ? { background: numBg } : undefined}
                     onClick={p.owner || p.rowTools ? () => setTool({ kind: "row", idx }) : undefined}
+                    title={t ? `${t.department}: day ${t.days} of ${t.limit}${t.state === "late" ? " — late" : " — last day"}` : undefined}
                   >
                     {p.rowNums[idx]}
                   </th>
@@ -385,38 +639,72 @@ export function SheetGrid(p: SheetGridProps) {
                     const editableHere = canEdit(idx, c);
                     const value = valueOf(idx, c);
                     const pending = edits[cellKey(idx, c)] !== undefined;
+                    const problem = problemOf(idx, c);
+                    const emptyRequired = problem === EMPTY_REQUIRED;
+                    const rule = p.rules[c];
+                    const type = rule?.type;
+                    // Late rows are tinted red and rows on their last day amber, the STEP cell more strongly;
+                    // grey still shows what this person can't change, and orange what's missing.
+                    const base = editableHere ? "var(--surface)" : "color-mix(in srgb, var(--surface-2) 90%, var(--surface))";
+                    let background = base;
+                    if (t) {
+                      const strong = c === stepCol;
+                      background = t.state === "late" ? `color-mix(in srgb, #d03b3b ${strong ? 20 : 9}%, ${base})` : `color-mix(in srgb, #d8ae63 ${strong ? 32 : 15}%, ${base})`;
+                    }
+                    if (emptyRequired) background = "rgba(240,153,60,0.22)";
                     return (
                       <td
                         key={c}
-                        className={`${td} relative ${formula ? "italic text-ink-2" : ""} ${pending ? "text-accent" : ""} ${selected ? "outline outline-2 -outline-offset-2 outline-[var(--gold-2)]" : ""}`}
-                        style={{ background: editableHere ? "var(--surface)" : "color-mix(in srgb, var(--surface-2) 90%, var(--surface))" }}
+                        className={`${td} relative ${formula ? "italic text-ink-2" : ""} ${pending ? "text-accent" : ""} ${problem && !emptyRequired ? "text-critical-ink underline decoration-dotted" : ""} ${selected ? "outline outline-2 -outline-offset-2 outline-[var(--gold-2)]" : ""}`}
+                        style={{ background }}
                         onClick={() => setSel({ i, c: ci })}
                         onDoubleClick={() => {
                           setSel({ i, c: ci });
-                          if (editableHere) setDraft(formula ?? value);
+                          if (editableHere) setDraft(initialDraft(idx, c));
                         }}
-                        title={formula ?? value}
+                        title={problem ?? formula ?? value}
                       >
                         {selected && draft !== null ? (
-                          <input
-                            autoFocus
-                            className="absolute inset-0 w-full border-0 bg-surface px-2 text-[13px] outline outline-2 -outline-offset-2 outline-[var(--gold-2)]"
-                            value={draft}
-                            onChange={(e) => setDraft(e.target.value)}
-                            onBlur={() => finish(true)}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter") {
-                                e.preventDefault();
-                                finish(true, [1, 0]);
-                              } else if (e.key === "Tab") {
-                                e.preventDefault();
-                                finish(true, [0, e.shiftKey ? -1 : 1]);
-                              } else if (e.key === "Escape") {
-                                e.preventDefault();
-                                finish(false);
-                              }
-                            }}
-                          />
+                          type === "choice" || type === "person" ? (
+                            <select
+                              autoFocus
+                              className="absolute inset-0 w-full border-0 bg-surface px-1 text-[13px] outline outline-2 -outline-offset-2 outline-[var(--gold-2)]"
+                              value={draft}
+                              onChange={(e) => finish(true, undefined, e.target.value)}
+                              onBlur={() => finish(false)}
+                              onKeyDown={(e) => e.key === "Escape" && finish(false)}
+                            >
+                              <option value="">—</option>
+                              {(rule?.options ?? []).map((o) => (
+                                <option key={o} value={o}>
+                                  {o}
+                                </option>
+                              ))}
+                              {draft && !(rule?.options ?? []).some((o) => o.toUpperCase() === draft.toUpperCase()) && <option value={draft}>{draft}</option>}
+                            </select>
+                          ) : (
+                            <input
+                              autoFocus
+                              type={type === "date" && !draft.startsWith("=") ? "date" : "text"}
+                              inputMode={type === "number" ? "decimal" : undefined}
+                              className="absolute inset-0 w-full border-0 bg-surface px-2 text-[13px] outline outline-2 -outline-offset-2 outline-[var(--gold-2)]"
+                              value={draft}
+                              onChange={(e) => setDraft(e.target.value)}
+                              onBlur={() => finish(true)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") {
+                                  e.preventDefault();
+                                  finish(true, [1, 0]);
+                                } else if (e.key === "Tab") {
+                                  e.preventDefault();
+                                  finish(true, [0, e.shiftKey ? -1 : 1]);
+                                } else if (e.key === "Escape") {
+                                  e.preventDefault();
+                                  finish(false);
+                                }
+                              }}
+                            />
+                          )
                         ) : (
                           value
                         )}
@@ -436,7 +724,8 @@ export function SheetGrid(p: SheetGridProps) {
       </div>
       <p className="mt-2 text-[12px] text-ink-3">
         {p.live ? "Changes are saved straight into the Google Sheet. " : ""}
-        Grey cells can&apos;t be changed by you{p.owner ? "" : " (other departments' columns)"}. Italic cells are worked out by a formula; type = to enter one.
+        Grey cells can&apos;t be changed by you{p.owner ? "" : " (other departments' columns)"}. Orange cells are required but empty; red text doesn&apos;t fit its column. A red row
+        number is late in its department, amber is its last day. Italic cells are worked out by a formula.
         {p.owner ? " Click a column letter or row number for its tools." : p.rowTools ? " Click a row number to add or delete rows." : ""}
       </p>
     </div>

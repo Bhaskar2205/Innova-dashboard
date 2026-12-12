@@ -136,6 +136,47 @@ kept at the top while scrolling. Only the rows in view are drawn, so big tabs st
 - **Stopping the sync** (later): the sheet is copied into the app once and the app becomes
   the master.
 
+### One value per cell, required columns
+
+- **What a column holds (owner).** Click a column letter → *What it holds*: text, number,
+  date (opens a calendar), dropdown (a list you type in) or person (names of staff and
+  department persons). A cell that doesn't fit shows red and isn't saved.
+- **Required.** *Required* on a column, or *Require every column* above the grid. Empty
+  required cells in SKU rows show orange, and can't be emptied.
+- **Split names and dates.** Older step columns hold "RAMPAL 10/12/2026" in one cell. *Split
+  names and dates…* finds those columns, shows them, and on your OK turns each into a
+  `… BY` column (the name, a person dropdown) and a new `… DATE` column (the date, a calendar).
+
+### SKU tracking: step, assigned to, step date
+
+- *Add to this tab* / *Add to every tab* (owner, shown while a tab doesn't have them) inserts
+  three columns after the SKU column: **STEP** (a dropdown of every step), **ASSIGNED TO**
+  (a person dropdown) and **STEP DATE** (a calendar). All three are required.
+- Changing STEP to a step in another department fills STEP DATE with today.
+- **Day limits** per department (whole group) are on Data & setup: CAD / CAM 3 days, Wax and
+  casting 5, Production 7, QC 1, Packing 2. On an SKU's last allowed day its row is amber; past
+  it, red. *Only late or last day* filters the tab to those rows.
+- **History.** Click any cell in a row, then *History of …*: every change made in the app to
+  that SKU, with who made it and when (Google's own edit history covers changes made in Google).
+
+### Morning check and calls
+
+Every morning at 8:30 (India time) the app reads the tabs with STEP and STEP DATE. For each
+department with SKUs on their **last allowed day** (one day before late) or **already late**,
+it adds a call task to Follow-up calls and, with Bolna set up, calls the department's
+responsible person with the full list. Set the persons and mobile numbers on Data & setup;
+*Run the check now* runs it at once.
+
+To turn on the calls, add to Vercel's environment variables and redeploy:
+
+- `BOLNA_API_KEY`: from Bolna's dashboard (Developers → API keys).
+- `BOLNA_AGENT_ID`: the calling agent's id. Its prompt can use `{person_name}`, `{department}`,
+  `{day_limit}`, `{due_count}`, `{due_skus}`, `{late_count}` and `{late_skus}`.
+- `CRON_SECRET`: any long random text; Vercel sends it with the morning check so nobody else
+  can trigger it.
+
+Without Bolna, the call tasks still go on Follow-up calls.
+
 ## Staff and client portals
 
 **Giving access**
