@@ -9,7 +9,7 @@ import { addHistory, getHistory } from "@/lib/history";
 import { columnRules, departmentsOf } from "@/lib/sheet-data";
 import { ASSIGNED_COL, cellProblem, departmentOf, parseDate, sheetDate, splitNameDate, STEP_COL, STEP_DATE_COL } from "@/lib/tracking";
 import type { ColumnRule, HistoryEvent } from "@/lib/types";
-import { cleanCell, columnKeys, detectHeaderRow, formulaProblem, ownerOnlyKeys } from "@/lib/sheet-grid";
+import { cleanCell, columnKeys, detectHeaderRow, formulaProblem, ownerOnlyKeys, keyLabel } from "@/lib/sheet-grid";
 import { SHEETS_TAG } from "@/lib/sheets/fetch";
 import { viewer } from "@/lib/viewer";
 
@@ -161,7 +161,7 @@ export async function saveSheetCell(sheetId: string, gid: string, row: number, c
   }
 }
 
-const keyLabelOf = (key: string) => key.charAt(0) + key.slice(1).toLowerCase();
+const keyLabelOf = (key: string) => keyLabel(key);
 
 /** An SKU's history, newest first: the owner, or staff with that sheet. */
 export async function getSkuHistory(sheetId: string, sku: string): Promise<{ events?: HistoryEvent[]; error?: string }> {

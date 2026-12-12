@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition, type KeyboardEvent } from "react";
 import { colLetter, keyLabel } from "@/lib/sheet-grid";
+import { Icon } from "@/components/icons";
 import { cellProblem, DONE_STEPS, norm, parseDate, sheetDate, STEP_COL, type RowTiming } from "@/lib/tracking";
 import type { ColumnRule, HistoryEvent } from "@/lib/types";
 import {
@@ -75,12 +76,12 @@ const EMPTY_REQUIRED = "This column must be filled.";
 /** Columns offered as filters straight away (others via "Filter by…"). */
 const FILTER_KEYS = /BRAND|COLLECTION|PRODUCT|METAL|STATUS|STEP|ASSIGNED|DESIGNER|CLIENT|PARTY|CUSTOMER|VENDOR|KARIGAR|CATEGORY|PLATING TYPE|^TYPE$|^SIZE$/;
 const BLANK = "\u0000blank";
-const STATUSES: { value: string; label: string }[] = [
-  { value: "late", label: "Late" },
-  { value: "due", label: "Near limit (call day or last day)" },
-  { value: "ok", label: "Within limit" },
-  { value: "done", label: "Finished (shipped, delivered)" },
-  { value: "nostep", label: "No step filled" },
+const STATUSES: { value: string; label: string; short: string }[] = [
+  { value: "late", label: "Late", short: "Late" },
+  { value: "due", label: "Near limit (call day or last day)", short: "Near limit" },
+  { value: "ok", label: "Within limit", short: "Within limit" },
+  { value: "done", label: "Finished (shipped, delivered)", short: "Finished" },
+  { value: "nostep", label: "No step filled", short: "No step" },
 ];
 
 type Res = { error?: string; message?: string } | void;
@@ -105,6 +106,22 @@ export function SheetGrid(p: SheetGridProps) {
   const [statusF, setStatusF] = useState("");
   const [colF, setColF] = useState<Record<number, string>>({});
   const [extraCols, setExtraCols] = useState<number[]>([]);
+  const [showFilters, setShowFilters] = useState(false);
+  const filterBox = useRef<HTMLDivElement>(null);
+  // The filter panel closes on a click outside it or Esc.
+  useEffect(() => {
+    if (!showFilters) return;
+    const onDown = (e: MouseEvent) => {
+      if (filterBox.current && !filterBox.current.contains(e.target as Node)) setShowFilters(false);
+    };
+    const onKey = (e: globalThis.KeyboardEvent) => e.key === "Escape" && setShowFilters(false);
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [showFilters]);
   const [history, setHistory] = useState<{ sku: string; events: HistoryEvent[] | null } | null>(null);
   const [, start] = useTransition();
   const [saving, setSaving] = useState(0);
@@ -215,7 +232,29 @@ export function SheetGrid(p: SheetGridProps) {
     if (stepCol >= 0) for (let i = headerIdx + 1; i < p.rows.length; i++) { const d = deptOfStep(p.rows[i]?.[stepCol] ?? ""); if (d) names.add(d); }
     return [...p.departments.map((d) => d.name).filter((n) => names.has(n)), ...(names.has("Finished") ? ["Finished"] : [])];
   }, [p.rows, p.departments, stepCol, headerIdx, deptOfStep]);
-  const filtering = !!(skuF.trim() || deptF || statusF || Object.values(colF).some(Boolean));
+  // The filters in use, shown as chips next to the Filters button.
+  const chips: { label: string; clear: () => void }[] = [
+    ...(skuF.trim() ? [{ label: `${keyLabel(p.keys[p.skuCol] ?? "SKU")}: ${skuF.trim()}`, clear: () => setSkuF("") }] : []),
+    ...(deptF ? [{ label: `Department: ${deptF}`, clear: () => setDeptF("") }] : []),
+    ...(statusF ? [{ label: `Status: ${STATUSES.find((st) => st.value === statusF)?.short ?? statusF}`, clear: () => setStatusF("") }] : []),
+    ...Object.entries(colF)
+      .filter(([, v]) => v)
+      .map(([c, v]) => ({
+        label: `${keyLabel(p.keys[+c] ?? "")}: ${v === BLANK ? "(empty)" : v}`,
+        clear: () =>
+          setColF((f) => {
+            const n = { ...f };
+            delete n[+c];
+            return n;
+          }),
+      })),
+  ];
+  const clearFilters = () => {
+    setSkuF("");
+    setDeptF("");
+    setStatusF("");
+    setColF({});
+  };
 
   // Body rows (below the header), after the search and filters.
   const body = useMemo(() => {
@@ -439,6 +478,113 @@ export function SheetGrid(p: SheetGridProps) {
 
       <div className="mb-2 flex flex-wrap items-center gap-2">
         <input className="input max-w-[220px] py-1.5 text-[13px]" placeholder="Search this tab" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search this tab" />
+        <div ref={filterBox} className="relative">
+          <button
+            type="button"
+            className={`btn btn-sm flex items-center gap-1.5 ${chips.length ? "border-[var(--gold-2)] bg-[rgba(216,174,99,0.14)]" : ""}`}
+            aria-expanded={showFilters}
+            aria-haspopup="dialog"
+            onClick={() => setShowFilters((x) => !x)}
+          >
+            <Icon name="filter" size={15} />
+            Filters
+            {chips.length > 0 && <span className="rounded-full bg-[#b8862f] px-1.5 text-[11px] leading-[17px] text-white">{chips.length}</span>}
+          </button>
+          {showFilters && (
+            <div role="dialog" aria-label="Filters" className="absolute left-0 top-full z-40 mt-2 w-[min(360px,88vw)] rounded-xl border border-border bg-surface p-4 shadow-xl">
+              <div className="mb-3 flex items-center justify-between">
+                <b className="text-[14px]">Filters</b>
+                <span className="text-[12px] text-ink-3">{body.length.toLocaleString("en-IN")} rows match</span>
+              </div>
+              <div className="max-h-[60vh] space-y-3 overflow-y-auto pr-1">
+                {p.skuCol >= 0 && (
+                  <label className="block text-[12px] font-medium text-ink-2">
+                    {keyLabel(p.keys[p.skuCol] ?? "SKU")}
+                    <input className="input mt-1 py-1.5 text-[13px]" placeholder="Type part of it" value={skuF} onChange={(e) => setSkuF(e.target.value)} aria-label={`Filter by ${keyLabel(p.keys[p.skuCol] ?? "SKU")}`} />
+                  </label>
+                )}
+                {departmentNames.length > 0 && (
+                  <label className="block text-[12px] font-medium text-ink-2">
+                    Department
+                    <select className="input mt-1 py-1.5 text-[13px]" value={deptF} onChange={(e) => setDeptF(e.target.value)} aria-label="Filter by department">
+                      <option value="">All</option>
+                      {departmentNames.map((d) => (
+                        <option key={d} value={d}>
+                          {d}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                {p.tracking && (
+                  <label className="block text-[12px] font-medium text-ink-2">
+                    Status
+                    <select className="input mt-1 py-1.5 text-[13px]" value={statusF} onChange={(e) => setStatusF(e.target.value)} aria-label="Filter by status">
+                      <option value="">All</option>
+                      {STATUSES.map((st) => (
+                        <option key={st.value} value={st.value}>
+                          {st.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                {filterCols.map(({ col, values }) => (
+                  <label key={col} className="block text-[12px] font-medium text-ink-2">
+                    {keyLabel(p.keys[col])}
+                    <select className="input mt-1 py-1.5 text-[13px]" value={colF[col] ?? ""} onChange={(e) => setColF((f) => ({ ...f, [col]: e.target.value }))} aria-label={`Filter by ${keyLabel(p.keys[col])}`}>
+                      <option value="">All</option>
+                      {values.map(([v, n]) => (
+                        <option key={v} value={v}>
+                          {v === BLANK ? "(empty)" : v} ({n})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ))}
+                <label className="block text-[12px] font-medium text-ink-2">
+                  Another column
+                  <select
+                    className="input mt-1 py-1.5 text-[13px] text-ink-2"
+                    value=""
+                    onChange={(e) => e.target.value && setExtraCols((x) => [...x, +e.target.value])}
+                    aria-label="Filter by another column"
+                  >
+                    <option value="">+ Add a filter…</option>
+                    {p.cols
+                      .filter((c) => c !== p.skuCol && !filterCols.some((f) => f.col === c) && !(p.keys[c] ?? "").startsWith("COLUMN "))
+                      .map((c) => (
+                        <option key={c} value={c}>
+                          {keyLabel(p.keys[c])} ({colLetter(c)})
+                        </option>
+                      ))}
+                  </select>
+                </label>
+              </div>
+              <div className="mt-4 flex items-center justify-between border-t border-line pt-3">
+                <button type="button" className="text-[12.5px] text-ink-2 underline disabled:opacity-40" disabled={!chips.length} onClick={clearFilters}>
+                  Clear all
+                </button>
+                <button type="button" className="btn btn-sm btn-primary" onClick={() => setShowFilters(false)}>
+                  Done
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+        {chips.map((ch) => (
+          <span key={ch.label} className="flex items-center gap-1 rounded-full border border-[rgba(216,174,99,0.6)] bg-[rgba(216,174,99,0.12)] py-0.5 pl-2.5 pr-1 text-[12.5px]">
+            {ch.label}
+            <button type="button" className="rounded-full px-1 text-ink-3 hover:bg-[rgba(0,0,0,0.06)] hover:text-ink" onClick={ch.clear} aria-label={`Remove filter ${ch.label}`}>
+              ×
+            </button>
+          </span>
+        ))}
+        {chips.length > 1 && (
+          <button type="button" className="text-[12.5px] text-ink-2 underline" onClick={clearFilters}>
+            Clear all
+          </button>
+        )}
         <label className="flex items-center gap-1.5 text-[13px] text-ink-2">
           <input type="checkbox" checked={onlyData} onChange={(e) => setOnlyData(e.target.checked)} /> Only rows with data
         </label>
@@ -466,82 +612,6 @@ export function SheetGrid(p: SheetGridProps) {
             <span className="text-ink-3">{p.editable.length ? "Double-click a cell to change it. Saves straight to Google." : "You can look but not change anything here."}</span>
           ) : null}
         </span>
-      </div>
-
-      {/* Filters: SKU, department, status and columns like brand and collection. */}
-      <div className="mb-2 flex flex-wrap items-center gap-2 text-[13px]" aria-label="Filters">
-        <span className="text-ink-3">Filter:</span>
-        {p.skuCol >= 0 && (
-          <input className="input py-1.5 text-[13px]" style={{ width: 150 }} placeholder={keyLabel(p.keys[p.skuCol] ?? "SKU")} value={skuF} onChange={(e) => setSkuF(e.target.value)} aria-label={`Filter by ${keyLabel(p.keys[p.skuCol] ?? "SKU")}`} />
-        )}
-        {departmentNames.length > 0 && (
-          <select className="input max-w-[220px] py-1.5 text-[13px]" style={{ width: "auto" }} value={deptF} onChange={(e) => setDeptF(e.target.value)} aria-label="Filter by department">
-            <option value="">Department: all</option>
-            {departmentNames.map((d) => (
-              <option key={d} value={d}>
-                {d}
-              </option>
-            ))}
-          </select>
-        )}
-        {p.tracking && (
-          <select className="input max-w-[240px] py-1.5 text-[13px]" style={{ width: "auto" }} value={statusF} onChange={(e) => setStatusF(e.target.value)} aria-label="Filter by status">
-            <option value="">Status: all</option>
-            {STATUSES.map((st) => (
-              <option key={st.value} value={st.value}>
-                {st.label}
-              </option>
-            ))}
-          </select>
-        )}
-        {filterCols.map(({ col, values }) => (
-          <select
-            key={col}
-            className="input max-w-[220px] py-1.5 text-[13px]"
-            style={{ width: "auto" }}
-            value={colF[col] ?? ""}
-            onChange={(e) => setColF((f) => ({ ...f, [col]: e.target.value }))}
-            aria-label={`Filter by ${keyLabel(p.keys[col])}`}
-          >
-            <option value="">{keyLabel(p.keys[col])}: all</option>
-            {values.map(([v, n]) => (
-              <option key={v} value={v}>
-                {/* The chosen value names its column, so the closed dropdown reads "Collection: AT". */}
-                {colF[col] === v ? `${keyLabel(p.keys[col])}: ${v === BLANK ? "(empty)" : v}` : `${v === BLANK ? "(empty)" : v} (${n})`}
-              </option>
-            ))}
-          </select>
-        ))}
-        <select
-          className="input max-w-[200px] py-1.5 text-[13px] text-ink-2"
-          style={{ width: "auto" }}
-          value=""
-          onChange={(e) => e.target.value && setExtraCols((x) => [...x, +e.target.value])}
-          aria-label="Filter by another column"
-        >
-          <option value="">+ Filter by…</option>
-          {p.cols
-            .filter((c) => c !== p.skuCol && !filterCols.some((f) => f.col === c) && !(p.keys[c] ?? "").startsWith("COLUMN "))
-            .map((c) => (
-              <option key={c} value={c}>
-                {keyLabel(p.keys[c])} ({colLetter(c)})
-              </option>
-            ))}
-        </select>
-        {filtering && (
-          <button
-            type="button"
-            className="text-[12.5px] text-ink-2 underline"
-            onClick={() => {
-              setSkuF("");
-              setDeptF("");
-              setStatusF("");
-              setColF({});
-            }}
-          >
-            Clear filters
-          </button>
-        )}
       </div>
 
       {/* Always present, so selecting a cell never moves the grid (a moving grid breaks double-clicks). */}

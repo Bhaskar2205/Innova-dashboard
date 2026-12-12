@@ -56,7 +56,8 @@ export function ownerOnlyKeys(keys: string[], saved: string[] | undefined) {
 /** "CASTING WEIGHT" → "Casting weight", for lists people read. */
 export function keyLabel(key: string) {
   const t = key.toLowerCase();
-  return t.charAt(0).toUpperCase() + t.slice(1);
+  // Short forms stay in capitals: "BRAND SKU" → "Brand SKU", "QC" → "QC".
+  return (t.charAt(0).toUpperCase() + t.slice(1)).replace(/\b(sku|qc|cad|cam|wt|npd)\b/gi, (m) => m.toUpperCase());
 }
 
 /** Letters → column number: A → 0, Z → 25, AA → 26. */

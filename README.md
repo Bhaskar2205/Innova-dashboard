@@ -161,9 +161,10 @@ kept at the top while scrolling. Only the rows in view are drawn, so big tabs st
 
 ### Filters and Find
 
-- **Filters on every sheet page:** SKU, department, status (late, near limit, within limit,
-  finished, no step), and dropdowns for columns like brand, collection, product, metal, step
-  and assigned to, each value with its row count. *+ Filter by…* adds any other column, and
+- **Filters on every sheet page:** the *Filters* button (funnel) opens a panel with SKU,
+  department, status (late, near limit, within limit, finished, no step), and dropdowns for
+  columns like brand, collection, product, metal, step and assigned to, each value with its row
+  count. *+ Add a filter* covers any other column. Filters in use show as chips with an ×, and
   the *late* / *near limit* counts filter with a click.
 - **Find SKU, brand…** (owner menu): one SKU or dye number, brand or collection across every
   tab of every linked sheet, with step, who has it and whether it's late. Each row opens its tab.
