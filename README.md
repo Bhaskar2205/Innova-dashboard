@@ -47,7 +47,8 @@ For everyday use on the office computer, `npm run build && npm start` is faster.
 | Quality | Your data | Log QC rejects; rejects by cause; weekly rejection rate |
 | Inventory | Your data | Workshop stock (metal, stones, findings, plating, packaging, tools): received, issued, counted; running-low list; full history |
 | Clients & requests | Portals | Requests from clients (reply, turn into an order); give clients a login and choose which orders and samples they see |
-| Staff & entries | Portals | Give staff a PIN and choose their pages; see who entered what, and when |
+| Staff access | Portals | Per person: switch dashboard tabs on or off, and choose their Google Sheets (no access, see only, chosen columns, everything) |
+| Staff & entries | Portals | Give staff a PIN; see who entered what, and when |
 | How portals work | Guide | The three doors, your addresses, step-by-step setup, who can see what |
 | Follow-up calls | Your data | Task list for the Bolna AI calling agent: download for Bolna, upload Bolna's report |
 | Data & setup | Settings | Link sheets and pick tabs, import/export CSV, clear sample data, open items |
@@ -135,9 +136,9 @@ kept at the top while scrolling. Only the rows in view are drawn, so big tabs st
 - **Rows (owner and Whole table access).** Click a row number to add a row above or below,
   delete it, or use it as the header row (found automatically otherwise). Staff can only
   work below the header and can only move the header down.
-- **Staff.** On Staff & entries, tick a sheet under *What can they do?* and choose **Whole
-  table access** (every column they can see, plus the row tools) or **Selected access**
-  (only the columns you tick, e.g. one department's step). Staff can type values or
+- **Staff.** On **Staff access → Google Sheets**, choose for each person: no access, see
+  only, edit chosen columns (e.g. one department's step) or edit everything (every column
+  they can see, plus the row tools; also called whole table access). Staff can type values or
   formulas in their columns; a formula can't use other tabs, INDIRECT/OFFSET/IMPORT…, or
   any column hidden from staff. They never see owner-only columns or the rows above the
   header. Their changes show in "Who did what".
@@ -206,18 +207,27 @@ Without Bolna, the call tasks still go on Follow-up calls.
 **Giving access**
 
 - **Staff:** Staff & entries → **Give a staff member access**. Under **What can they do?**
-  tick the pages that person needs, from the same list as the menu: Sampling, Silver and
-  Brass batches, Job workers, Product photos, Orders, Inventory, Production, Stones,
-  Quality, Follow-up calls. Copy the name, PIN and address it shows, or press **Send on
+  tick the pages that person needs, from the same list as the menu: Overview, Find,
+  Sampling, Silver and Brass batches, Job workers, Product photos, Orders, Inventory,
+  Production, Stones, Quality, Follow-up calls, Client requests. Copy the name, PIN and address it shows, or press **Send on
   WhatsApp**. Staff open the address on their phone and can add it to the home screen.
-  - Their staff portal shows quick-entry tiles for the parts that have one (Sampling,
-    Order stage, Stock in / out, Production, Rejection) and links to their dashboard
-    pages. On those pages the menu lists only their pages.
+  - After signing in they get the dashboard menu. Tabs and sheets they don't have show a
+    lock: tapping one says they don't have access and lets them **request** it. The
+    request appears on your **Staff access** page (with a number in the menu and on
+    Overview). It stays locked until you press **Allow**; then it opens for them by itself.
+    Their home page also has quick-entry tiles for the parts that have one (Sampling, Order
+    stage, Stock in / out, Production, Rejection).
+  - Staff & entries, Staff access, How portals work and Data & setup are always the
+    owner's only. On Client requests staff answer requests but don't see client logins.
+    Find searches only the sheets they were given, without the columns hidden from staff.
   - They can add and edit there, but can't delete anything, export CSV files or change
     settings. They never see money (payments, dues, order values) or job workers' phone
     numbers; an edit by staff keeps the order value and the call's number as they were.
-  - **Change** next to their name updates their pages from their next tap, without
-    signing them out. Their changes show in "Who did what".
+  - **Staff access** changes what they see from their next tap, without signing them out.
+    What they enter shows in "Who did what".
+  - A browser holds one sign-in at a time: staff signing in ends the owner's sign-in
+    there, and the other way round. To try a staff login, use another browser or a
+    private window.
   - Staff added before pages could be chosen keep stock, production, rejections and order
     stages until you change it.
 - **Clients:** Clients & requests → **Give a client access**. Under *Show orders and
@@ -235,8 +245,8 @@ Whoever handles sampling can update the sampling sheet from the staff portal: mo
 sample's step on (done, being worked on by someone, not needed), mark it delivered,
 cancelled or hidden, and write the note in the UPDATES column.
 
-- Give it per person: tick **Sampling** under *What can they do?* when giving access, or
-  press **Change** next to their name on Staff & entries. They then see a **Sampling** tile.
+- Give it per person: switch **Sampling** on under Staff access. They then see a
+  **Sampling** tile.
 - Each save writes only the cells that changed, straight into the tracker tab, and shows
   in the activity feed with their name. Before writing, the row is read again and must
   still hold the same SKU, so a row added or moved meanwhile is never overwritten.

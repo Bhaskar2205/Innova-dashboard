@@ -1,6 +1,6 @@
 export default function Loading() {
   return (
-    <div className="mx-auto max-w-xl animate-pulse px-4 pt-20" aria-busy="true" aria-label="Loading">
+    <div className="mx-auto max-w-3xl animate-pulse" aria-busy="true" aria-label="Loading">
       <div className="mb-3 h-8 w-48 rounded-md bg-surface-2" />
       <div className="mb-6 h-4 w-72 rounded-md bg-surface-2" />
       <div className="grid grid-cols-2 gap-3">

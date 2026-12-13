@@ -4,6 +4,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { AUTH_COOKIE, authToken, checkPassword } from "@/lib/auth";
 import { clearTries, takeTry, visitorAddress } from "@/lib/limits";
+import { STAFF_COOKIE_NAME } from "@/lib/staff-access";
 
 /**
  * Wrong tries allowed in 15 minutes: 8 from one internet connection, and 60 from
@@ -28,6 +29,8 @@ export async function login(_prev: { error?: string } | undefined, fd: FormData)
     path: "/",
     maxAge: 60 * 60 * 24 * 30,
   });
+  // One person per browser: the owner signing in ends a staff sign-in left open here.
+  (await cookies()).delete(STAFF_COOKIE_NAME);
   // Only ever go to a page of this site ("//" and "/\\" would lead to another one).
   redirect(/^\/(?![/\\])/.test(from) ? from : "/");
 }

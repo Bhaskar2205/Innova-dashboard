@@ -299,7 +299,7 @@ function SamplingUpdatesCard({ db }: { db: DB }) {
       id="sampling-updates"
       className="mt-5"
       title="Staff updates to the sampling sheet"
-      subtitle="Staff you give Sampling to on Staff & entries can move samples to the next step, mark them delivered and write notes from the staff portal. Each save goes straight into the sampling sheet."
+      subtitle="Staff you give Sampling to on Staff access can move samples to the next step, mark them delivered and write notes from the staff portal. Each save goes straight into the sampling sheet."
       actions={on ? <StatusPill tone="good">Switched on</StatusPill> : <StatusPill tone="warning">Not set up yet</StatusPill>}
     >
       {on ? (
@@ -324,9 +324,9 @@ function SamplingUpdatesCard({ db }: { db: DB }) {
             . If it isn&apos;t, staff see &ldquo;Google refused&rdquo; when they save.
           </p>
           <p>
-            Allowed to update: <b>{allowed.length ? allowed.join(", ") : "nobody yet"}</b>. Give it to a person under What they can do on{" "}
-            <Link className="underline" href="/team">
-              Staff &amp; entries
+            Allowed to update: <b>{allowed.length ? allowed.join(", ") : "nobody yet"}</b>. Give it to a person on{" "}
+            <Link className="underline" href="/access">
+              Staff access
             </Link>
             .
           </p>

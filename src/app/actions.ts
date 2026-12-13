@@ -10,9 +10,10 @@ import { nextOrderId } from "@/lib/derive";
 import { parseCsvObjects } from "@/lib/csv";
 import { hideAmounts, num, todayIso } from "@/lib/format";
 import { createSeed } from "@/lib/seed";
-import { currentStaff, hashSecret, logActivity, sameName } from "@/lib/accounts";
+import { hashSecret, logActivity, sameName } from "@/lib/accounts";
 import { runAlerts } from "@/lib/alerts";
-import { areaLabels, areasFrom, sheetLabels, sheetsFrom, staffCan } from "@/lib/staff-access";
+import { accessTarget, areaLabels, areasFrom, cleanSheetAccess, hasAccess, sheetLabels, sheetsFrom, staffAreas } from "@/lib/staff-access";
+import { viewer } from "@/lib/viewer";
 import { applyStockMove, describeMove, STARTER_ITEMS } from "@/lib/inventory";
 import { clearTries } from "@/lib/limits";
 import { discoverTabs, SHEETS_TAG, spreadsheetIdFromUrl } from "@/lib/sheets/fetch";
@@ -22,6 +23,7 @@ import {
   ORDER_STATUSES,
   REQUEST_STATUSES,
   SAMPLE_COLLECTIONS,
+  STAFF_AREAS,
   TASK_STATUSES,
   type RequestStatus,
   type StockMoveKind,
@@ -31,7 +33,9 @@ import {
   type OrderStatus,
   type SampleCollection,
   type SourceKind,
+  type SheetAccess,
   type StaffArea,
+  type StaffMember,
   type Task,
   type TaskStatus,
 } from "@/lib/types";
@@ -57,14 +61,14 @@ function done() {
 type Editor = { by: string; role: "owner" | "staff" };
 
 /**
- * The owner, or a staff member who was given one of these pages on Staff & entries.
+ * The owner, or a staff member who was given one of these pages on Staff access.
  * Staff can add and edit on their pages, but never delete or change settings: those
  * actions keep requireSignIn, which only the owner passes.
  */
 async function requireEditor(...areas: StaffArea[]): Promise<Editor> {
-  if (await isSignedIn((await cookies()).get(AUTH_COOKIE)?.value)) return { by: "Owner", role: "owner" };
-  const s = await currentStaff();
-  if (s && areas.some((a) => staffCan(s.me, a))) return { by: s.me.name, role: "staff" };
+  const v = await viewer();
+  if (v?.role === "owner") return { by: "Owner", role: "owner" };
+  if (v?.role === "staff" && areas.some((a) => v.areas.includes(a))) return { by: v.me.name, role: "staff" };
   throw new Error("Please sign in again.");
 }
 
@@ -76,7 +80,7 @@ function noteStaff(db: DB, who: Editor, text: string) {
 /* ---------------- Google Sheets ---------------- */
 
 export async function refreshSheets(): Promise<Result> {
-  await requireEditor("sampling", "silver", "brass", "jobwork");
+  await requireEditor("overview", "find", "sampling", "silver", "brass", "jobwork");
   updateTag(SHEETS_TAG);
   done();
   return { message: "Reloaded from Google Sheets." };
@@ -816,29 +820,89 @@ function whatTheyUse(db: DB, access: StaffArea[], sheets: Record<string, { mode:
   return [access.length ? areaLabels(access) : "", sheetLabels(sheets, names)].filter(Boolean).join(" · ");
 }
 
-/** Change what a staff member can do: pages and sheets. Takes effect on their next tap; they stay signed in. */
-export async function setStaffAccess(id: string, fd: FormData): Promise<Result> {
+/** Requests for tabs and sheets they now have are answered. */
+function dropAnsweredRequests(db: DB, s: StaffMember) {
+  db.accessRequests = (db.accessRequests ?? []).filter((r) => {
+    const t = accessTarget(db, r.what);
+    return r.staffId !== s.id || (!!t && !hasAccess(s, t));
+  });
+}
+
+/**
+ * Change one person's access (Staff access page), from their next tap; they stay signed
+ * in. Switches are saved one by one, so several in a row make one line in the feed.
+ */
+async function changeAccess(id: string, change: (db: DB, s: StaffMember) => void): Promise<Result> {
   await requireSignIn();
-  const access = areasFrom(fd);
   const err = await updateDb((db) => {
-    const sheets = sheetsFrom(fd, db.sources.map((s) => s.id));
-    if (!access.length && !Object.keys(sheets).length) return "Choose at least one page or sheet they can use. To stop them signing in, use Remove access.";
     const s = db.staff.find((x) => x.id === id);
     if (!s) return "That staff member was removed.";
-    s.access = access;
-    s.sheets = sheets;
+    s.access = staffAreas(s);
     delete s.sampling;
-    logActivity(db, { by: "Owner", role: "owner", text: `set what ${s.name} can do: ${whatTheyUse(db, access, sheets)}` });
+    change(db, s);
+    dropAnsweredRequests(db, s);
+    const start = `set what ${s.name} can see:`;
+    const last = db.activity.at(-1);
+    if (last?.role === "owner" && last.text.startsWith(start) && Date.now() - Date.parse(last.at) < 10 * 60_000) db.activity.pop();
+    logActivity(db, { by: "Owner", role: "owner", text: `${start} ${whatTheyUse(db, s.access, s.sheets ?? {}) || "nothing"}` });
     return null;
   });
   if (err) return { error: err };
   done();
 }
 
+/** Turn dashboard tabs on or off for a staff member. */
+export async function setStaffTabs(id: string, keys: StaffArea[], on: boolean): Promise<Result> {
+  const wanted = new Set<string>(Array.isArray(keys) ? keys : []);
+  return changeAccess(id, (_db, s) => {
+    const have = new Set<string>(s.access);
+    for (const k of wanted) {
+      if (on) have.add(k);
+      else have.delete(k);
+    }
+    s.access = STAFF_AREAS.map((a) => a.key).filter((k) => have.has(k));
+  });
+}
+
+/** Set what a staff member can do with one linked sheet; null = they can't open it. */
+export async function setStaffSheet(id: string, sheetId: string, access: SheetAccess | null): Promise<Result> {
+  const a = cleanSheetAccess(access);
+  return changeAccess(id, (db, s) => {
+    const sheets = { ...s.sheets };
+    if (a && db.sources.some((x) => x.id === sheetId)) sheets[sheetId] = a;
+    else delete sheets[sheetId];
+    s.sheets = sheets;
+  });
+}
+
+/** Answer a staff member's request for a locked tab or sheet: open it ("edit" = a sheet they may change), or not now. */
+export async function answerAccessRequest(id: string, answer: "see" | "edit" | "no"): Promise<Result> {
+  await requireSignIn();
+  const r = (await getDb()).accessRequests?.find((x) => x.id === id);
+  if (!r) return { error: "That request was already answered." };
+  if (answer === "no") {
+    await updateDb((db) => {
+      const x = db.accessRequests?.find((y) => y.id === id);
+      const who = db.staff.find((y) => y.id === r.staffId);
+      if (!x || !who) return;
+      x.declined = true;
+      logActivity(db, { by: "Owner", role: "owner", text: `said not now to ${who.name}'s request for ${accessTarget(db, r.what)?.label ?? "a tab"}` });
+    });
+    done();
+    return;
+  }
+  return changeAccess(r.staffId, (db, s) => {
+    const t = accessTarget(db, r.what);
+    if (t?.area) s.access = STAFF_AREAS.map((a) => a.key).filter((k) => k === t.area || s.access?.includes(k));
+    if (t?.sheetId) s.sheets = { ...s.sheets, [t.sheetId]: { mode: answer === "edit" ? "all" : "some", cols: [] } };
+  });
+}
+
 export async function deleteStaff(id: string): Promise<Result> {
   await requireSignIn();
   await updateDb((db) => {
     db.staff = db.staff.filter((x) => x.id !== id);
+    db.accessRequests = db.accessRequests?.filter((r) => r.staffId !== id);
   });
   done();
 }
@@ -934,24 +998,26 @@ export async function deleteClient(id: string): Promise<Result> {
 /* ---------------- Client requests ---------------- */
 
 export async function answerRequest(id: string, fd: FormData): Promise<Result> {
-  await requireSignIn();
+  const who = await requireEditor("clients");
   const status = str(fd, "status") as RequestStatus;
   if (!(REQUEST_STATUSES as readonly string[]).includes(status)) return { error: "Pick a status." };
-  const reply = str(fd, "reply", 1000);
+  const typed = str(fd, "reply", 1000);
   await updateDb((db) => {
     const r = db.requests.find((x) => x.id === id);
     if (!r) return;
+    // Staff see amounts hidden; a reply they left as shown stays as it was.
+    const reply = who.role === "staff" && typed === hideAmounts(r.reply) ? r.reply : typed;
     const changed = r.status !== status || r.reply !== reply;
     r.status = status;
     r.reply = reply;
     r.updatedAt = new Date().toISOString();
-    if (changed) logActivity(db, { by: "Owner", role: "owner", text: `answered ${r.clientName}'s request “${r.title}”: ${status}` });
+    if (changed) logActivity(db, { by: who.by, role: who.role, text: `answered ${r.clientName}'s request “${r.title}”: ${status}` });
   });
   done();
 }
 
 export async function markRequestSeen(id: string): Promise<Result> {
-  await requireSignIn();
+  await requireEditor("clients");
   await updateDb((db) => {
     const r = db.requests.find((x) => x.id === id);
     if (r && r.status === "New") {
@@ -964,7 +1030,7 @@ export async function markRequestSeen(id: string): Promise<Result> {
 
 /** Turn a client's order request into an order on the Orders page. */
 export async function requestToOrder(id: string): Promise<Result> {
-  await requireSignIn();
+  const who = await requireEditor("clients");
   const res = await updateDb((db) => {
     const r = db.requests.find((x) => x.id === id);
     if (!r) return { error: "That request was removed." };
@@ -993,7 +1059,7 @@ export async function requestToOrder(id: string): Promise<Result> {
     r.orderId = order.id;
     r.status = "Accepted";
     r.updatedAt = new Date().toISOString();
-    logActivity(db, { by: "Owner", role: "owner", text: `accepted ${r.clientName}'s request “${r.title}” as order ${order.id}` });
+    logActivity(db, { by: who.by, role: who.role, text: `accepted ${r.clientName}'s request “${r.title}” as order ${order.id}` });
     return { message: `Created order ${order.id}. Fill in metal, value and the rest on the Orders page.` };
   });
   done();

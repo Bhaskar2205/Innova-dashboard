@@ -4,12 +4,12 @@ import { newPin } from "@/lib/accounts";
 import { currentAddresses } from "@/lib/client-data";
 import { daysAgoIso, num, todayIso } from "@/lib/format";
 import { Card, Empty, PageHeader, StatTile, StatusPill, Tabs } from "@/components/ui";
-import { ActionButton, FormDialog } from "@/components/client";
+import { ActionButton } from "@/components/client";
 import { CredentialDialog } from "@/components/portal-forms";
 import { AccessPicker } from "@/components/access-picker";
 import { areaLabels, sheetLabels, staffAreas } from "@/lib/staff-access";
 import { sheetChoices } from "@/lib/sheet-data";
-import { addStaff, deleteStaff, resetStaffPin, setStaffAccess, setStaffActive } from "@/app/actions";
+import { addStaff, deleteStaff, resetStaffPin, setStaffActive } from "@/app/actions";
 import type { Activity } from "@/lib/types";
 
 const ROLE_LABEL: Record<Activity["role"], string> = { owner: "You", staff: "Staff", client: "Client" };
@@ -37,7 +37,7 @@ export default async function TeamPage({ searchParams }: PageProps<"/team">) {
       <PageHeader
         eyebrow="Portals"
         title="Staff & entries"
-        subtitle="Staff sign in to the staff portal on their phones with their name and a 6-digit PIN. For each person you choose which pages they get, from the same list as your menu. They can see those pages, add and edit there, but can't delete anything or change settings, and they never see money or job workers' phone numbers. Everything they enter shows here."
+        subtitle="Staff sign in to the staff portal on their phones with their name and a 6-digit PIN. Choose which tabs and Google Sheets each person gets on Staff access. They can add and edit there, but can't delete anything or change settings, and they never see money or job workers' phone numbers. Everything they enter shows here."
         actions={
           <CredentialDialog
             trigger="+ Give a staff member access"
@@ -65,7 +65,7 @@ export default async function TeamPage({ searchParams }: PageProps<"/team">) {
               <AccessPicker sheets={sheets} />
               <span className="text-xs text-ink-3">
                 They get only the pages and sheets you tick, and can add and edit there but not delete. For a sheet, choose Whole table access or Selected access. You can
-                change it later.
+                change it any time on Staff access.
               </span>
             </div>
           </CredentialDialog>
@@ -108,15 +108,9 @@ export default async function TeamPage({ searchParams }: PageProps<"/team">) {
                           {[staffAreas(s).length ? areaLabels(staffAreas(s)) : "", sheetLabels(s.sheets, sheetNames)].filter(Boolean).join(" · ") || "Nothing"}
                         </span>
                         {s.active && (
-                          <FormDialog
-                            trigger="Change"
-                            triggerClassName="btn btn-sm btn-ghost"
-                            title={`What can ${s.name} do?`}
-                            description="They get only the pages you tick, from their next tap. They stay signed in."
-                            action={setStaffAccess.bind(null, s.id)}
-                          >
-                            <AccessPicker defaultValue={staffAreas(s)} defaultSheets={s.sheets} sheets={sheets} />
-                          </FormDialog>
+                          <Link className="btn btn-sm" href={`/access?who=${encodeURIComponent(s.id)}`}>
+                            Change access
+                          </Link>
                         )}
                       </div>
                     </td>

@@ -1,26 +1,21 @@
+import { redirect } from "next/navigation";
 import { requireStaff } from "@/lib/accounts";
 import { isOpen } from "@/lib/derive";
 import { todayIso } from "@/lib/format";
 import { DataList } from "@/components/fields";
 import { EntryForm } from "@/components/portal-forms";
-import { NoAccess, StaffShell } from "@/components/portal-shell";
-import { staffCan } from "@/lib/staff-access";
-import { staffLogout, staffQc } from "../../actions";
+import { StaffShell } from "@/components/portal-shell";
+import { lockedPath, staffCan } from "@/lib/staff-access";
+import { staffQc } from "../../actions";
 
 const COMMON = ["Loose or missing stone", "Casting porosity", "Plating peel or patch", "Wrong size", "Scratches or dents", "Broken part", "Polish not good"];
 
 export default async function StaffQc() {
   const { db, me } = await requireStaff();
-  if (!staffCan(me, "qc")) {
-    return (
-      <StaffShell name={me.name} title="Rejection" signOut={staffLogout}>
-        <NoAccess what="rejections" />
-      </StaffShell>
-    );
-  }
+  if (!staffCan(me, "qc")) redirect(lockedPath("qc"));
   const open = db.orders.filter(isOpen);
   return (
-    <StaffShell name={me.name} title="Rejection" hint="रिजेक्शन · Pieces rejected at QC or any stage, and what was wrong." signOut={staffLogout}>
+    <StaffShell title="Rejection" hint="रिजेक्शन · Pieces rejected at QC or any stage, and what was wrong.">
       <div className="rounded-2xl border border-border bg-surface p-4 shadow-card">
         <EntryForm action={staffQc} submitLabel="Save · सेव करें">
           <div className="grid grid-cols-2 gap-3">

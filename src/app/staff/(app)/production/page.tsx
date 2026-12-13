@@ -1,9 +1,10 @@
+import { redirect } from "next/navigation";
 import { requireStaff } from "@/lib/accounts";
 import { todayIso } from "@/lib/format";
 import { EntryForm } from "@/components/portal-forms";
-import { NoAccess, StaffShell } from "@/components/portal-shell";
-import { staffCan } from "@/lib/staff-access";
-import { staffLogout, staffProduction } from "../../actions";
+import { StaffShell } from "@/components/portal-shell";
+import { lockedPath, staffCan } from "@/lib/staff-access";
+import { staffProduction } from "../../actions";
 
 const FIELDS = [
   { name: "cast", label: "Cast", hi: "कास्टिंग" },
@@ -15,15 +16,9 @@ const FIELDS = [
 
 export default async function StaffProduction() {
   const { me } = await requireStaff();
-  if (!staffCan(me, "production")) {
-    return (
-      <StaffShell name={me.name} title="Production" signOut={staffLogout}>
-        <NoAccess what="production" />
-      </StaffShell>
-    );
-  }
+  if (!staffCan(me, "production")) redirect(lockedPath("production"));
   return (
-    <StaffShell name={me.name} title="Production" hint="आज का उत्पादन · Pieces done today. Fill only what you did; it adds to this week's totals." signOut={staffLogout}>
+    <StaffShell title="Production" hint="आज का उत्पादन · Pieces done today. Fill only what you did; it adds to this week's totals.">
       <div className="rounded-2xl border border-border bg-surface p-4 shadow-card">
         <EntryForm action={staffProduction} submitLabel="Save · सेव करें">
           <label className="field">

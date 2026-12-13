@@ -139,11 +139,14 @@ export type StockMove = {
 /* ---------- Portals: staff and clients ---------- */
 
 /**
- * What a staff member can be given, in the order of the dashboard's menu. Each one opens
+ * The dashboard tabs a staff member can be given, in the order of the menu. Each one opens
  * that dashboard page (href) for them; five also have a quick-entry screen in the staff
  * portal (Sampling, Orders, Inventory, Production, Quality). Keys are stored, so never rename one.
+ * Staff & entries, Staff access, How portals work and Data & setup are the owner's only.
  */
 export const STAFF_AREAS = [
+  { key: "overview", label: "Overview", hi: "ओवरव्यू", href: "/" },
+  { key: "find", label: "Find SKU, brand…", hi: "खोजें", href: "/find" },
   { key: "sampling", label: "Sampling", hi: "सैंपलिंग", href: "/sampling" },
   { key: "silver", label: "Silver batches", hi: "सिल्वर बैच", href: "/silver" },
   { key: "brass", label: "Brass batches", hi: "ब्रास बैच", href: "/brass" },
@@ -155,6 +158,7 @@ export const STAFF_AREAS = [
   { key: "stones", label: "Stones", hi: "स्टोन", href: "/stones" },
   { key: "qc", label: "Quality", hi: "रिजेक्शन", href: "/quality" },
   { key: "tasks", label: "Follow-up calls", hi: "फ़ॉलो-अप कॉल", href: "/tasks" },
+  { key: "clients", label: "Client requests", hi: "क्लाइंट रिक्वेस्ट", href: "/clients" },
 ] as const;
 export type StaffArea = (typeof STAFF_AREAS)[number]["key"];
 
@@ -176,7 +180,13 @@ export type StaffMember = {
   v: number;
 };
 
-/** "all": every column staff may see. "some": only the listed columns (names from the header row). */
+/**
+ * A staff member asking for a locked tab or sheet. what: the area's key, or "sheet-<Source id>".
+ * Removed once it is open to them; declined = the owner said not now (they can ask again).
+ */
+export type AccessRequest = { id: string; staffId: string; what: string; at: string; declined?: boolean };
+
+/** What they may change. "all": every column staff may see. "some": only the listed columns (names from the header row); none listed = see only. */
 export type SheetAccess = { mode: "all" | "some"; cols: string[] };
 
 /**
@@ -268,6 +278,8 @@ export type DB = {
   staff: StaffMember[];
   clients: ClientAccount[];
   requests: ClientRequest[];
+  /** Staff asking for locked tabs and sheets. */
+  accessRequests?: AccessRequest[];
   activity: Activity[];
   /** Per linked sheet (Source id): owner-only columns and header rows for its sheet page. */
   sheetSettings?: Record<string, SheetSettings>;

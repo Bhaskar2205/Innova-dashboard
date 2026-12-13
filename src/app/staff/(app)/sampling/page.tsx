@@ -1,3 +1,4 @@
+import { redirect } from "next/navigation";
 import Link from "next/link";
 import { requireStaff } from "@/lib/accounts";
 import { canWriteSheets } from "@/lib/google";
@@ -6,10 +7,10 @@ import { photoMaps, skuKey } from "@/lib/photos";
 import { date, num, todayIso } from "@/lib/format";
 import type { Sample, StageState } from "@/lib/sheets/sampling";
 import { EntryForm } from "@/components/portal-forms";
-import { NoAccess, StaffShell } from "@/components/portal-shell";
-import { staffCan } from "@/lib/staff-access";
+import { StaffShell } from "@/components/portal-shell";
+import { lockedPath, staffCan } from "@/lib/staff-access";
 import { Thumb } from "@/components/photo-grid";
-import { staffLogout, staffSampleUpdate } from "../../actions";
+import { staffSampleUpdate } from "../../actions";
 
 /**
  * Sampling for staff the owner has given it (Staff & entries → What they can do).
@@ -60,18 +61,12 @@ export default async function StaffSampling({ searchParams }: PageProps<"/staff/
   const sp = await searchParams;
   const { db, me } = await requireStaff();
 
-  if (!staffCan(me, "sampling")) {
-    return (
-      <StaffShell name={me.name} title="Sampling" hint="सैंपलिंग" signOut={staffLogout}>
-        <NoAccess what="sampling" />
-      </StaffShell>
-    );
-  }
+  if (!staffCan(me, "sampling")) redirect(lockedPath("sampling"));
 
   const loaded = await loadSamplingTracker(db);
   if (!loaded.ok) {
     return (
-      <StaffShell name={me.name} title="Sampling" hint="सैंपलिंग" signOut={staffLogout}>
+      <StaffShell title="Sampling" hint="सैंपलिंग">
         <p className="rounded-xl border border-[rgba(208,59,59,0.3)] bg-[rgba(208,59,59,0.06)] px-4 py-4 text-[14px] text-critical-ink">{loaded.error}</p>
       </StaffShell>
     );
@@ -107,10 +102,8 @@ export default async function StaffSampling({ searchParams }: PageProps<"/staff/
 
   return (
     <StaffShell
-      name={me.name}
       title="Sampling"
       hint="सैंपलिंग · Find a sample, open Update, and save. Your change goes straight into the sampling sheet."
-      signOut={staffLogout}
     >
       {!canEdit && (
         <p className="mb-4 rounded-xl border border-[#d8ae63] bg-[rgba(216,174,99,0.12)] px-4 py-3 text-[13.5px]">

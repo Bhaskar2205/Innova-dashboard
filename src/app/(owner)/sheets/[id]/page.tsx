@@ -26,13 +26,15 @@ export default async function SheetPage({ params, searchParams }: PageProps<"/sh
     <PageHeader
       eyebrow="Sheet · synced with Google"
       title={source.label}
-      badge={canWriteSheets() ? <StatusPill tone="good">Live editing</StatusPill> : <StatusPill tone="warning">Read-only until Google setup</StatusPill>}
+      badge={!owner && access?.mode === "some" && !access.cols.length ? <StatusPill tone="neutral">See only</StatusPill> : canWriteSheets() ? <StatusPill tone="good">Live editing</StatusPill> : <StatusPill tone="warning">Read-only until Google setup</StatusPill>}
       subtitle={
         owner
           ? "Every tab and column of the Google Sheet. Changes here go straight into Google; changes in Google show here. Click a column letter or row number for its tools."
           : access?.mode === "all"
             ? "You can change every column shown here, type formulas, and add or delete rows (click a row number). Changes go straight into the sheet."
-            : "You can change only your department's columns (white cells), values or formulas. Changes go straight into the sheet."
+            : access?.cols.length
+              ? "You can change only your columns (white cells), values or formulas. Changes go straight into the sheet."
+              : "You can look at this sheet but not change it."
       }
       actions={
         owner ? (

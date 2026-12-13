@@ -4,10 +4,13 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { logout } from "@/app/login/actions";
 import { staffLogout } from "@/app/staff/actions";
+import { lockedPath } from "@/lib/staff-access";
+import { STAFF_AREAS } from "@/lib/types";
 import { BrandMark, Icon } from "./icons";
 import { Lozenge } from "./jewel";
 
-type Item = { href: string; label: string; icon: string; live?: boolean };
+type Item = { href: string; label: string; icon: string; live?: boolean; locked?: boolean };
+type SheetLink = { href: string; label: string; locked?: boolean };
 
 const groups: { title: string; items: Item[] }[] = [
   {
@@ -42,6 +45,7 @@ const groups: { title: string; items: Item[] }[] = [
     title: "Portals",
     items: [
       { href: "/clients", label: "Clients & requests", icon: "clients" },
+      { href: "/access", label: "Staff access", icon: "key" },
       { href: "/team", label: "Staff & entries", icon: "team" },
       { href: "/portals", label: "How portals work", icon: "portal" },
     ],
@@ -82,31 +86,46 @@ export function NavFallback() {
   );
 }
 
+/** A menu line for staff: as it is if they have it, with a lock if they don't, left out if it is never for staff. */
+function staffItem(it: Item, hrefs: string[]): Item[] {
+  const area = STAFF_AREAS.find((a) => a.href === it.href);
+  if (!area) return [];
+  const item = { ...it, label: area.label };
+  return [hrefs.includes(it.href) ? item : { ...item, href: lockedPath(area.key), live: false, locked: true }];
+}
+
 /**
- * The sidebar. For a staff member (staff set) it lists only the pages they were given,
- * links back to their staff portal, and signs them out of the staff portal.
+ * The sidebar. For a staff member (staff set) the tabs and sheets they don't have are shown
+ * with a lock and lead to a page where they can ask for them; the owner's own pages (logins,
+ * access, setup) are left out. It starts with their home page, and signs them out of the staff portal.
  */
 export function Nav({
   signOut,
   staff,
   sheets = [],
+  waiting = 0,
 }: {
   signOut: boolean;
   staff?: { name: string; hrefs: string[] };
-  /** The sheet pages this person can open (each linked Google Sheet). */
-  sheets?: { href: string; label: string }[];
+  /** Each linked Google Sheet's page. */
+  sheets?: SheetLink[];
+  /** Owner: staff requests for access waiting for an answer. */
+  waiting?: number;
 }) {
   const pathname = usePathname();
-  const isActive = (href: string) => (href === "/" ? pathname === "/" : pathname.startsWith(href));
-  const sheetGroup = sheets.length ? [{ title: "Sheets", items: sheets.map((s) => ({ href: s.href, label: s.label, icon: "grid" })) }] : [];
+  const isActive = (href: string) => {
+    if (href === "/" || (href === "/staff" && pathname.startsWith("/staff/locked/"))) return pathname === href;
+    return pathname === href || pathname.startsWith(`${href}/`);
+  };
+  const sheetGroup = sheets.length ? [{ title: "Sheets", items: sheets.map((s) => ({ ...s, icon: "grid" })) }] : [];
   const withSheets = [groups[0], groups[1], ...sheetGroup, ...groups.slice(2)];
   const shown: { title: string; items: Item[] }[] = staff
-    ? [
-        ...(staff.name ? [{ title: "", items: [{ href: "/staff", label: "Staff portal", icon: "pen" }] }] : []),
-        ...withSheets
-          .map((g) => ({ ...g, items: g.title === "Sheets" ? g.items : g.items.filter((it) => staff.hrefs.includes(it.href)) }))
-          .filter((g) => g.items.length),
-      ]
+    ? withSheets
+        .map((g, i) => ({
+          ...g,
+          items: [...(i === 0 ? [{ href: "/staff", label: "Home", icon: "pen" }] : []), ...(g.title === "Sheets" ? g.items : g.items.flatMap((it) => staffItem(it, staff.hrefs)))],
+        }))
+        .filter((g) => g.items.length)
     : withSheets;
   const signOutAction = staff ? staffLogout : logout;
 
@@ -159,7 +178,7 @@ export function Nav({
                   className={`group relative flex items-center gap-3 whitespace-nowrap rounded-lg px-3 py-2 text-[13.5px] transition-colors ${
                     active
                       ? "bg-[linear-gradient(90deg,rgba(216,174,99,0.2),rgba(216,174,99,0.03))] font-medium text-gold-1 shadow-[inset_0_0_0_1px_rgba(216,174,99,0.14),0_6px_18px_-10px_rgba(216,174,99,0.45)]"
-                      : "text-side-ink-2 hover:bg-side-2/70 hover:text-side-ink"
+                      : `text-side-ink-2 hover:bg-side-2/70 hover:text-side-ink ${it.locked ? "opacity-60 hover:opacity-100" : ""}`
                   }`}
                 >
                   {active && <span className="absolute inset-y-1.5 left-0 hidden w-[3px] rounded-full bg-gold md:block" aria-hidden />}
@@ -167,6 +186,17 @@ export function Nav({
                   <span className="min-w-0 flex-1 truncate" title={it.label}>
                     {it.label}
                   </span>
+                  {it.locked && (
+                    <span className="shrink-0 text-side-ink-2" title="Locked. Tap to ask the owner.">
+                      <Icon name="lock" size={14} />
+                      <span className="sr-only">(locked)</span>
+                    </span>
+                  )}
+                  {it.href === "/access" && waiting > 0 && (
+                    <span className="shrink-0 rounded-full bg-gold px-1.5 text-[11px] font-semibold leading-[18px] text-onyx" title={`${waiting} waiting for your answer`}>
+                      {waiting}
+                    </span>
+                  )}
                   {it.live && <span className="ml-1 h-1.5 w-1.5 rounded-full bg-good shadow-[0_0_0_3px_rgba(10,172,35,0.18)]" aria-label="live" />}
                 </Link>
               );

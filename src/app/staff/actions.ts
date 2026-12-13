@@ -1,8 +1,10 @@
 "use server";
 
 import { revalidatePath, updateTag } from "next/cache";
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { currentStaff, endSession, hashSecret, logActivity, sameName, startSession, verifySecret } from "@/lib/accounts";
+import { AUTH_COOKIE } from "@/lib/auth";
 import { getDb, newId, updateDb } from "@/lib/db";
 import { stageName } from "@/lib/derive";
 import { date, num, todayIso } from "@/lib/format";
@@ -11,7 +13,7 @@ import { applyStockMove, describeMove, qty } from "@/lib/inventory";
 import { clearTries, takeTry } from "@/lib/limits";
 import { loadSamplingTracker } from "@/lib/live";
 import { SHEETS_TAG } from "@/lib/sheets/fetch";
-import { staffCan } from "@/lib/staff-access";
+import { accessTarget, hasAccess, staffCan } from "@/lib/staff-access";
 import { ORDER_STATUSES, STAFF_AREAS, type OrderStatus, type StaffArea, type StockMoveKind } from "@/lib/types";
 
 /**
@@ -62,12 +64,34 @@ export async function staffLogin(_prev: { error?: string; name?: string } | unde
   });
   await clearTries(lockKey);
   await startSession("staff", staff, db);
+  // If the owner was signed in on this browser, staff would go on seeing the owner's pages.
+  (await cookies()).delete(AUTH_COOKIE);
   redirect("/staff");
 }
 
 export async function staffLogout() {
   await endSession("staff");
   redirect("/staff/login");
+}
+
+/** Ask the owner for a locked tab or sheet. It shows on their Staff access page until they answer. */
+export async function requestAccess(what: string): Promise<Result> {
+  const who = await me();
+  const err = await updateDb((db) => {
+    const s = db.staff.find((x) => x.id === who.id);
+    const t = accessTarget(db, String(what));
+    if (!s || !t) return "That tab is no longer there.";
+    if (hasAccess(s, t)) return null;
+    db.accessRequests ??= [];
+    const open = db.accessRequests.find((r) => r.staffId === s.id && r.what === what);
+    if (open && !open.declined) return null;
+    db.accessRequests = db.accessRequests.filter((r) => r !== open);
+    db.accessRequests.push({ id: newId("ar"), staffId: s.id, what, at: new Date().toISOString() });
+    logActivity(db, { by: s.name, role: "staff", text: `asked for access to ${t.label}` });
+    return null;
+  });
+  if (err) return { error: err };
+  saved();
 }
 
 export async function staffStock(fd: FormData): Promise<Result> {

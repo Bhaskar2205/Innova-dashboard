@@ -1,17 +1,17 @@
 import Link from "next/link";
-import { redirect } from "next/navigation";
 import { getDb } from "@/lib/db";
 import { todayIso } from "@/lib/format";
 import { departmentOf, DONE_STEPS, norm, rowTiming, STEP_COL, STEP_DATE_COL, type RowTiming } from "@/lib/tracking";
-import { departmentsOf, readTables, type TabTable } from "@/lib/sheet-data";
-import { keyLabel } from "@/lib/sheet-grid";
-import { viewer } from "@/lib/viewer";
+import { departmentsOf, readTables, settingsFor, type TabTable } from "@/lib/sheet-data";
+import { keyLabel, ownerOnlyKeys } from "@/lib/sheet-grid";
+import { requirePage } from "@/lib/viewer";
 import { Card, Empty, PageHeader, StatusPill } from "@/components/ui";
-import type { Source } from "@/lib/types";
+import type { DB, Source } from "@/lib/types";
 
 /**
- * Find (owner only): one SKU, brand or collection across every linked sheet and tab, with
+ * Find: one SKU, brand or collection across every linked sheet and tab, with
  * where each row is, its step, who has it and whether it's late. Each row links to its tab.
+ * Staff search only the sheets they were given, never the owner-only columns.
  */
 
 type By = "all" | "sku" | "brand" | "collection";
@@ -33,9 +33,15 @@ const hasData = (r: string[]) => r.slice(1).filter((c) => c.trim() && c !== "0" 
 type Hit = { rowNum: number; cells: string[]; timing: RowTiming | null; step: string; link: string };
 type TabHits = { source: Source; t: TabTable; cols: number[]; hits: Hit[]; total: number };
 
+/** A tab as staff may see it: owner-only columns emptied and unnamed, so they are neither searched nor shown. */
+function withoutOwnerOnly(db: DB, source: Source, t: TabTable): TabTable {
+  const hidden = ownerOnlyKeys(t.keys, settingsFor(db, source.id).ownerOnly);
+  const out = t.keys.map((k) => hidden.has(k));
+  return { ...t, keys: t.keys.map((k, c) => (out[c] ? "" : k)), rows: t.rows.map((r) => r.map((cell, c) => (out[c] ? "" : cell))) };
+}
+
 export default async function FindPage({ searchParams }: PageProps<"/find">) {
-  const v = await viewer();
-  if (v?.role !== "owner") redirect("/staff");
+  const v = await requirePage("find");
   const sp = await searchParams;
   const q = (typeof sp.q === "string" ? sp.q : "").trim().slice(0, 100);
   const by: By = BY.some((b) => b.value === sp.by) ? (sp.by as By) : "all";
@@ -43,7 +49,8 @@ export default async function FindPage({ searchParams }: PageProps<"/find">) {
   const db = await getDb();
   const deps = departmentsOf(db);
   const today = todayIso();
-  const sheets = await Promise.all(db.sources.map(async (source) => ({ source, tables: await readTables(db, source).catch(() => [] as TabTable[]) })));
+  const sources = v.role === "owner" ? db.sources : db.sources.filter((s) => v.me.sheets?.[s.id]);
+  const sheets = await Promise.all(sources.map(async (source) => ({ source, tables: (await readTables(db, source).catch(() => [] as TabTable[])).map((t) => (v.role === "owner" ? t : withoutOwnerOnly(db, source, t))) })));
 
   // Brands and collections found in the sheets, most rows first, for one-click searches.
   const tally = (pick: (k: string) => boolean) => {
@@ -120,7 +127,7 @@ export default async function FindPage({ searchParams }: PageProps<"/find">) {
 
   return (
     <>
-      <PageHeader eyebrow="Owner" title="Find an SKU, brand or collection" subtitle="Searches every tab of every linked sheet at once. Click a row to open it in its sheet." />
+      <PageHeader eyebrow={v.role === "owner" ? "Owner" : "Search"} title="Find an SKU, brand or collection" subtitle={v.role === "owner" ? "Searches every tab of every linked sheet at once. Click a row to open it in its sheet." : sources.length ? `Searches the sheets you were given: ${sources.map((s) => s.label).join(", ")}.` : "There is nothing to search yet: ask the owner to open a Google Sheet for you."} />
 
       <form action="/find" className="mb-5 flex flex-wrap items-center gap-2">
         <input className="input" style={{ width: 300, maxWidth: "100%" }} name="q" defaultValue={q} placeholder="SKU, dye no, brand, collection…" aria-label="Search for" autoFocus={!q} />

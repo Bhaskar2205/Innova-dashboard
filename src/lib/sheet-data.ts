@@ -217,10 +217,10 @@ export async function loadGrid(db: DB, source: Source, tab: SheetTab, v: Viewer)
 }
 
 /**
- * For "Selected access" on Staff & entries: every linked sheet with the columns staff
- * may be given (from all its picked tabs, owner-only columns left out).
+ * For Staff access: every linked sheet with the columns staff may be given (from all its
+ * picked tabs), and the names of the owner-only ones, which staff never see.
  */
-export async function sheetChoices(db: DB): Promise<{ id: string; label: string; cols: { key: string; label: string }[] }[]> {
+export async function sheetChoices(db: DB): Promise<{ id: string; label: string; cols: { key: string; label: string }[]; hidden: string[] }[]> {
   return Promise.all(
     db.sources.map(async (source) => {
       const settings = settingsFor(db, source.id);
@@ -243,6 +243,8 @@ export async function sheetChoices(db: DB): Promise<{ id: string; label: string;
         id: source.id,
         label: source.label,
         cols: keys.filter((k) => !hidden.has(k) && !k.startsWith("COLUMN ")).map((key) => ({ key, label: keyLabel(key) })),
+        // "RATE (2)", "RATE (3)" … are one name to a reader.
+        hidden: [...new Set(keys.filter((k) => hidden.has(k)).map((k) => keyLabel(k.replace(/ \(\d+\)$/, ""))))],
       };
     }),
   );

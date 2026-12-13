@@ -2,47 +2,55 @@ import "server-only";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { currentStaff, STAFF_COOKIE } from "./accounts";
-import { AUTH_COOKIE, isSignedIn } from "./auth";
-import { staffAreas } from "./staff-access";
+import { AUTH_COOKIE, isSignedIn, passwordEnabled } from "./auth";
+import { lockedPath, sheetWhat, staffAreas, staffPageArea } from "./staff-access";
 import type { StaffArea, StaffMember } from "./types";
 
 /**
  * Who is looking at a dashboard page: the owner (dashboard password), or a staff
- * member (name + PIN) who was given that page on Staff & entries.
+ * member (name + PIN) who was given that page on Staff access.
  */
 export type Viewer = { role: "owner" } | { role: "staff"; me: StaffMember; areas: StaffArea[] };
 
 export async function viewer(): Promise<Viewer | null> {
-  if (await isSignedIn((await cookies()).get(AUTH_COOKIE)?.value)) return { role: "owner" };
+  const owner = await isSignedIn((await cookies()).get(AUTH_COOKIE)?.value);
+  if (owner && passwordEnabled()) return { role: "owner" };
+  // With no dashboard password set (the office computer) everyone counts as the owner, except someone signed in as staff.
   const s = await currentStaff();
-  return s ? { role: "staff", me: s.me, areas: staffAreas(s.me) } : null;
+  if (s) return { role: "staff", me: s.me, areas: staffAreas(s.me) };
+  return owner ? { role: "owner" } : null;
 }
 
 /**
  * For a dashboard page staff can be given: the owner, or a staff member with this
- * area. Staff without it go back to their portal; anyone else to sign in.
+ * area. Staff without it see that it is locked and can ask for it; anyone else signs in.
  */
 export async function requirePage(area: StaffArea): Promise<Viewer> {
   const v = await viewer();
   if (v?.role === "owner") return v;
   if (v?.role === "staff") {
     if (v.areas.includes(area)) return v;
-    redirect("/staff");
+    // Someone typing the main address goes to their home; a tab they don't have shows its lock.
+    redirect(area === "overview" ? "/staff" : lockedPath(area));
   }
   // A staff sign-in that has ended (PIN changed, access removed) goes back to the staff sign-in.
-  redirect((await cookies()).has(STAFF_COOKIE) ? "/staff/login" : "/login");
+  // The main address is the owner's door, so there it is the owner's.
+  redirect(area !== "overview" && (await cookies()).has(STAFF_COOKIE) ? "/staff/login" : "/login");
 }
+
+/** Can this person open the page at this address? Used to leave out links that would only send staff back. */
+export const opens = (v: Viewer, href: string) => v.role === "owner" || v.areas.includes(staffPageArea(href.split(/[?#]/)[0]) as StaffArea);
 
 /** Money (payments, dues, order values) and job workers' phone numbers are for the owner only. */
 export const seesMoney = (v: Viewer) => v.role === "owner";
 
-/** For a sheet page: the owner, or a staff member given that sheet. Staff without it go back to their portal. */
+/** For a sheet page: the owner, or a staff member given that sheet. Staff without it see that it is locked. */
 export async function requireSheet(sheetId: string): Promise<Viewer> {
   const v = await viewer();
   if (v?.role === "owner") return v;
   if (v?.role === "staff") {
     if (v.me.sheets?.[sheetId]) return v;
-    redirect("/staff");
+    redirect(lockedPath(sheetWhat(sheetId)));
   }
   redirect((await cookies()).has(STAFF_COOKIE) ? "/staff/login" : "/login");
 }

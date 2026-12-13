@@ -12,8 +12,17 @@ import { stockRows } from "@/lib/inventory";
 import { LineChart } from "@/components/line-chart";
 import { ActionButton } from "@/components/client";
 import { refreshSheets, toggleOpenItem } from "@/app/actions";
+import { waitingRequests } from "@/lib/staff-access";
+import { opens, requirePage } from "@/lib/viewer";
 
+/**
+ * The overview. Staff who were given it see the same summary without money, and links only
+ * to the tabs they have.
+ */
 export default async function Overview() {
+  const v = await requirePage("overview");
+  const owner = v.role === "owner";
+  const to = (href: string) => (opens(v, href) ? href : undefined);
   const db = await getDb();
   const [jw, sampling, photoIndex] = await Promise.all([loadJobWork(db), loadSampling(db), readPhotoIndex()]);
   // A spread of designs from the photo library (only where photos have been synced).
@@ -50,13 +59,16 @@ export default async function Overview() {
   const staffToday = db.activity.filter((a) => a.role === "staff" && istDay(a.at) === today);
   const staffNames = new Set(staffToday.map((a) => a.by));
 
+  const askingStaff = owner ? waitingRequests(db).length : 0;
+
   const chips = [
+    askingStaff > 0 && { href: "/access", icon: "lock", text: `${askingStaff} staff access request${askingStaff === 1 ? "" : "s"}` },
     newRequests.length > 0 && { href: "/clients", icon: "inbox", text: `${newRequests.length} new client request${newRequests.length === 1 ? "" : "s"}` },
     samples && { href: "/sampling", icon: "sampling", text: `${num(samples.inProgress)} samples in progress` },
     jw.ok && { href: "/job-workers", icon: "workers", text: `${num(jw.data.totals.pending)} pieces with job workers` },
     { href: "/tasks", icon: "calls", text: `${pendingCalls.length} follow-up call${pendingCalls.length === 1 ? "" : "s"} pending` },
-    openItems.length > 0 && { href: "#open-items", icon: "check", text: `${openItems.length} open item${openItems.length === 1 ? "" : "s"}` },
-  ].filter(Boolean) as { href: string; icon: string; text: string }[];
+    owner && openItems.length > 0 && { href: "#open-items", icon: "check", text: `${openItems.length} open item${openItems.length === 1 ? "" : "s"}` },
+  ].filter((c) => c && (c.href.startsWith("#") || opens(v, c.href))) as { href: string; icon: string; text: string }[];
 
   return (
     <>
@@ -122,13 +134,13 @@ export default async function Overview() {
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {samples ? (
           <>
-            <StatTile icon="sampling" label="Samples in progress" value={num(samples.inProgress)} note={`${num(samples.ready)} ready to ship`} href="/sampling" />
+            <StatTile icon="sampling" label="Samples in progress" value={num(samples.inProgress)} note={`${num(samples.ready)} ready to ship`} href={to("/sampling")} />
             <StatTile
               icon="truck"
               label={`Samples delivered in ${MONTHS[Number(today.slice(5, 7)) - 1]}`}
               value={num(samples.thisMonth)}
               note={`${num(samples.delivered)} delivered in all`}
-              href="/sampling"
+              href={to("/sampling")}
             />
           </>
         ) : (
@@ -139,8 +151,8 @@ export default async function Overview() {
         )}
         {jw.ok ? (
           <>
-            <StatTile icon="workers" label="Pieces with job workers" value={num(jw.data.totals.pending)} note={`${jw.data.vendors.length} job workers`} href="/job-workers" />
-            <StatTile icon="rupee" label="Payment due to job workers" value={inr(jw.data.totals.due)} note={`incl. ${inr(jw.data.totals.oldBalance)} old balance`} href="/job-workers" />
+            <StatTile icon="workers" label="Pieces with job workers" value={num(jw.data.totals.pending)} note={`${jw.data.vendors.length} job workers`} href={to("/job-workers")} />
+            {owner && <StatTile icon="rupee" label="Payment due to job workers" value={inr(jw.data.totals.due)} note={`incl. ${inr(jw.data.totals.oldBalance)} old balance`} href="/job-workers" />}
           </>
         ) : (
           <div className="col-span-2 rounded-2xl border border-border bg-surface px-5 py-4 text-sm shadow-card">
@@ -150,15 +162,15 @@ export default async function Overview() {
         )}
       </div>
 
-      <SectionTitle aside={<Link href="/portals" className="text-[13px] font-medium text-accent hover:underline">How portals work →</Link>}>From your portals</SectionTitle>
+      <SectionTitle aside={owner && <Link href="/portals" className="text-[13px] font-medium text-accent hover:underline">How portals work →</Link>}>{owner ? "From your portals" : "Requests and stock"}</SectionTitle>
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatTile
           icon="inbox"
           label="New client requests"
           value={num(newRequests.length)}
-          note={newRequests.length ? `latest from ${newRequests.at(-1)!.clientName}` : "nothing waiting"}
+          note={newRequests.length ? (to("/clients") ? `latest from ${newRequests.at(-1)!.clientName}` : "waiting for a reply") : "nothing waiting"}
           tone={newRequests.length ? "warning" : undefined}
-          href="/clients"
+          href={to("/clients")}
         />
         <StatTile
           icon="box"
@@ -174,19 +186,23 @@ export default async function Overview() {
                   : "all above reorder level"
           }
           tone={lowStock.length ? "critical" : undefined}
-          href="/inventory"
+          href={to("/inventory")}
         />
-        <StatTile icon="pen" label="Staff entries today" value={num(staffToday.length)} note={staffNames.size ? `by ${[...staffNames].slice(0, 3).join(", ")}` : "none yet today"} href="/team" />
-        <StatTile
-          icon="portal"
-          label="People with access"
-          value={num(db.staff.filter((x) => x.active).length + db.clients.filter((c) => c.active).length)}
-          note={`${num(db.staff.filter((x) => x.active).length)} staff · ${num(db.clients.filter((c) => c.active).length)} client${db.clients.filter((c) => c.active).length === 1 ? "" : "s"}`}
-          href="/portals"
-        />
+        {owner && (
+          <>
+            <StatTile icon="pen" label="Staff entries today" value={num(staffToday.length)} note={staffNames.size ? `by ${[...staffNames].slice(0, 3).join(", ")}` : "none yet today"} href="/team" />
+            <StatTile
+              icon="portal"
+              label="People with access"
+              value={num(db.staff.filter((x) => x.active).length + db.clients.filter((c) => c.active).length)}
+              note={`${num(db.staff.filter((x) => x.active).length)} staff · ${num(db.clients.filter((c) => c.active).length)} client${db.clients.filter((c) => c.active).length === 1 ? "" : "s"}`}
+              href="/portals"
+            />
+          </>
+        )}
       </div>
 
-      {showcase.length > 0 && (
+      {showcase.length > 0 && to("/product-photos") && (
         <>
           <SectionTitle aside={<Link href="/product-photos" className="text-[13px] font-medium text-accent hover:underline">View all {num(allPhotos.length)} designs →</Link>}>
             From the design library
@@ -214,14 +230,14 @@ export default async function Overview() {
 
       <SectionTitle aside={anySample ? <SourceBadge kind="sample" /> : <SourceBadge kind="yours" />}>Orders and production</SectionTitle>
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatTile icon="orders" label="Open orders" value={num(open.length)} note={`${num(open.reduce((a, o) => a + o.qty, 0))} pcs · ${inrShort(bookValue)}`} href="/orders" />
+        <StatTile icon="orders" label="Open orders" value={num(open.length)} note={`${num(open.reduce((a, o) => a + o.qty, 0))} pcs${owner ? ` · ${inrShort(bookValue)}` : ""}`} href={to("/orders")} />
         <StatTile
           icon="alert"
           label="Late or at risk"
           value={`${late.length} late`}
           note={`${atRisk.length} more at risk${late.length ? " · needs attention" : ""}`}
           tone={late.length ? "critical" : "good"}
-          href="/orders?status=attention"
+          href={to("/orders?status=attention")}
         />
         <StatTile
           icon="gauge"
@@ -229,7 +245,7 @@ export default async function Overview() {
           value={busiest ? pct(busiest.ratio) : "–"}
           note={busiest ? `${busiest.stage.name} of weekly capacity` : "add capacities"}
           tone={busiest && (busiest.ratio ?? 0) > 1 ? "critical" : busiest && (busiest.ratio ?? 0) > 0.9 ? "warning" : undefined}
-          href="/production"
+          href={to("/production")}
         />
         <StatTile
           icon="quality"
@@ -237,10 +253,10 @@ export default async function Overview() {
           value={pct(rejectionRate(db), 1)}
           note={short.length ? `${short.length} stone${short.length > 1 ? "s" : ""} short for open orders` : "stone stock covers open orders"}
           tone={short.length ? "warning" : undefined}
-          href={short.length ? "/stones" : "/quality"}
+          href={to(short.length ? "/stones" : "/quality")}
         />
       </div>
-      {anySample && <p className="mt-2 text-[12.5px] text-ink-3">Orders, production, stones and quality still hold the demo&apos;s sample figures until you replace them on Data &amp; setup.</p>}
+      {owner && anySample && <p className="mt-2 text-[12.5px] text-ink-3">Orders, production, stones and quality still hold the demo&apos;s sample figures until you replace them on Data &amp; setup.</p>}
 
       <div className="mt-8 grid gap-5 lg:grid-cols-[1.6fr_1fr]">
         <Card
@@ -264,14 +280,19 @@ export default async function Overview() {
             />
           ) : (
             <p className="text-sm text-ink-2">
-              No weekly output yet. <Link href="/production" className="underline">Log a week</Link>.
+              No weekly output yet.{" "}
+              {to("/production") && (
+                <Link href="/production" className="underline">
+                  Log a week
+                </Link>
+              )}
             </p>
           )}
         </Card>
 
-        <Card title="Where samples are waiting" subtitle="Samples in progress, at their next step" actions={<Link className="btn btn-sm" href="/sampling">Open sampling</Link>}>
+        <Card title="Where samples are waiting" subtitle="Samples in progress, at their next step" actions={to("/sampling") && <Link className="btn btn-sm" href="/sampling">Open sampling</Link>}>
           {samples ? (
-            <BarList rows={samples.waiting.filter((w) => w.count > 0).map((w) => ({ label: w.name, value: w.count, href: "/sampling" }))} />
+            <BarList rows={samples.waiting.filter((w) => w.count > 0).map((w) => ({ label: w.name, value: w.count, href: to("/sampling") }))} />
           ) : (
             <p className="text-sm text-ink-2">Link the sampling sheet to see this.</p>
           )}
@@ -285,13 +306,13 @@ export default async function Overview() {
               rows={jw.data.vendors
                 .slice()
                 .sort((a, b) => b.pending - a.pending)
-                .map((v) => ({ label: v.name, value: v.pending, href: `/job-workers?vendor=${v.slug}`, note: `${inr(v.due)} payment due` }))}
+                .map((w) => ({ label: w.name, value: w.pending, href: to(`/job-workers?vendor=${w.slug}`), note: owner ? `${inr(w.due)} payment due` : undefined }))}
             />
           ) : (
             <p className="text-sm text-ink-2">{jw.error}</p>
           )}
         </Card>
-        <Card title="Late and at-risk orders" actions={<Link className="btn btn-sm" href="/orders">All orders</Link>} pad={false}>
+        <Card title="Late and at-risk orders" actions={to("/orders") && <Link className="btn btn-sm" href="/orders">All orders</Link>} pad={false}>
           {late.length + atRisk.length ? (
             <div className="max-h-[360px] overflow-auto">
               <table className="table">
@@ -328,7 +349,7 @@ export default async function Overview() {
       </div>
 
       <div className="mt-5 grid gap-5 lg:grid-cols-2">
-        <Card title="Stage load this week" subtitle="Pieces at each stage against weekly capacity" actions={<Link className="btn btn-sm" href="/production">Open production</Link>}>
+        <Card title="Stage load this week" subtitle="Pieces at each stage against weekly capacity" actions={to("/production") && <Link className="btn btn-sm" href="/production">Open production</Link>}>
           <div className="space-y-2.5">
             {load.map((l) => (
               <div key={l.stage.no} className="grid grid-cols-[150px_1fr_112px] items-center gap-3 text-[13px]">
@@ -345,7 +366,7 @@ export default async function Overview() {
           </div>
         </Card>
 
-        {openItems.length > 0 && (
+        {owner && openItems.length > 0 && (
           <Card className="scroll-mt-6" id="open-items" title="Open items" subtitle="Decisions and files still waiting, from the chat history" actions={<Link className="btn btn-sm" href="/setup">Manage</Link>}>
             <ul className="space-y-2">
               {openItems.map((it) => (

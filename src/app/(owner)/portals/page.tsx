@@ -9,10 +9,10 @@ import { Icon } from "@/components/icons";
 const CAN: { what: string; owner: boolean; staff: boolean | "allowed"; client: boolean | "own" }[] = [
   { what: "See all orders, money and payments", owner: true, staff: false, client: false },
   { what: "See job workers' phone numbers and dues", owner: true, staff: false, client: false },
-  { what: "Open a dashboard page (Sampling, Silver, Brass, Job workers, Photos, Orders, Inventory, Production, Stones, Quality, Calls)", owner: true, staff: "allowed", client: false },
-  { what: "Add and edit on those pages (orders, stock, production, stones, rejections, calls)", owner: true, staff: "allowed", client: false },
+  { what: "Open a dashboard tab (Overview, Find, Sampling, Silver, Brass, Job workers, Photos, Orders, Inventory, Production, Stones, Quality, Calls, Client requests)", owner: true, staff: "allowed", client: false },
+  { what: "Add and edit on those tabs (orders, stock, production, stones, rejections, calls, replies to clients)", owner: true, staff: "allowed", client: false },
   { what: "Update samples in the sampling sheet (step, delivery, note)", owner: true, staff: "allowed", client: false },
-  { what: "Change cells in a sheet page, values or formulas (whole table, or only selected columns)", owner: true, staff: "allowed", client: false },
+  { what: "Open a Google Sheet here: see only, change chosen columns, or change everything", owner: true, staff: "allowed", client: false },
   { what: "Add or delete rows in a sheet, choose its header row (Whole table access)", owner: true, staff: "allowed", client: false },
   { what: "Add, delete or rename columns, hide columns from staff", owner: true, staff: false, client: false },
   { what: "Delete entries, export CSV files", owner: true, staff: false, client: false },
@@ -130,6 +130,9 @@ export default async function PortalsPage() {
             </li>
             <li>Type their name. A 6-digit PIN is suggested; keep it or type your own.</li>
             <li>Under What can they do?, tick only the pages they need. They can add and edit there, but not delete, and never see money or phone numbers.</li>
+            <li>
+              To change it later, open <Link className="font-medium text-accent hover:underline" href="/access">Staff access</Link>: switch their dashboard tabs on or off, and choose their Google Sheets. Locked tabs show a lock in their menu, and they can ask you for them there.
+            </li>
             <li>
               Press <strong>Send on WhatsApp</strong>. They get the staff portal address, their name and PIN.
             </li>

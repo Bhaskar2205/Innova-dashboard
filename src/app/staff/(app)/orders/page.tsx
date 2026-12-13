@@ -1,26 +1,21 @@
+import { redirect } from "next/navigation";
 import { requireStaff } from "@/lib/accounts";
 import { isOpen, stageName } from "@/lib/derive";
 import { date, num, todayIso } from "@/lib/format";
 import { ORDER_STATUSES } from "@/lib/types";
 import { EntryForm } from "@/components/portal-forms";
-import { NoAccess, StaffShell } from "@/components/portal-shell";
-import { staffCan } from "@/lib/staff-access";
-import { staffLogout, staffOrderStage } from "../../actions";
+import { StaffShell } from "@/components/portal-shell";
+import { lockedPath, staffCan } from "@/lib/staff-access";
+import { staffOrderStage } from "../../actions";
 
 export default async function StaffOrders() {
   const { db, me } = await requireStaff();
-  if (!staffCan(me, "orders")) {
-    return (
-      <StaffShell name={me.name} title="Order stage" signOut={staffLogout}>
-        <NoAccess what="order stages" />
-      </StaffShell>
-    );
-  }
+  if (!staffCan(me, "orders")) redirect(lockedPath("orders"));
   const today = todayIso();
   const open = db.orders.filter(isOpen).sort((a, b) => a.dueDate.localeCompare(b.dueDate));
   const last = Math.max(...db.stages.map((s) => s.no));
   return (
-    <StaffShell name={me.name} title="Order stage" hint="ऑर्डर स्टेज · Choose the stage an order has reached, then Update. Soonest due first." signOut={staffLogout}>
+    <StaffShell title="Order stage" hint="ऑर्डर स्टेज · Choose the stage an order has reached, then Update. Soonest due first.">
       {open.length === 0 ? (
         <p className="rounded-xl border border-dashed border-border px-4 py-6 text-center text-[14px] text-ink-2">No open orders.</p>
       ) : (
