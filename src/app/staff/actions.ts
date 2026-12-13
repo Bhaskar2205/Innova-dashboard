@@ -1,6 +1,6 @@
 "use server";
 
-import { revalidatePath, updateTag } from "next/cache";
+import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { currentStaff, endSession, hashSecret, logActivity, sameName, startSession, verifySecret } from "@/lib/accounts";
@@ -12,7 +12,8 @@ import { a1Col, a1Tab, asText, canWriteSheets, readRange, writeCells } from "@/l
 import { applyStockMove, describeMove, qty } from "@/lib/inventory";
 import { clearTries, takeTry } from "@/lib/limits";
 import { loadSamplingTracker } from "@/lib/live";
-import { SHEETS_TAG } from "@/lib/sheets/fetch";
+import { markEdited } from "@/lib/sheets/copies";
+import { tabRowsNow } from "@/lib/sheets/fetch";
 import { accessTarget, hasAccess, staffCan } from "@/lib/staff-access";
 import { ORDER_STATUSES, STAFF_AREAS, type OrderStatus, type StaffArea, type StockMoveKind } from "@/lib/types";
 
@@ -234,9 +235,9 @@ export async function staffSampleUpdate(row: number, sku: string, fd: FormData):
   if (!canWriteSheets()) return { error: "Saving to the sampling sheet isn't switched on yet. The owner can set it up on Data & setup." };
   if (!Number.isInteger(row) || row < 2 || !sku) return { error: "This sample can't be updated from here. Update it in the sheet." };
 
-  const loaded = await loadSamplingTracker(await getDb());
+  const loaded = await loadSamplingTracker(await getDb(), { now: true });
   if (!loaded.ok) return { error: loaded.error };
-  const { source, tabName, data } = loaded.tracker;
+  const { source, gid, tabName, data } = loaded.tracker;
   const { cols } = data;
   const tab = a1Tab(tabName);
 
@@ -303,7 +304,9 @@ export async function staffSampleUpdate(row: number, sku: string, fd: FormData):
   }
   const text = `updated sample ${sku}: ${said.join(", ")}`;
   await updateDb((db) => logActivity(db, { by: who.name, role: "staff", text }));
-  updateTag(SHEETS_TAG);
+  // Read the tab again before answering, so the page comes back showing this change.
+  await markEdited(source.spreadsheetId);
+  await tabRowsNow(source.spreadsheetId, gid).catch(() => undefined);
   saved();
   return { message: `Saved in the sheet: ${sku}, ${said.join(", ")}.` };
 }

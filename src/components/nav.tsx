@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { logout } from "@/app/login/actions";
 import { staffLogout } from "@/app/staff/actions";
@@ -8,6 +7,7 @@ import { lockedPath } from "@/lib/staff-access";
 import { STAFF_AREAS } from "@/lib/types";
 import { BrandMark, Icon } from "./icons";
 import { Lozenge } from "./jewel";
+import { QuickLink } from "./quick-link";
 
 type Item = { href: string; label: string; icon: string; live?: boolean; locked?: boolean };
 type SheetLink = { href: string; label: string; locked?: boolean };
@@ -171,7 +171,7 @@ export function Nav({
             {g.items.map((it) => {
               const active = isActive(it.href);
               return (
-                <Link
+                <QuickLink
                   key={it.href}
                   href={it.href}
                   aria-current={active ? "page" : undefined}
@@ -198,7 +198,7 @@ export function Nav({
                     </span>
                   )}
                   {it.live && <span className="ml-1 h-1.5 w-1.5 rounded-full bg-good shadow-[0_0_0_3px_rgba(10,172,35,0.18)]" aria-label="live" />}
-                </Link>
+                </QuickLink>
               );
             })}
           </div>

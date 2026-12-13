@@ -6,6 +6,7 @@ import { departmentsOf, readTables, settingsFor, type TabTable } from "@/lib/she
 import { keyLabel, ownerOnlyKeys } from "@/lib/sheet-grid";
 import { requirePage } from "@/lib/viewer";
 import { Card, Empty, PageHeader, StatusPill } from "@/components/ui";
+import { LiveSheets } from "@/components/live-sheets";
 import type { DB, Source } from "@/lib/types";
 
 /**
@@ -256,6 +257,7 @@ export default async function FindPage({ searchParams }: PageProps<"/find">) {
           </div>
         </>
       )}
+      <LiveSheets minutes={10} />
     </>
   );
 }

@@ -46,7 +46,7 @@ export async function collectAlerts(db: DB): Promise<DepartmentAlert[]> {
   const today = todayIso();
   const byDep = new Map<string, DepartmentAlert>(deps.map((d) => [d.name, { dep: d, due: [], late: [] }]));
   for (const source of db.sources) {
-    for (const { tab, rows, headerIdx, keys, skuCol: skuC } of await readTables(db, source)) {
+    for (const { tab, rows, headerIdx, keys, skuCol: skuC } of await readTables(db, source, { now: true })) {
       const stepC = keys.indexOf(STEP_COL);
       const dateC = keys.indexOf(STEP_DATE_COL);
       if (stepC < 0 || dateC < 0) continue;

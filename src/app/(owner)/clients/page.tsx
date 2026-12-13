@@ -7,6 +7,7 @@ import { Card, Empty, PageHeader, StatTile, StatusPill, Tabs } from "@/component
 import { ActionButton, FormDialog } from "@/components/client";
 import { CredentialDialog } from "@/components/portal-forms";
 import { DataList } from "@/components/fields";
+import { LiveSheets } from "@/components/live-sheets";
 import { requirePage } from "@/lib/viewer";
 import {
   addClient,
@@ -199,6 +200,7 @@ export default async function ClientsPage({ searchParams }: PageProps<"/clients"
           )}
         </Card>
       )}
+      <LiveSheets minutes={30} />
     </>
   );
 }

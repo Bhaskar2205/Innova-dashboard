@@ -8,9 +8,11 @@ import { BarList, Card, Meter, SectionTitle, SourceBadge, StatTile, StatusPill }
 import { Icon } from "@/components/icons";
 import { Lozenge } from "@/components/jewel";
 import { readPhotoIndex } from "@/lib/photos";
+import { smallPhoto } from "@/lib/photo-url";
 import { stockRows } from "@/lib/inventory";
 import { LineChart } from "@/components/line-chart";
 import { ActionButton } from "@/components/client";
+import { LiveSheets } from "@/components/live-sheets";
 import { refreshSheets, toggleOpenItem } from "@/app/actions";
 import { waitingRequests } from "@/lib/staff-access";
 import { opens, requirePage } from "@/lib/viewer";
@@ -124,7 +126,7 @@ export default async function Overview() {
           </div>
         </div>
         <div className="relative mt-6 md:absolute md:right-8 md:top-8 md:mt-0">
-          <ActionButton action={refreshSheets} className="btn btn-gold btn-sm">
+          <ActionButton action={refreshSheets.bind(null, { kinds: ["jobwork", "sampling"] })} className="btn btn-gold btn-sm">
             Refresh sheets
           </ActionButton>
         </div>
@@ -216,7 +218,7 @@ export default async function Overview() {
               >
                 <div className="aspect-square bg-white p-3">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={p.url} alt={p.sku} loading="lazy" className="h-full w-full object-contain transition-transform duration-300 group-hover:scale-[1.04]" />
+                  <img src={smallPhoto(p.url, 480)} alt={p.sku} loading="lazy" decoding="async" className="h-full w-full object-contain transition-transform duration-300 group-hover:scale-[1.04]" />
                 </div>
                 <div className="border-t border-line px-3 py-2">
                   <div className="truncate text-[12.5px] font-medium">{p.sku}</div>
@@ -381,6 +383,7 @@ export default async function Overview() {
           </Card>
         )}
       </div>
+      <LiveSheets />
     </>
   );
 }

@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import { smallPhoto } from "@/lib/photo-url";
 import { Lightbox } from "./photo-grid";
 
 export type PortalSample = {
@@ -77,7 +78,7 @@ export function PortalSamples({ samples }: { samples: PortalSample[] }) {
               {s.photo ? (
                 <button type="button" onClick={() => setBig(withPhoto.indexOf(s))} className="group block aspect-square cursor-zoom-in bg-white" aria-label={`Enlarge photo of ${s.sku}`}>
                   {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={s.photo} alt={s.sku} loading="lazy" className="h-full w-full object-contain p-2 transition-transform duration-200 group-hover:scale-105" />
+                  <img src={smallPhoto(s.photo, 480)} alt={s.sku} loading="lazy" decoding="async" className="h-full w-full object-contain p-2 transition-transform duration-200 group-hover:scale-105" />
                 </button>
               ) : (
                 <div className="grid aspect-square place-items-center bg-surface-2 text-[12px] text-ink-3">No photo yet</div>

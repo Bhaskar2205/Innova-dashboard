@@ -67,8 +67,11 @@ clear the samples.
     too, so both show the same entries.
 - Product photos are downloaded from the sheets and kept with the data (in `data/photos/`
   on the office computer, or in the database online). Online they refresh every night.
-- Google Sheets are read live. Figures refresh every 5 minutes, or straight away with
-  **Refresh**. Sheets change only when someone edits them here: on the
+- Google Sheets are read live. Pages open at once from the last copy of each sheet, kept
+  with your data (in the online database, or in `data/sheets/` on the office computer). If
+  that copy is more than 2 minutes old, the open page checks Google in the background and
+  shows the new figures by itself. **Refresh** checks straight away. Only a sheet that was
+  never opened before has to be waited for. Sheets change only when someone edits them here: on the
   [sheet pages](#sheet-pages-synced-with-google), or staff you allow updating the sampling
   sheet (see [Staff updates to the sampling sheet](#staff-updates-to-the-sampling-sheet)).
   A sheet can be read in one of two ways:

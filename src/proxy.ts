@@ -12,7 +12,8 @@ import { isSheetPath, STAFF_COOKIE_NAME, staffPageArea } from "./lib/staff-acces
  * - Every other page is the owner's dashboard and needs the owner's password. Pages the
  *   owner can give to staff (Sampling, Orders …) also open for a signed-in staff member;
  *   the page itself then checks they were given it (lib/viewer requirePage).
- * - /photos checks sign-in itself, because owners, staff and clients all see photos.
+ * - /photos, /api/sheets and /api/access check sign-in themselves, because staff and
+ *   clients use them too.
  */
 const portalPrefix = (path: string, prefix: string) => path === prefix || path.startsWith(`${prefix}/`);
 
@@ -26,7 +27,7 @@ function onSameHost(request: NextRequest, path: string) {
 export async function proxy(request: NextRequest) {
   const path = request.nextUrl.pathname;
   const host = hostOnly(request.headers.get("host") ?? "");
-  const shared = path.startsWith("/photos/");
+  const shared = path.startsWith("/photos/") || path === "/api/sheets" || path === "/api/access";
   const staffPage = (!!staffPageArea(path) || isSheetPath(path)) && request.cookies.has(STAFF_COOKIE_NAME);
 
   for (const [domain, prefix] of [

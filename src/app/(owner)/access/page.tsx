@@ -7,6 +7,7 @@ import { Card, Empty, PageHeader, Tabs } from "@/components/ui";
 import { ActionButton } from "@/components/client";
 import { Icon } from "@/components/icons";
 import { MenuPreview, SheetLevels, TabSwitches } from "@/components/access-control";
+import { LiveSheets } from "@/components/live-sheets";
 import { answerAccessRequest } from "@/app/actions";
 
 const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
@@ -142,6 +143,7 @@ export default async function AccessPage({ searchParams }: PageProps<"/access">)
           sheets={db.sources.filter((s) => access[s.id]).map((s) => `${s.label} (${sheetAccessLabel(access[s.id])})`)}
         />
       </div>
+      <LiveSheets minutes={30} />
     </>
   );
 }

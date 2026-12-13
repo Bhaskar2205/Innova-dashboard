@@ -6,6 +6,7 @@ import { sheetUrl } from "@/lib/sheets/fetch";
 import { requireSheet } from "@/lib/viewer";
 import { ErrorBox, PageHeader, StatusPill, Tabs } from "@/components/ui";
 import { SheetGrid } from "@/components/sheet-grid";
+import { LiveSheets } from "@/components/live-sheets";
 
 /**
  * A linked Google Sheet, tab by tab, shown and edited like the sheet itself. While it is
@@ -68,7 +69,7 @@ export default async function SheetPage({ params, searchParams }: PageProps<"/sh
         <>
           {loaded.grid.warning && (
             <p className="mb-3 rounded-xl border border-[rgba(208,59,59,0.3)] bg-[rgba(208,59,59,0.06)] px-4 py-3 text-[13px] text-critical-ink">
-              Showing the copy from up to 5 minutes ago, read-only: {loaded.grid.warning}
+              Showing the last copy, read-only: {loaded.grid.warning}
             </p>
           )}
           <SheetGrid
@@ -97,6 +98,7 @@ export default async function SheetPage({ params, searchParams }: PageProps<"/sh
           />
         </>
       )}
+      <LiveSheets />
     </>
   );
 }

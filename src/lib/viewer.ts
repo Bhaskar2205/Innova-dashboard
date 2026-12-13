@@ -1,6 +1,7 @@
 import "server-only";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
+import { cache } from "react";
 import { currentStaff, STAFF_COOKIE } from "./accounts";
 import { AUTH_COOKIE, isSignedIn, passwordEnabled } from "./auth";
 import { lockedPath, sheetWhat, staffAreas, staffPageArea } from "./staff-access";
@@ -12,14 +13,14 @@ import type { StaffArea, StaffMember } from "./types";
  */
 export type Viewer = { role: "owner" } | { role: "staff"; me: StaffMember; areas: StaffArea[] };
 
-export async function viewer(): Promise<Viewer | null> {
+export const viewer = cache(async (): Promise<Viewer | null> => {
   const owner = await isSignedIn((await cookies()).get(AUTH_COOKIE)?.value);
   if (owner && passwordEnabled()) return { role: "owner" };
   // With no dashboard password set (the office computer) everyone counts as the owner, except someone signed in as staff.
   const s = await currentStaff();
   if (s) return { role: "staff", me: s.me, areas: staffAreas(s.me) };
   return owner ? { role: "owner" } : null;
-}
+});
 
 /**
  * For a dashboard page staff can be given: the owner, or a staff member with this

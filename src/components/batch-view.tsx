@@ -6,6 +6,7 @@ import { sheetUrl } from "@/lib/sheets/fetch";
 import { BATCH_STEPS } from "@/lib/sheets/batch";
 import { num, pct } from "@/lib/format";
 import { Card, Empty, ErrorBox, PageHeader, SourceBadge, StatTile } from "./ui";
+import { LiveSheets } from "./live-sheets";
 import { ActionButton } from "./client";
 import { SkuTable } from "./tables";
 import { BatchPicker } from "./batch-picker";
@@ -34,7 +35,7 @@ export async function BatchView({ kind, batchId }: { kind: "silver" | "brass"; b
               Open tab ↗
             </a>
           )}
-          <ActionButton action={refreshSheets}>Refresh</ActionButton>
+          <ActionButton action={refreshSheets.bind(null, ref ? { source: ref.source.id, gid: ref.gid } : { kinds: [kind] })}>Refresh</ActionButton>
         </>
       }
     />
@@ -205,6 +206,7 @@ export async function BatchView({ kind, batchId }: { kind: "silver" | "brass"; b
           </Card>
         </>
       )}
+      <LiveSheets />
     </>
   );
 }

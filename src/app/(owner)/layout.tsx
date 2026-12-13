@@ -1,5 +1,7 @@
 import { Suspense } from "react";
+import { AgentForOwner } from "@/components/agent-for-owner";
 import { NavFallback } from "@/components/nav";
+import { PageParts } from "@/components/page-parts";
 import { SideNav } from "@/components/side-nav";
 import { StatusIcon } from "@/components/ui";
 import { storageMode } from "@/lib/db";
@@ -11,6 +13,7 @@ export default function OwnerLayout({ children }: { children: React.ReactNode })
       <Suspense fallback={<NavFallback />}>
         <SideNav />
       </Suspense>
+      <PageParts />
       <main className="min-w-0 flex-1 px-4 py-6 md:px-10 md:py-9">
         <div className="rise mx-auto max-w-[1280px]">
           {storageMode() === "temporary" && (
@@ -35,6 +38,9 @@ export default function OwnerLayout({ children }: { children: React.ReactNode })
           </footer>
         </div>
       </main>
+      <Suspense>
+        <AgentForOwner />
+      </Suspense>
     </div>
   );
 }

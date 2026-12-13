@@ -1,6 +1,6 @@
 "use server";
 
-import { revalidatePath, updateTag } from "next/cache";
+import { revalidatePath } from "next/cache";
 import { logActivity } from "@/lib/accounts";
 import { getDb, updateDb } from "@/lib/db";
 import { todayIso } from "@/lib/format";
@@ -10,7 +10,7 @@ import { columnRules, departmentsOf } from "@/lib/sheet-data";
 import { ASSIGNED_COL, cellProblem, departmentOf, parseDate, sheetDate, splitNameDate, STEP_COL, STEP_DATE_COL } from "@/lib/tracking";
 import type { ColumnRule, HistoryEvent } from "@/lib/types";
 import { cleanCell, columnKeys, detectHeaderRow, formulaProblem, ownerOnlyKeys, keyLabel } from "@/lib/sheet-grid";
-import { SHEETS_TAG } from "@/lib/sheets/fetch";
+import { markEdited } from "@/lib/sheets/copies";
 import { viewer } from "@/lib/viewer";
 
 /**
@@ -85,8 +85,10 @@ async function headerNow(spreadsheetId: string, tabName: string, chosen: number 
 
 const fail = (e: unknown) => ({ error: e instanceof Error ? e.message : String(e) });
 
-function changed() {
-  updateTag(SHEETS_TAG);
+/** After a change in Google: the kept copies of that spreadsheet count as old, and open pages are read again. */
+async function changed(source: { spreadsheetId: string }) {
+  await markEdited(source.spreadsheetId);
+  revalidatePath("/", "layout");
 }
 
 /** Change one cell. was: the value the person saw, so a change made meanwhile by someone else isn't overwritten. */
@@ -154,7 +156,7 @@ export async function saveSheetCell(sheetId: string, gid: string, row: number, c
     if (v.role === "staff") {
       await updateDb((db) => logActivity(db, { by: v.me.name, role: "staff", text: `changed ${key.toLowerCase()} in row ${row} of ${source.label} · ${tab.name.trim()} to “${text.slice(0, 60)}”` }));
     }
-    changed();
+    await changed(source);
     return { message: `Saved ${a1Col(col)}${row}${extra}.` };
   } catch (e) {
     return fail(e);
@@ -237,8 +239,7 @@ export async function addTrackingColumns(sheetId: string, gid: string, everyTab:
   } catch (e) {
     return fail(e);
   }
-  changed();
-  revalidatePath("/", "layout");
+  await changed(ctx.source);
   return { message: done.length ? `Added STEP, ASSIGNED TO and STEP DATE to ${done.join(", ")}.` : "Every tab already has them." };
 }
 
@@ -339,8 +340,7 @@ export async function runSplit(sheetId: string, gid: string): Promise<Result> {
   } catch (e) {
     return fail(e);
   }
-  changed();
-  revalidatePath("/", "layout");
+  await changed(ctx.source);
   return { message: `Split ${found.length} columns (${found.map((k) => k.toLowerCase()).join(", ")}); ${moved} dates moved to their own columns.` };
 }
 
@@ -360,8 +360,7 @@ export async function insertSheetRow(sheetId: string, gid: string, at: number): 
   }
   await shiftHeaderRow(sheetId, gid, at, +1);
   await noteRow(ctx, `added row ${at}`);
-  changed();
-  revalidatePath("/", "layout");
+  await changed(ctx.source);
   return { message: `Added row ${at}.` };
 }
 
@@ -391,8 +390,7 @@ export async function deleteSheetRow(sheetId: string, gid: string, row: number, 
   }
   await shiftHeaderRow(sheetId, gid, row + 1, -1);
   await noteRow(ctx, `deleted row ${row}`);
-  changed();
-  revalidatePath("/", "layout");
+  await changed(ctx.source);
   return { message: `Deleted row ${row}.` };
 }
 
@@ -409,8 +407,7 @@ export async function insertSheetColumn(sheetId: string, gid: string, at: number
   } catch (e) {
     return fail(e);
   }
-  changed();
-  revalidatePath("/", "layout");
+  await changed(ctx.source);
   return { message: `Added column ${a1Col(at)}.` };
 }
 
@@ -426,8 +423,7 @@ export async function deleteSheetColumn(sheetId: string, gid: string, col: numbe
   } catch (e) {
     return fail(e);
   }
-  changed();
-  revalidatePath("/", "layout");
+  await changed(ctx.source);
   return { message: `Deleted column ${a1Col(col)} (${key.toLowerCase()}).` };
 }
 

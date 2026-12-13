@@ -2,6 +2,7 @@ import "server-only";
 import { promises as fs } from "fs";
 import os from "os";
 import path from "path";
+import { cache } from "react";
 import { connection } from "next/server";
 import { createSeed, envSources } from "./seed";
 import type { DB } from "./types";
@@ -154,12 +155,16 @@ async function writeRaw(db: DB, version: string): Promise<boolean> {
   return true;
 }
 
-/** Read the whole store. Marks the page as rendered per request. */
-export async function getDb(): Promise<DB> {
+/**
+ * Read the whole store. Marks the page as rendered per request. While one page is being
+ * made, its menu, sign-in check and contents share a single reading, so treat the result
+ * as read-only: changes go through updateDb.
+ */
+export const getDb = cache(async (): Promise<DB> => {
   await connection();
   await writeChain;
   return (await readRaw()).db;
-}
+});
 
 /**
  * Apply a change to the store. On this server, changes run one at a time. Online,

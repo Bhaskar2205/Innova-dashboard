@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
+import { smallPhoto } from "@/lib/photo-url";
 import { Metal } from "./jewel";
 
 export type GalleryItem = { key: string; url: string; title: string; sub: string; group: string; extra: string };
@@ -55,7 +56,7 @@ export function PhotoGrid({ items, groups }: { items: GalleryItem[]; groups: str
           >
             <div className="relative aspect-square overflow-hidden bg-white">
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={i.url} alt={i.title} loading="lazy" className="h-full w-full object-contain p-3 transition-transform duration-300 group-hover:scale-[1.05]" />
+              <img src={smallPhoto(i.url, 480)} alt={i.title} loading="lazy" decoding="async" className="h-full w-full object-contain p-3 transition-transform duration-300 group-hover:scale-[1.05]" />
               <span className="absolute left-2 top-2 rounded-full border border-border bg-surface/90 px-2 py-0.5 text-[10.5px] font-medium text-ink-2 backdrop-blur">
                 <Metal name={i.group === "Job work" ? "brass" : i.group === "Samples" ? "gold" : i.group}>{i.group}</Metal>
               </span>
@@ -180,7 +181,7 @@ export function Thumb({ url, alt, lines, onOpen, size = 40 }: { url?: string; al
         title="Click to enlarge"
       >
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={url} alt={alt} loading="lazy" className="h-full w-full object-contain p-0.5 transition-transform duration-200 group-hover:scale-110" />
+        <img src={smallPhoto(url, 160)} alt={alt} loading="lazy" decoding="async" className="h-full w-full object-contain p-0.5 transition-transform duration-200 group-hover:scale-110" />
       </button>
       {open && <Lightbox items={[{ url, title: alt, lines }]} index={0} onClose={() => setOpen(false)} />}
     </>

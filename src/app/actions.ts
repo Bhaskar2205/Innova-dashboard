@@ -1,6 +1,6 @@
 "use server";
 
-import { revalidatePath, updateTag } from "next/cache";
+import { revalidatePath } from "next/cache";
 import { after } from "next/server";
 import { getDb, newId, updateDb } from "@/lib/db";
 import { askPhotoRefresh, photosOnline, photoSyncAvailable, runPhotoSync } from "@/lib/photos";
@@ -16,7 +16,7 @@ import { accessTarget, areaLabels, areasFrom, cleanSheetAccess, hasAccess, sheet
 import { viewer } from "@/lib/viewer";
 import { applyStockMove, describeMove, STARTER_ITEMS } from "@/lib/inventory";
 import { clearTries } from "@/lib/limits";
-import { discoverTabs, SHEETS_TAG, spreadsheetIdFromUrl } from "@/lib/sheets/fetch";
+import { forgetUnused, rereadSheets, spreadsheetIdFromUrl, tabListNow, warmSheets, type SheetScope } from "@/lib/sheets/fetch";
 import {
   INVENTORY_CATEGORIES,
   INVENTORY_UNITS,
@@ -79,11 +79,13 @@ function noteStaff(db: DB, who: Editor, text: string) {
 
 /* ---------------- Google Sheets ---------------- */
 
-export async function refreshSheets(): Promise<Result> {
+/** Read sheets from Google now: all of them, or the ones a page shows. */
+export async function refreshSheets(scope?: SheetScope): Promise<Result> {
   await requireEditor("overview", "find", "sampling", "silver", "brass", "jobwork");
-  updateTag(SHEETS_TAG);
+  const problems = await rereadSheets(await getDb(), scope);
   done();
-  return { message: "Reloaded from Google Sheets." };
+  if (!problems.length) return { message: "Up to date with Google Sheets." };
+  return { error: `${problems[0]}${problems.length > 1 ? ` (and ${problems.length - 1} more)` : ""} The last copy is still shown.` };
 }
 
 /** Download each linked sheet as Excel and save the product photos from its IMAGE column. */
@@ -484,7 +486,7 @@ export async function addSource(fd: FormData): Promise<Result> {
   let title = "";
   let found: { gid: string; name: string }[] = [];
   try {
-    ({ title, tabs: found } = await discoverTabs(spreadsheetId));
+    ({ title, tabs: found } = await tabListNow(spreadsheetId));
   } catch (e) {
     return { error: e instanceof Error ? e.message : String(e) };
   }
@@ -506,6 +508,7 @@ export async function addSource(fd: FormData): Promise<Result> {
     return false;
   });
   if (exists) return { error: "That sheet is already linked for this purpose." };
+  await readNewTabs();
   done();
   const next = { jobwork: "Pick the job-work tab below.", sampling: "Every tab is shown on Sampling; untick any you don't need.", silver: "Now tick the batch tabs to show.", brass: "Now tick the batch tabs to show." }[kind];
   return { message: `Linked. ${next}` };
@@ -523,16 +526,25 @@ export async function setSourceTabs(sourceId: string, fd: FormData): Promise<Res
     const brassOnly = fd.get("brassOnly");
     if (s.kind === "brass") s.metalFilter = brassOnly ? "BRASS" : undefined;
   });
+  await readNewTabs();
   done();
+}
+
+/** Once the answer is sent, read newly linked tabs, so their pages open at once. */
+async function readNewTabs() {
+  const db = await getDb();
+  after(() => warmSheets(db).catch((e) => console.error("Reading new tabs:", e)));
 }
 
 export async function deleteSource(id: string): Promise<Result> {
   await requireSignIn();
+  const before = (await getDb()).sources;
   await updateDb((db) => {
     db.sources = db.sources.filter((s) => s.id !== id);
     // Built-in links would otherwise come back from the environment on the next read.
     db.meta.removedSources = [...new Set([...(db.meta.removedSources ?? []), id])];
   });
+  await forgetUnused(before, await getDb()).catch((e) => console.error("Sheet copies:", e));
   done();
 }
 

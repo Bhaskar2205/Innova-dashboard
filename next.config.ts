@@ -36,7 +36,16 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   cacheComponents: true,
-  partialPrefetching: true,
+  // false: a link the mouse or finger reaches loads the whole page, live data included.
+  // (With true, live data always waits for the click.) See components/quick-link.
+  partialPrefetching: false,
+  experimental: {
+    // A tab opened (or loaded ahead) in the last minute shows at once when it is opened
+    // again. Saving anything clears this, so your own changes always show.
+    staleTimes: { dynamic: 60, static: 60 },
+    // Menu links load their page when the mouse or finger reaches them (components/quick-link).
+    dynamicOnHover: true,
+  },
   poweredByHeader: false,
   headers: async () => [{ source: "/(.*)", headers: securityHeaders }],
   turbopack: {

@@ -28,6 +28,7 @@ import {
   toggleOpenItem,
 } from "@/app/actions";
 import { EntryForm } from "@/components/portal-forms";
+import { LiveSheets } from "@/components/live-sheets";
 
 const KIND_LABEL = { jobwork: "Job workers page", silver: "Silver batches page", brass: "Brass batches page", sampling: "Sampling page" } as const;
 
@@ -66,12 +67,12 @@ export default async function SetupPage() {
         eyebrow="Setup"
         title="Data & setup"
         subtitle="Which Google Sheets feed the live pages, your own records (import, export, clear the samples), and the open items from the chat history."
-        actions={<ActionButton action={refreshSheets}>Refresh sheets</ActionButton>}
+        actions={<ActionButton action={refreshSheets.bind(null, undefined)}>Refresh sheets</ActionButton>}
       />
 
       <Card
         title="Linked Google Sheets"
-        subtitle="Read live (refreshed every 5 minutes, or with Refresh). A sheet only changes when you or staff you allow edit it here."
+        subtitle="Pages open at once with the last figures and check Google in the background, so a change in a sheet shows within about 2 minutes, or straight away with Refresh. A sheet only changes when you or staff you allow edit it here."
         actions={
           <FormDialog trigger="+ Link a sheet" triggerClassName="btn btn-primary btn-sm" title="Link a Google Sheet" action={addSource}>
             <Grid>
@@ -200,6 +201,7 @@ export default async function SetupPage() {
           </div>
         </Card>
       </div>
+      <LiveSheets />
     </>
   );
 }

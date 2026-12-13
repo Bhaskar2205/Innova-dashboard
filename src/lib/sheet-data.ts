@@ -1,6 +1,6 @@
 import "server-only";
 import { a1Tab, canWriteSheets, readRange, readRanges } from "./google";
-import { fetchTabRows } from "./sheets/fetch";
+import { fetchTabRows, tabRowsNow } from "./sheets/fetch";
 import { todayIso } from "./format";
 import { cleanCell, columnKeys, detectHeaderRow, keyLabel, ownerOnlyKeys } from "./sheet-grid";
 import { allSteps, ASSIGNED_COL, DEFAULT_DEPARTMENTS, norm, rowTiming, STEP_COL, STEP_DATE_COL, type RowTiming } from "./tracking";
@@ -11,8 +11,8 @@ import type { ColumnRule, DB, SheetTab, Source } from "./types";
  * What a sheet page shows: one tab of a linked Google Sheet, as the person may see it.
  *
  * With the Google key set, the tab is read straight from Google (values and formulas),
- * and edits go back to Google. Without it, the copy kept for up to 5 minutes is shown
- * and nothing can be edited.
+ * and edits go back to Google. Without it, the last copy is shown (checked with Google in
+ * the background) and nothing can be edited.
  *
  * Staff never receive the owner-only columns (left empty here) or the rows above the
  * header row (titles and totals, which can hold money).
@@ -92,18 +92,16 @@ export function skuColumn(keys: string[], rows: string[][], from: number) {
 export type TabTable = { tab: SheetTab; rows: string[][]; headerIdx: number; keys: string[]; skuCol: number };
 
 /**
- * Every tab of a sheet, read in one request with the Google key (else each tab's
- * 5-minute copy). Tabs that can't be read are left out.
+ * Every tab of a sheet, from the last copies. With `now` (the morning calls), from Google
+ * itself: in one request with the Google key, else tab by tab. Tabs that can't be read
+ * are left out.
  */
-export async function readTables(db: DB, source: Source): Promise<TabTable[]> {
+export async function readTables(db: DB, source: Source, { now = false } = {}): Promise<TabTable[]> {
   const chosen = settingsFor(db, source.id).headerRows ?? {};
-  let all: (string[][] | null)[];
-  try {
-    if (!canWriteSheets()) throw new Error("no key");
-    all = await readRanges(source.spreadsheetId, source.tabs.map((t) => `${a1Tab(t.name)}!A1:ZZ`));
-  } catch {
-    all = await Promise.all(source.tabs.map((t) => fetchTabRows(source.spreadsheetId, t.gid).catch(() => null)));
-  }
+  const read = now ? tabRowsNow : fetchTabRows;
+  const oneByOne = () => Promise.all(source.tabs.map((t) => read(source.spreadsheetId, t.gid).catch(() => null)));
+  const all: (string[][] | null)[] =
+    now && canWriteSheets() ? await readRanges(source.spreadsheetId, source.tabs.map((t) => `${a1Tab(t.name)}!A1:ZZ`)).catch(oneByOne) : await oneByOne();
   const out: TabTable[] = [];
   source.tabs.forEach((tab, i) => {
     const raw = all[i];

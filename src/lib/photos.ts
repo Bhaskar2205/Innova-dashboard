@@ -2,11 +2,13 @@ import "server-only";
 import { createHash } from "crypto";
 import { promises as fs } from "fs";
 import path from "path";
+import { cache } from "react";
 import { after } from "next/server";
 import { strFromU8, unzipSync } from "fflate";
 import { KEY_PREFIX, dataDir, getDb, redis, redisPipeline, storageMode } from "./db";
 import { googleHeaders } from "./google";
-import { fetchTabRows } from "./sheets/fetch";
+import { tabRowsNow } from "./sheets/fetch";
+import { PHOTO_SIZES, type PhotoSize } from "./photo-url";
 import type { DB, Source } from "./types";
 
 /**
@@ -102,6 +104,9 @@ async function readStore(strict = false): Promise<PhotoStore> {
   return { sheets: { [LEGACY]: { label: "Earlier sync", updatedAt: old.updatedAt, triedAt: old.updatedAt, skus: old.skus ?? {}, jobwork: old.jobwork ?? {}, samples: {} } } };
 }
 
+/** One reading shared by everything on a page. */
+const storeForPage = cache(() => readStore());
+
 async function writeStore(store: PhotoStore) {
   const json = JSON.stringify(store);
   if (photosOnline()) {
@@ -149,24 +154,48 @@ async function savePhotos(files: [string, Uint8Array][]) {
 
 async function removePhotos(files: string[]) {
   if (!files.length) return;
+  const all = files.flatMap((f) => [f, ...PHOTO_SIZES.map((size) => smallName(f, size))]);
   if (photosOnline()) {
-    for (let i = 0; i < files.length; i += 200) await redis(["DEL", ...files.slice(i, i + 200).map(photoKey)]);
+    for (let i = 0; i < all.length; i += 200) await redis(["DEL", ...all.slice(i, i + 200).map(photoKey)]);
   } else {
-    await Promise.all(files.map((f) => fs.rm(path.join(photoDir(), f), { force: true })));
+    await Promise.all(all.map((f) => fs.rm(path.join(photoDir(), f), { force: true })));
   }
 }
 
-/** One photo's bytes, for the /photos/[file] route. */
-export async function readPhoto(file: string): Promise<Uint8Array | null> {
+async function readStored(name: string): Promise<Uint8Array | null> {
   if (photosOnline()) {
-    const v = await redis(["GET", photoKey(file)]);
+    const v = await redis(["GET", photoKey(name)]);
     return typeof v === "string" && v ? new Uint8Array(Buffer.from(v, "base64")) : null;
   }
   try {
-    return new Uint8Array(await fs.readFile(path.join(photoDir(), file)));
+    return new Uint8Array(await fs.readFile(path.join(photoDir(), name)));
   } catch {
     return null;
   }
+}
+
+/** The small version's name: 0123456789abcdef.s160.webp */
+const smallName = (file: string, size: PhotoSize) => `${file.slice(0, file.indexOf("."))}.s${size}.webp`;
+
+/**
+ * One photo's bytes, for the /photos/[file] route. A small version (for tables and grids)
+ * is made the first time it is asked for and kept, so lists of photos load quickly.
+ */
+export async function readPhoto(file: string, size?: PhotoSize): Promise<{ bytes: Uint8Array; type: string } | null> {
+  const type = file.endsWith(".webp") ? "image/webp" : file.endsWith(".png") ? "image/png" : file.endsWith(".gif") ? "image/gif" : "image/jpeg";
+  if (!size) {
+    const bytes = await readStored(file);
+    return bytes && { bytes, type };
+  }
+  const name = smallName(file, size);
+  const kept = await readStored(name);
+  if (kept) return { bytes: kept, type: "image/webp" };
+  const full = await readStored(file);
+  if (!full) return null;
+  const small = await webImage(full, size, 80);
+  if (!small) return { bytes: full, type };
+  after(() => savePhotos([[name, small]]).catch((e) => console.error("Small photo could not be kept:", e instanceof Error ? e.message : e)));
+  return { bytes: small, type: "image/webp" };
 }
 
 /* ---------- Which sheets, and which are due ---------- */
@@ -231,16 +260,15 @@ function flatten(store: PhotoStore, order: string[]): PhotoIndex {
  * All photos, merged across sheets. Online, also starts a background fetch when a
  * linked sheet is due, so photos appear (and stay current) without anyone syncing.
  */
-export async function readPhotoIndex(): Promise<PhotoIndex | null> {
-  const db = await getDb();
-  const store = await readStore();
+export const readPhotoIndex = cache(async (): Promise<PhotoIndex | null> => {
+  const [db, store, asked] = await Promise.all([getDb(), storeForPage(), askedAt()]);
   const groups = photoSheets(db);
-  if (photosOnline() && dueSheets(groups, store, Date.now(), await askedAt()).length) {
+  if (photosOnline() && dueSheets(groups, store, Date.now(), asked).length) {
     after(() => runPhotoSync(db).catch((e) => console.error("Photo sync failed:", e)));
   }
   const index = flatten(store, groups.map((g) => g.id));
   return index.updatedAt ? index : null;
-}
+});
 
 /** Just the lookups the tables need: SKU -> url, Sr -> url. */
 export async function photoMaps() {
@@ -267,7 +295,7 @@ export type SheetPhotoStatus = {
 
 /** Per linked sheet: when its photos were last fetched and how many it gave. Keyed by spreadsheet id. */
 export async function photoStatus(db: DB): Promise<Record<string, SheetPhotoStatus>> {
-  const store = await readStore();
+  const store = await storeForPage();
   const earlier = store.sheets[LEGACY]?.updatedAt;
   return Object.fromEntries(
     photoSheets(db).map((g) => {
@@ -394,11 +422,11 @@ let sharpLib: Promise<Sharp | null> | undefined;
 const loadSharp = () => (sharpLib ??= import("sharp").then((m) => m.default).catch(() => null));
 
 /** Shrink to web size. Falls back to the original picture if it can't be converted. */
-async function webImage(bytes: Uint8Array): Promise<Uint8Array | null> {
+async function webImage(bytes: Uint8Array, max = 1000, quality = 90): Promise<Uint8Array | null> {
   const sharp = await loadSharp();
   if (!sharp) return null;
   try {
-    const out = await sharp(bytes).rotate().resize({ width: 1000, height: 1000, fit: "inside", withoutEnlargement: true }).webp({ quality: 90, smartSubsample: true }).toBuffer();
+    const out = await sharp(bytes).rotate().resize({ width: max, height: max, fit: "inside", withoutEnlargement: true }).webp({ quality, smartSubsample: true }).toBuffer();
     return new Uint8Array(out);
   } catch {
     return null;
@@ -429,7 +457,7 @@ async function syncSheet(group: SheetGroup, known: Set<string>, deadline: number
     for (const tab of source.tabs) {
       const anchors = anchorsBySheet.get(tab.name) ?? [...anchorsBySheet.entries()].find(([n]) => n.trim() === tab.name.trim())?.[1];
       if (!anchors?.length) continue;
-      const rows = await fetchTabRows(group.id, tab.gid).catch(() => null);
+      const rows = await tabRowsNow(group.id, tab.gid).catch(() => null);
       if (!rows) continue;
 
       if (source.kind === "jobwork") {
@@ -556,7 +584,7 @@ async function syncSamplingSheet(group: SheetGroup, known: Set<string>, deadline
       pages++;
       const pics = rowPictures(html);
       if (!pics.size) continue;
-      const rows = await fetchTabRows(group.id, tab.gid).catch(() => null);
+      const rows = await tabRowsNow(group.id, tab.gid).catch(() => null);
       if (!rows) continue;
       const hi = findHeader(rows, (h) => h.includes("SKU"));
       if (hi < 0) continue;

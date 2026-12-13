@@ -44,3 +44,4 @@ data/db.json
 data/*.tmp
 data/photos/
 data/photos.json
+data/sheets/

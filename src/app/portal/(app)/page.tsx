@@ -8,6 +8,7 @@ import type { Order, RequestStatus } from "@/lib/types";
 import { Card, StatTile } from "@/components/ui";
 import { Lozenge } from "@/components/jewel";
 import { ClientShell } from "@/components/portal-shell";
+import { LiveSheets } from "@/components/live-sheets";
 import { PortalSamples, type PortalSample } from "@/components/portal-samples";
 import { clientLogout } from "../actions";
 
@@ -177,6 +178,7 @@ export default async function PortalHome() {
           </ul>
         )}
       </Card>
+      <LiveSheets />
     </ClientShell>
   );
 }

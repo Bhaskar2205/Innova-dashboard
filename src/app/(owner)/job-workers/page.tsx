@@ -8,6 +8,7 @@ import { inr, num, pct } from "@/lib/format";
 import { BarList, Card, ErrorBox, PageHeader, SourceBadge, StatTile, Tabs } from "@/components/ui";
 import { ActionButton } from "@/components/client";
 import { JobLinesTable, VendorLinesTable } from "@/components/tables";
+import { LiveSheets } from "@/components/live-sheets";
 import { refreshSheets } from "@/app/actions";
 
 export default async function JobWorkersPage({ searchParams }: PageProps<"/job-workers">) {
@@ -29,7 +30,7 @@ export default async function JobWorkersPage({ searchParams }: PageProps<"/job-w
               Open sheet ↗
             </a>
           )}
-          <ActionButton action={refreshSheets}>Refresh</ActionButton>
+          <ActionButton action={refreshSheets.bind(null, { kinds: ["jobwork"] })}>Refresh</ActionButton>
         </>
       }
     />
@@ -221,6 +222,7 @@ export default async function JobWorkersPage({ searchParams }: PageProps<"/job-w
           </Card>
         </>
       )}
+      <LiveSheets />
     </>
   );
 }

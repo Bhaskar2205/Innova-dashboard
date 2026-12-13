@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { Icon } from "./icons";
 import { Lozenge } from "./jewel";
+import { QuickLink } from "./quick-link";
 
 export function PageHeader({
   title,
@@ -85,7 +86,7 @@ export function Card({
   id?: string;
 }) {
   return (
-    <section id={id} className={`lux-card rounded-2xl border border-border bg-surface shadow-card ${className}`}>
+    <section id={id} className={`lux-card min-w-0 rounded-2xl border border-border bg-surface shadow-card ${className}`}>
       <span className="hairline-gold pointer-events-none absolute inset-x-6 top-0 h-px opacity-45" aria-hidden />
       {(title || actions) && (
         <div className="flex items-start justify-between gap-3 px-5 pt-5 md:px-6">
@@ -248,7 +249,7 @@ export function Tabs({ items }: { items: { href: string; label: ReactNode; activ
   return (
     <div className="mb-6 flex flex-wrap gap-1.5">
       {items.map((t) => (
-        <Link
+        <QuickLink
           key={t.href}
           href={t.href}
           scroll={false}
@@ -258,7 +259,7 @@ export function Tabs({ items }: { items: { href: string; label: ReactNode; activ
           }`}
         >
           {t.label}
-        </Link>
+        </QuickLink>
       ))}
     </div>
   );

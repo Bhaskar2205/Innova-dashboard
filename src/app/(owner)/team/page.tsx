@@ -7,6 +7,7 @@ import { Card, Empty, PageHeader, StatTile, StatusPill, Tabs } from "@/component
 import { ActionButton } from "@/components/client";
 import { CredentialDialog } from "@/components/portal-forms";
 import { AccessPicker } from "@/components/access-picker";
+import { LiveSheets } from "@/components/live-sheets";
 import { areaLabels, sheetLabels, staffAreas } from "@/lib/staff-access";
 import { sheetChoices } from "@/lib/sheet-data";
 import { addStaff, deleteStaff, resetStaffPin, setStaffActive } from "@/app/actions";
@@ -190,6 +191,7 @@ export default async function TeamPage({ searchParams }: PageProps<"/team">) {
         Stock entries are on <Link className="underline" href="/inventory">Inventory</Link>, production on <Link className="underline" href="/production">Production</Link>, rejections on{" "}
         <Link className="underline" href="/quality">Quality</Link> and stage changes on <Link className="underline" href="/orders">Orders</Link>.
       </p>
+      <LiveSheets minutes={30} />
     </>
   );
 }

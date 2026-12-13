@@ -11,6 +11,7 @@ import { ActionButton } from "@/components/client";
 import { ColumnChart } from "@/components/column-chart";
 import { SampleTable, type SampleRow } from "@/components/sample-table";
 import { StoneShape } from "@/components/jewel";
+import { LiveSheets } from "@/components/live-sheets";
 import { refreshSheets } from "@/app/actions";
 
 const MONTH = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -59,7 +60,7 @@ export default async function SamplingPage({ searchParams }: PageProps<"/samplin
             <a className="btn btn-sm" href={sheetUrl(source.spreadsheetId, active?.gid)} target="_blank" rel="noreferrer">
               Open sheet ↗
             </a>
-            <ActionButton action={refreshSheets}>Refresh</ActionButton>
+            <ActionButton action={refreshSheets.bind(null, { kinds: ["sampling"] })}>Refresh</ActionButton>
           </>
         }
       />
@@ -77,6 +78,7 @@ export default async function SamplingPage({ searchParams }: PageProps<"/samplin
       ) : (
         <OtherTab tab={tabs.find((t) => t.gid === active.key)!} />
       )}
+      <LiveSheets />
     </>
   );
 }

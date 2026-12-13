@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import { NavFallback } from "@/components/nav";
+import { PageParts } from "@/components/page-parts";
 import { StaffNav } from "@/components/side-nav";
 import { currentStaff } from "@/lib/accounts";
 import { staffAreas } from "@/lib/staff-access";
@@ -17,6 +18,7 @@ export default function StaffAppLayout({ children }: { children: React.ReactNode
       <Suspense fallback={<NavFallback />}>
         <Menu />
       </Suspense>
+      <PageParts />
       <main className="min-w-0 flex-1 px-4 pb-16 pt-5 md:px-10 md:py-9">{children}</main>
     </div>
   );

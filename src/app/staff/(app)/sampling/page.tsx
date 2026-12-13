@@ -10,6 +10,7 @@ import { EntryForm } from "@/components/portal-forms";
 import { StaffShell } from "@/components/portal-shell";
 import { lockedPath, staffCan } from "@/lib/staff-access";
 import { Thumb } from "@/components/photo-grid";
+import { LiveSheets } from "@/components/live-sheets";
 import { staffSampleUpdate } from "../../actions";
 
 /**
@@ -72,7 +73,7 @@ export default async function StaffSampling({ searchParams }: PageProps<"/staff/
     );
   }
 
-  const { data, fresh, warning } = loaded.tracker;
+  const { data } = loaded.tracker;
   const canEdit = canWriteSheets();
   const today = todayIso();
   const maps = await photoMaps();
@@ -108,11 +109,6 @@ export default async function StaffSampling({ searchParams }: PageProps<"/staff/
       {!canEdit && (
         <p className="mb-4 rounded-xl border border-[#d8ae63] bg-[rgba(216,174,99,0.12)] px-4 py-3 text-[13.5px]">
           You can see every sample. Saving changes from here switches on once the owner finishes the Google setup on Data &amp; setup.
-        </p>
-      )}
-      {warning && (
-        <p className="mb-4 rounded-xl border border-[rgba(208,59,59,0.3)] bg-[rgba(208,59,59,0.06)] px-4 py-3 text-[13px] text-critical-ink">
-          Showing the copy from up to 5 minutes ago. {warning}
         </p>
       )}
 
@@ -254,7 +250,8 @@ export default async function StaffSampling({ searchParams }: PageProps<"/staff/
           Show more ({num(shown.length - limit)} left)
         </Link>
       )}
-      <p className="mt-6 text-center text-[11.5px] text-ink-3">{fresh ? "Read from the sheet just now." : "Read from the sheet in the last 5 minutes."}</p>
+      <p className="mt-6 text-center text-[11.5px] text-ink-3">Changes made in the Google Sheet show here within about 2 minutes.</p>
+      <LiveSheets />
     </StaffShell>
   );
 }

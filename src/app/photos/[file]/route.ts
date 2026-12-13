@@ -1,24 +1,42 @@
 import { cookies } from "next/headers";
-import { currentClient, currentStaff } from "@/lib/accounts";
+import { currentClient, currentStaff, STAFF_COOKIE, CLIENT_COOKIE } from "@/lib/accounts";
 import { AUTH_COOKIE, isSignedIn } from "@/lib/auth";
 import { readPhoto } from "@/lib/photos";
+import { PHOTO_SIZES } from "@/lib/photo-url";
 
-const TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp" };
+/**
+ * A page can show 50 photos at once. Checking a staff or client sign-in reads the
+ * database, so one that was right is trusted for a minute, for photos only.
+ */
+const checked = new Map<string, number>();
+const TRUST_MS = 60_000;
+
+async function maySeePhotos() {
+  const jar = await cookies();
+  if (await isSignedIn(jar.get(AUTH_COOKIE)?.value)) return true;
+  const pass = `${jar.get(STAFF_COOKIE)?.value ?? ""}|${jar.get(CLIENT_COOKIE)?.value ?? ""}`;
+  if (pass === "|") return false;
+  if ((checked.get(pass) ?? 0) > Date.now()) return true;
+  if (!(await currentStaff()) && !(await currentClient())) return false;
+  if (checked.size > 500) checked.clear();
+  checked.set(pass, Date.now() + TRUST_MS);
+  return true;
+}
 
 /**
  * Serves product photos from data/photos, or from the database online. Files are
  * named by content hash, so they never change and browsers can keep them.
- * Open to the owner, signed-in staff and signed-in clients.
+ * ?s=160 or ?s=480 gives a small version. Open to the owner, signed-in staff and
+ * signed-in clients.
  */
-export async function GET(_req: Request, ctx: RouteContext<"/photos/[file]">) {
+export async function GET(request: Request, ctx: RouteContext<"/photos/[file]">) {
   const { file } = await ctx.params;
-  const m = /^([a-f0-9]{16})\.(png|jpe?g|gif|webp)$/.exec(file);
-  if (!m) return new Response("Not found", { status: 404 });
-  const owner = await isSignedIn((await cookies()).get(AUTH_COOKIE)?.value);
-  if (!owner && !(await currentStaff()) && !(await currentClient())) return new Response("Please sign in.", { status: 401 });
-  const bytes = await readPhoto(file).catch(() => null);
-  if (!bytes) return new Response("Not found", { status: 404 });
-  return new Response(new Uint8Array(bytes), {
-    headers: { "Content-Type": TYPES[m[2]], "Cache-Control": "private, max-age=31536000, immutable" },
+  if (!/^[a-f0-9]{16}\.(png|jpe?g|gif|webp)$/.test(file)) return new Response("Not found", { status: 404 });
+  if (!(await maySeePhotos())) return new Response("Please sign in.", { status: 401 });
+  const asked = new URL(request.url).searchParams.get("s");
+  const photo = await readPhoto(file, PHOTO_SIZES.find((s) => String(s) === asked)).catch(() => null);
+  if (!photo) return new Response("Not found", { status: 404 });
+  return new Response(new Uint8Array(photo.bytes), {
+    headers: { "Content-Type": photo.type, "Cache-Control": "private, max-age=31536000, immutable" },
   });
 }

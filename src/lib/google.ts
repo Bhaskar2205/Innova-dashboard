@@ -111,6 +111,7 @@ async function sheetsApi(path: string, init?: RequestInit): Promise<unknown> {
     ...init,
     headers: { Authorization: `Bearer ${await accessToken()}`, "Content-Type": "application/json" },
     cache: "no-store",
+    signal: AbortSignal.timeout(30_000),
   });
   const body = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
   if (res.ok) return body;
