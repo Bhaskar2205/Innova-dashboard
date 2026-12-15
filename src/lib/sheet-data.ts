@@ -207,6 +207,15 @@ export async function loadGrid(db: DB, source: Source, tab: SheetTab, v: Viewer)
     const people = issuedToNames(db, values);
     for (const c of Object.keys(rules)) if (rules[+c].add === "issuedTo") rules[+c] = { ...rules[+c], options: [...new Set([...(rules[+c].options ?? []), ...people])] };
   }
+  // A list column's own entries always fit it (NA, a number in STATUS…): the dropdown offers
+  // the list, but nothing already in the sheet is marked as wrong because of it.
+  for (const c of Object.keys(rules)) {
+    const r = rules[+c];
+    if (!r.add || !r.options?.length) continue;
+    const offered = new Set(r.options.map(norm));
+    const fits = [...new Set(rows.slice(headerIdx + 1).map((row) => row[+c] ?? "").filter((x) => x && !x.startsWith("=") && !offered.has(norm(x))))];
+    if (fits.length) rules[+c] = { ...r, fits };
+  }
   const today = todayIso();
   const stepC = keys.indexOf(STEP_COL);
   const dateC = keys.indexOf(STEP_DATE_COL);
@@ -334,7 +343,8 @@ export type Catalog = {
 // Brands and collections as written in the sheets, from the last copies (refreshed with them).
 let fromSheets: { at: number; pairs: [string, string][]; brands: string[]; collections: string[]; values: Record<ValueList, string[]>; statusesBySheet: Record<string, string[]> } | null = null;
 const CATALOG_MS = 2 * 60_000;
-const useful = (v: string) => !!v && v.length <= 40 && !v.startsWith("=") && !v.startsWith("#") && !/^[\d.,\s-]+$/.test(v) && !["TOTAL", "N/A", "NA"].includes(norm(v));
+// What can be offered in a dropdown: not numbers, formulas, placeholders, or anything holding a phone number.
+const useful = (v: string) => !!v && v.length <= 40 && !v.startsWith("=") && !v.startsWith("#") && !/^[\d.,\s-]+$/.test(v) && !/\d{7,}/.test(v) && !["TOTAL", "N/A", "NA"].includes(norm(v));
 
 /**
  * Every brand, collection, product, metal, status and plating type in the linked sheets, and which collections

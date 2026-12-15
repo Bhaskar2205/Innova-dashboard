@@ -201,7 +201,14 @@ export type ListName = "brands" | "collections" | "issuedTo" | "products" | "met
  * collections found in every sheet; a collection cell offers that row's brand's collections.
  * add: the dropdown has a + button that adds a new name to that list.
  */
-export type ColumnRule = { type?: "text" | "number" | "date" | "choice" | "person" | "brand" | "collection"; options?: string[]; required?: boolean; add?: ListName };
+export type ColumnRule = {
+  type?: "text" | "number" | "date" | "choice" | "person" | "brand" | "collection";
+  options?: string[];
+  required?: boolean;
+  add?: ListName;
+  /** Values that fit the column without being offered in its dropdown (what its cells already hold). */
+  fits?: string[];
+};
 
 /** A department: its steps, how many days an SKU may stay in them, and who is called. */
 export type Department = { id: string; name: string; steps: string[]; days: number; person: string; phone: string };

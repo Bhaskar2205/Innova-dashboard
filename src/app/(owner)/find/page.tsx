@@ -77,7 +77,7 @@ export default async function FindPage({ searchParams }: PageProps<"/find">) {
           for (const r of t.rows.slice(t.headerIdx + 1)) {
             if (ofBrand && norm(brandOf(t, r) ?? "") !== norm(ofBrand)) continue;
             const val = (r[c] ?? "").trim();
-            if (!val || val.length > 40 || /^\d+([.,]\d+)?$/.test(val)) continue;
+            if (!val || val.length > 40 || /^\d+([.,]\d+)?$/.test(val) || /\d{7,}/.test(val)) continue;
             const e = m.get(norm(val));
             if (e) e[1]++;
             else m.set(norm(val), [val, 1]);
