@@ -1,8 +1,12 @@
 "use client";
 
+import Link from "next/link";
+
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition, type KeyboardEvent } from "react";
 import { colLetter, keyLabel } from "@/lib/sheet-grid";
 import { Icon } from "@/components/icons";
+import { Lightbox } from "@/components/photo-grid";
+import { smallPhoto } from "@/lib/photo-url";
 import { cellProblem, DONE_STEPS, norm, parseDate, sheetDate, STEP_COL, type RowTiming } from "@/lib/tracking";
 import type { ColumnRule, HistoryEvent } from "@/lib/types";
 import {
@@ -59,9 +63,14 @@ export type SheetGridProps = {
   departments: { name: string; steps: string[] }[];
   /** Start with this in the search box (from a link, e.g. Find). */
   initialQuery?: string;
+  /** Saved photo for a sheet row (by row number), shown in the IMAGE column. */
+  photos?: Record<number, string>;
 };
 
 const ROW_H = 30;
+/** Body rows are taller when the tab shows photos. */
+const PHOTO_ROW_H = 58;
+const NO_PHOTOS: Record<number, string> = {};
 const COL_W = 136;
 const NUM_W = 54;
 const OVERSCAN = 12;
@@ -107,6 +116,7 @@ export function SheetGrid(p: SheetGridProps) {
   const [colF, setColF] = useState<Record<number, string>>({});
   const [extraCols, setExtraCols] = useState<number[]>([]);
   const [showFilters, setShowFilters] = useState(false);
+  const [bigPhoto, setBigPhoto] = useState<number | null>(null);
   const filterBox = useRef<HTMLDivElement>(null);
   // The filter panel closes on a click outside it or Esc.
   useEffect(() => {
@@ -285,10 +295,18 @@ export function SheetGrid(p: SheetGridProps) {
     return () => ro.disconnect();
   }, []);
 
+  // Photos go in the IMAGE column (or, without one, next to the SKU).
+  const photos = p.photos ?? NO_PHOTOS;
+  const imageKey = p.cols.find((c) => (p.keys[c] ?? "").startsWith("IMAGE"));
+  const photoCol = Object.keys(photos).length ? (imageKey ?? (p.cols.includes(p.skuCol) ? p.skuCol : -1)) : -1;
+  const bodyH = photoCol >= 0 ? PHOTO_ROW_H : ROW_H;
+  const photoRows = useMemo(() => (photoCol >= 0 ? body.filter((idx) => photos[p.rowNums[idx]]) : []), [photoCol, body, photos, p.rowNums]);
+  const photoTitle = (idx: number) => (p.skuCol >= 0 ? (p.rows[idx]?.[p.skuCol] ?? "").trim() : "") || `Row ${p.rowNums[idx]}`;
+
   const headH = (frozen.length + 1) * ROW_H;
-  // Body row i sits at headH + i × ROW_H; the frozen rows cover the top of the view.
-  const first = Math.max(0, Math.floor(scrollTop / ROW_H) - OVERSCAN);
-  const last = Math.min(body.length, Math.ceil((scrollTop + viewH - headH) / ROW_H) + OVERSCAN);
+  // Body row i sits at headH + i × bodyH; the frozen rows cover the top of the view.
+  const first = Math.max(0, Math.floor(scrollTop / bodyH) - OVERSCAN);
+  const last = Math.min(body.length, Math.ceil((scrollTop + viewH - headH) / bodyH) + OVERSCAN);
 
   const run = useCallback(
     (work: () => Promise<Res>, onError?: () => void) => {
@@ -351,9 +369,9 @@ export function SheetGrid(p: SheetGridProps) {
     setSel({ i, c });
     const el = scroller.current;
     if (el) {
-      const top = headH + i * ROW_H;
+      const top = headH + i * bodyH;
       if (top < el.scrollTop + headH) el.scrollTop = top - headH;
-      else if (top + ROW_H > el.scrollTop + el.clientHeight) el.scrollTop = top + ROW_H - el.clientHeight;
+      else if (top + bodyH > el.scrollTop + el.clientHeight) el.scrollTop = top + bodyH - el.clientHeight;
     }
   }
 
@@ -632,6 +650,11 @@ export function SheetGrid(p: SheetGridProps) {
               <button type="button" className="btn btn-sm" onClick={() => openHistory(selSku)}>
                 History of {selSku}
               </button>
+              {p.owner && (
+                <Link className="btn btn-sm" href={`/sku/${encodeURIComponent(selSku)}`}>
+                  Full status
+                </Link>
+              )}
             </>
           ) : (
             <span className="text-ink-3">Click any cell in a row to see that SKU&apos;s history.</span>
@@ -842,7 +865,7 @@ export function SheetGrid(p: SheetGridProps) {
           <tbody>
             {first > 0 && (
               <tr aria-hidden>
-                <td colSpan={p.cols.length + 1} style={{ height: first * ROW_H, padding: 0, border: 0 }} />
+                <td colSpan={p.cols.length + 1} style={{ height: first * bodyH, padding: 0, border: 0 }} />
               </tr>
             )}
             {body.slice(first, last).map((idx, k) => {
@@ -851,7 +874,7 @@ export function SheetGrid(p: SheetGridProps) {
               // Solid colours: the row numbers stay put while the row scrolls under them.
               const numBg = t?.state === "late" ? "#d75858" : t?.state === "due" ? "#e0be82" : undefined;
               return (
-                <tr key={idx} style={{ height: ROW_H }}>
+                <tr key={idx} style={{ height: bodyH }}>
                   <th
                     className={`sticky left-0 z-10 border-b border-r border-line bg-surface-2 text-[11.5px] font-medium ${numBg ? "text-white" : "text-ink-3"} ${p.owner || p.rowTools ? "cursor-pointer hover:text-ink" : ""} ${sel?.i === i && !numBg ? "text-ink" : ""}`}
                     style={numBg ? { background: numBg } : undefined}
@@ -932,6 +955,23 @@ export function SheetGrid(p: SheetGridProps) {
                               }}
                             />
                           )
+                        ) : c === photoCol && photos[p.rowNums[idx]] ? (
+                          <span className="flex h-full items-center gap-2">
+                            <button
+                              type="button"
+                              className="h-[50px] w-[50px] shrink-0 cursor-zoom-in overflow-hidden rounded-md border border-border bg-white hover:border-gold"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setBigPhoto(photoRows.indexOf(idx));
+                              }}
+                              aria-label={`Enlarge photo of ${photoTitle(idx)}`}
+                              title="Click to enlarge"
+                            >
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img src={smallPhoto(photos[p.rowNums[idx]], 160)} alt={photoTitle(idx)} loading="lazy" decoding="async" className="h-full w-full object-contain p-0.5" />
+                            </button>
+                            {value && <span className="min-w-0 truncate">{value}</span>}
+                          </span>
                         ) : (
                           value
                         )}
@@ -943,12 +983,20 @@ export function SheetGrid(p: SheetGridProps) {
             })}
             {last < body.length && (
               <tr aria-hidden>
-                <td colSpan={p.cols.length + 1} style={{ height: (body.length - last) * ROW_H, padding: 0, border: 0 }} />
+                <td colSpan={p.cols.length + 1} style={{ height: (body.length - last) * bodyH, padding: 0, border: 0 }} />
               </tr>
             )}
           </tbody>
         </table>
       </div>
+      {bigPhoto !== null && bigPhoto >= 0 && (
+        <Lightbox
+          items={photoRows.map((idx) => ({ url: photos[p.rowNums[idx]], title: photoTitle(idx), lines: [`Row ${p.rowNums[idx]}`], href: p.owner && p.skuCol >= 0 && (p.rows[idx]?.[p.skuCol] ?? "").trim() ? `/sku/${encodeURIComponent((p.rows[idx]?.[p.skuCol] ?? "").trim())}` : undefined }))}
+          index={bigPhoto}
+          onIndex={setBigPhoto}
+          onClose={() => setBigPhoto(null)}
+        />
+      )}
       <p className="mt-2 text-[12px] text-ink-3">
         {p.live ? "Changes are saved straight into the Google Sheet. " : ""}
         Grey cells can&apos;t be changed by you{p.owner ? "" : " (other departments' columns)"}. Orange cells are required but empty; red text doesn&apos;t fit its column. A red row

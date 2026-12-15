@@ -16,8 +16,8 @@ export async function GET(_req: Request, ctx: RouteContext<"/export/[collection]
 
   switch (collection) {
     case "orders":
-      header = ["order_id", "client", "country", "product", "metal", "stone", "stones_per_pc", "qty_pcs", "order_value_inr", "order_date", "due_date", "stage_no", "unit", "status", "notes"];
-      rows = db.orders.map((o) => [o.id, o.client, o.country, o.product, o.metal, o.stone, o.stonesPerPc, o.qty, o.value, o.orderDate, o.dueDate, o.stageNo, o.unit, o.status, o.notes]);
+      header = ["order_id", "client", "country", "product", "metal", "stone", "stones_per_pc", "qty_pcs", "order_value_inr", "order_date", "due_date", "stage_no", "status", "notes"];
+      rows = db.orders.map((o) => [o.id, o.client, o.country, o.product, o.metal, o.stone, o.stonesPerPc, o.qty, o.value, o.orderDate, o.dueDate, o.stageNo, o.status, o.notes]);
       break;
     case "weekly":
       header = ["week_start", "cast_pcs", "set_pcs", "qc_passed_pcs", "qc_rejected_pcs", "dispatched_pcs"];

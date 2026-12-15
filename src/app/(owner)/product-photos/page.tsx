@@ -8,7 +8,8 @@ import { SheetPhotoLine } from "@/components/photo-status";
 import { syncPhotosAction } from "@/app/actions";
 
 export default async function ProductPhotosPage() {
-  await requirePage("photos");
+  const v = await requirePage("photos");
+  const owner = v.role === "owner";
   const db = await getDb();
   const [idx, status] = await Promise.all([readPhotoIndex(), photoStatus(db)]);
   const online = photosOnline();
@@ -21,6 +22,7 @@ export default async function ProductPhotosPage() {
       title: p.sku,
       sub: p.collection,
       group: p.metal === "BRASS" ? "Brass" : "Silver",
+      href: owner ? `/sku/${encodeURIComponent(p.sku)}` : undefined,
       extra: [p.product, p.tabs.join(", ")].filter(Boolean).join(" · "),
     })),
     ...Object.entries(idx?.jobwork ?? {}).map(([sr, p]) => ({
@@ -37,6 +39,7 @@ export default async function ProductPhotosPage() {
       title: p.sku,
       sub: p.tab,
       group: "Samples",
+      href: owner ? `/sku/${encodeURIComponent(p.sku)}` : undefined,
       extra: `Sampling sheet, ${p.tab}`,
     })),
   ];

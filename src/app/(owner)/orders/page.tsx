@@ -167,7 +167,6 @@ export default async function OrdersPage({ searchParams }: PageProps<"/orders">)
                         ) : (
                           <>
                             {o.stageNo}. {stageName(db.stages, o.stageNo)}
-                            <div className="text-xs text-ink-3">{o.unit}</div>
                           </>
                         )}
                       </td>
@@ -210,7 +209,6 @@ export default async function OrdersPage({ searchParams }: PageProps<"/orders">)
 
 /** money: false for staff, who don't see or change the order value (the server keeps it as it was). */
 function OrderFields({ db, order, money = true }: { db: DB; order?: Order; money?: boolean }) {
-  const units = [...new Set(db.stages.map((s) => s.unit).concat(db.orders.map((o) => o.unit)))].filter(Boolean);
   return (
     <Grid>
       {order && <input type="hidden" name="id" value={order.id} />}
@@ -235,7 +233,6 @@ function OrderFields({ db, order, money = true }: { db: DB; order?: Order; money
         defaultValue={order?.stageNo ?? 1}
         options={db.stages.map((s) => ({ value: s.no, label: `${s.no}. ${s.name}` }))}
       />
-      <SelectField label="Unit" name="unit" defaultValue={order?.unit ?? units[0]} options={units} />
       <SelectField label="Status" name="status" defaultValue={order?.status ?? "On track"} options={[...ORDER_STATUSES]} span2 />
       <TextArea label="Notes" name="notes" defaultValue={order?.notes} rows={2} />
     </Grid>

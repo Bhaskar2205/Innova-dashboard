@@ -229,7 +229,13 @@ export default async function FindPage({ searchParams }: PageProps<"/find">) {
                           </td>
                           {cols.map((c) => (
                             <td key={c} className={`max-w-[220px] truncate py-1.5 pr-3 ${c === t.skuCol ? "font-medium" : ""}`} title={h.cells[c] ?? ""}>
-                              {h.cells[c] ?? ""}
+                              {c === t.skuCol && v.role === "owner" && (h.cells[c] ?? "").trim() ? (
+                                <Link href={`/sku/${encodeURIComponent((h.cells[c] ?? "").trim())}`} className="text-accent underline decoration-dotted underline-offset-2 hover:decoration-solid">
+                                  {h.cells[c]}
+                                </Link>
+                              ) : (
+                                (h.cells[c] ?? "")
+                              )}
                             </td>
                           ))}
                           <td className="whitespace-nowrap py-1.5">

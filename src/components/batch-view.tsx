@@ -12,7 +12,8 @@ import { SkuTable } from "./tables";
 import { BatchPicker } from "./batch-picker";
 import { refreshSheets } from "@/app/actions";
 
-export async function BatchView({ kind, batchId }: { kind: "silver" | "brass"; batchId?: string }) {
+/** owner: SKU codes link to their full status page. */
+export async function BatchView({ kind, batchId, owner = false }: { kind: "silver" | "brass"; batchId?: string; owner?: boolean }) {
   const db = await getDb();
   const list = batchList(db, kind);
   const title = kind === "silver" ? "Silver batches" : "Brass batches";
@@ -202,7 +203,7 @@ export async function BatchView({ kind, batchId }: { kind: "silver" | "brass"; b
                 </>
               )
             } pad={false}>
-            <SkuTable skus={d.skus} steps={[...BATCH_STEPS]} photos={skuPhotos} />
+            <SkuTable skus={d.skus} steps={[...BATCH_STEPS]} photos={skuPhotos} linkSkus={owner} />
           </Card>
         </>
       )}

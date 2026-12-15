@@ -1,11 +1,14 @@
 "use client";
 
+import Link from "next/link";
+
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { smallPhoto } from "@/lib/photo-url";
 import { Metal } from "./jewel";
 
-export type GalleryItem = { key: string; url: string; title: string; sub: string; group: string; extra: string };
+/** href: where "See SKU status" goes in the large view (SKU photos, owner only). */
+export type GalleryItem = { key: string; url: string; title: string; sub: string; group: string; extra: string; href?: string };
 
 export function PhotoGrid({ items, groups }: { items: GalleryItem[]; groups: string[] }) {
   const [q, setQ] = useState("");
@@ -78,7 +81,7 @@ export function PhotoGrid({ items, groups }: { items: GalleryItem[]; groups: str
       )}
       {big !== null && (
         <Lightbox
-          items={shown.map((i) => ({ url: i.url, title: i.title, lines: [i.group, i.sub, i.extra] }))}
+          items={shown.map((i) => ({ url: i.url, title: i.title, lines: [i.group, i.sub, i.extra], href: i.href }))}
           index={big}
           onIndex={setBig}
           onClose={() => setBig(null)}
@@ -88,7 +91,7 @@ export function PhotoGrid({ items, groups }: { items: GalleryItem[]; groups: str
   );
 }
 
-export type LightboxItem = { url: string; title: string; lines?: string[] };
+export type LightboxItem = { url: string; title: string; lines?: string[]; href?: string };
 
 /**
  * Full-screen photo viewer. Esc or a click outside closes it; arrow keys and the
@@ -147,6 +150,11 @@ export function Lightbox({ items, index, onClose, onIndex }: { items: LightboxIt
             {item.lines && item.lines.filter(Boolean).length > 0 && <div className="mt-0.5 text-[13px] text-ink-2">{item.lines.filter(Boolean).join(" · ")}</div>}
           </div>
           <div className="flex shrink-0 items-center gap-3">
+            {item.href && (
+              <Link className="btn btn-sm btn-primary" href={item.href} onClick={(e) => e.stopPropagation()}>
+                See SKU status
+              </Link>
+            )}
             {many && (
               <span className="tnum text-[12.5px] text-ink-3">
                 {index + 1} of {items.length}

@@ -15,7 +15,7 @@ export const STEP_DATE_COL = "STEP DATE";
 
 /** The owner's day limits, per department (whole group of steps). Editable on Data & setup. */
 export const DEFAULT_DEPARTMENTS: Department[] = [
-  { id: "cad", name: "CAD / CAM", steps: ["CAD", "CAM"], days: 3, person: "", phone: "" },
+  { id: "cad", name: "CAD / CAM", steps: ["CAD", "CAM", "Wax pieces"], days: 3, person: "", phone: "" },
   { id: "wax", name: "Wax and casting", steps: ["Wax injection", "Tree cleaning", "Casting"], days: 5, person: "", phone: "" },
   { id: "production", name: "Production", steps: ["Handover 1", "Filing", "Polishing", "Plating", "Stone setting", "Enamel"], days: 7, person: "", phone: "" },
   { id: "qc", name: "QC", steps: ["QC"], days: 1, person: "", phone: "" },

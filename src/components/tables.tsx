@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+
 import { useMemo, useState } from "react";
 import type { JobLine, VendorLine } from "@/lib/sheets/jobwork";
 import type { BatchSku } from "@/lib/sheets/batch";
@@ -143,7 +145,8 @@ export function VendorLinesTable({ lines, photos = {}, money = true }: { lines: 
   );
 }
 
-export function SkuTable({ skus, steps, photos = {} }: { skus: BatchSku[]; steps: string[]; photos?: Record<string, string> }) {
+/** linkSkus: each SKU code opens its full status page (owner only). */
+export function SkuTable({ skus, steps, photos = {}, linkSkus = false }: { skus: BatchSku[]; steps: string[]; photos?: Record<string, string>; linkSkus?: boolean }) {
   const [step, setStep] = useState<string>("");
   const [notShipped, setNotShipped] = useState(false);
   const [q, setQ] = useState("");
@@ -204,7 +207,13 @@ export function SkuTable({ skus, steps, photos = {} }: { skus: BatchSku[]; steps
                   <Thumb url={photos[s.key]} alt={s.sku} size={48} onOpen={() => setViewing(withPhoto.indexOf(s))} />
                 </td>
                 <td className="whitespace-nowrap font-medium">
-                  {s.sku}
+                  {linkSkus && (s.sku || s.innovSku) ? (
+                    <Link href={`/sku/${encodeURIComponent(s.sku || s.innovSku)}`} className="text-accent underline decoration-dotted underline-offset-2 hover:decoration-solid" title="See this SKU's full status">
+                      {s.sku || s.innovSku}
+                    </Link>
+                  ) : (
+                    s.sku
+                  )}
                   {s.innovSku && s.innovSku !== s.sku && <div className="text-xs font-normal text-ink-3">{s.innovSku}</div>}
                 </td>
                 <td className="max-w-[180px] text-ink-2">{s.collection}</td>
