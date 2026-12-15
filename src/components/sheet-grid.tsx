@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition, type KeyboardEvent } from "react";
 import { colLetter, keyLabel } from "@/lib/sheet-grid";
 import { Icon } from "@/components/icons";
@@ -632,6 +634,11 @@ export function SheetGrid(p: SheetGridProps) {
               <button type="button" className="btn btn-sm" onClick={() => openHistory(selSku)}>
                 History of {selSku}
               </button>
+              {p.owner && (
+                <Link className="btn btn-sm" href={`/sku/${encodeURIComponent(selSku)}`}>
+                  Full status
+                </Link>
+              )}
             </>
           ) : (
             <span className="text-ink-3">Click any cell in a row to see that SKU&apos;s history.</span>

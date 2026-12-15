@@ -17,7 +17,7 @@ import { refreshSheets } from "@/app/actions";
 const MONTH = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 export default async function SamplingPage({ searchParams }: PageProps<"/sampling">) {
-  await requirePage("sampling");
+  const v = await requirePage("sampling");
   const sp = await searchParams;
   const db = await getDb();
   const loaded = await loadSampling(db);
@@ -69,11 +69,12 @@ export default async function SamplingPage({ searchParams }: PageProps<"/samplin
       {!active ? (
         <Empty>No tabs are picked for the sampling sheet. Choose tabs on Data &amp; setup.</Empty>
       ) : active.key === "samples" && tracker?.ok && tracker.tab.kind === "tracker" ? (
-        <SamplesView data={tracker.tab.data} brand={brand} />
+        <SamplesView data={tracker.tab.data} brand={brand} owner={v.role === "owner"} />
       ) : active.key === "stones" ? (
         <StonesView
           summary={summary?.ok && summary.tab.kind === "stone-summary" ? summary.tab.data : []}
           details={details?.ok && details.tab.kind === "stone-details" ? details.tab.data : []}
+          owner={v.role === "owner"}
         />
       ) : (
         <OtherTab tab={tabs.find((t) => t.gid === active.key)!} />
@@ -83,7 +84,7 @@ export default async function SamplingPage({ searchParams }: PageProps<"/samplin
   );
 }
 
-async function SamplesView({ data, brand }: { data: TrackerData; brand: string }) {
+async function SamplesView({ data, brand, owner }: { data: TrackerData; brand: string; owner: boolean }) {
   const today = todayIso();
   const s = summarise(data, today);
   const maps = await photoMaps();
@@ -150,14 +151,14 @@ async function SamplesView({ data, brand }: { data: TrackerData; brand: string }
 
       <section id="samples" className="mt-5 scroll-mt-6">
         <Card title="Samples" subtitle={`${num(s.total)} rows in the tracker. Steps come from the sheet's columns; a name in a step means someone is working on it.`} pad={false}>
-          <SampleTable rows={rows} steps={data.stageNames} brands={s.brands.map((b) => b.brand)} initialBrand={brand} />
+          <SampleTable rows={rows} steps={data.stageNames} brands={s.brands.map((b) => b.brand)} initialBrand={brand} linkSkus={owner} />
         </Card>
       </section>
     </>
   );
 }
 
-function StonesView({ summary, details }: { summary: StoneNeed[]; details: SampleStones[] }) {
+function StonesView({ summary, details, owner }: { summary: StoneNeed[]; details: SampleStones[]; owner: boolean }) {
   const total = summary.reduce((a, x) => a + x.qty, 0);
   const byShape = new Map<string, number>();
   for (const x of summary) byShape.set(x.shape.toUpperCase(), (byShape.get(x.shape.toUpperCase()) ?? 0) + x.qty);
@@ -238,7 +239,15 @@ function StonesView({ summary, details }: { summary: StoneNeed[]; details: Sampl
               <tbody>
                 {details.map((d) => (
                   <tr key={d.sku}>
-                    <td className="whitespace-nowrap font-medium">{d.sku}</td>
+                    <td className="whitespace-nowrap font-medium">
+                      {owner ? (
+                        <Link href={`/sku/${encodeURIComponent(d.sku)}`} className="text-accent underline decoration-dotted underline-offset-2 hover:decoration-solid">
+                          {d.sku}
+                        </Link>
+                      ) : (
+                        d.sku
+                      )}
+                    </td>
                     <td className="whitespace-nowrap">
                       {d.brand}
                       <div className="text-[12px] text-ink-3">{d.product}</div>

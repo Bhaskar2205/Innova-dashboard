@@ -213,7 +213,8 @@ export default async function Overview() {
             {showcase.map((p) => (
               <Link
                 key={p.sku}
-                href="/product-photos"
+                href={owner ? `/sku/${encodeURIComponent(p.sku)}` : "/product-photos"}
+                title={owner ? `${p.sku}: see its full status` : undefined}
                 className="group overflow-hidden rounded-2xl border border-border bg-surface shadow-card transition-[box-shadow,transform] duration-200 hover:-translate-y-0.5 hover:shadow-lift"
               >
                 <div className="aspect-square bg-white p-3">
@@ -221,7 +222,7 @@ export default async function Overview() {
                   <img src={smallPhoto(p.url, 480)} alt={p.sku} loading="lazy" decoding="async" className="h-full w-full object-contain transition-transform duration-300 group-hover:scale-[1.04]" />
                 </div>
                 <div className="border-t border-line px-3 py-2">
-                  <div className="truncate text-[12.5px] font-medium">{p.sku}</div>
+                  <div className={`truncate text-[12.5px] font-medium ${owner ? "text-accent" : ""}`}>{p.sku}</div>
                   <div className="truncate text-[11.5px] text-ink-3">{p.collection || p.product || (p.metal === "BRASS" ? "Brass" : "Silver")}</div>
                 </div>
               </Link>

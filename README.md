@@ -181,6 +181,14 @@ kept at the top while scrolling. Only the rows in view are drawn, so big tabs st
 - **Find SKU, brand…** (owner menu): one SKU or dye number, brand or collection across every
   tab of every linked sheet, with step, who has it and whether it's late. Each row opens its tab.
 
+### SKU status page
+
+`/sku/<code>` (owner only) shows one SKU's complete status: its photo, the step it is in now
+with who has it and for how many days (late or near the limit), its progress through each
+silver or brass batch, its sample's steps, every sheet row it appears in, and the changes made
+to it in the app. SKU codes link here from the Overview's design library, Silver and Brass
+batches, Sampling, Product photos (large view), Find and the sheet pages.
+
 ### Morning check and calls
 
 Every morning the app reads the tabs with STEP and STEP DATE. For each department with SKUs

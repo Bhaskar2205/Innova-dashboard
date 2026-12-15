@@ -36,7 +36,7 @@ const COLLECTION_INFO: Record<SampleCollection, { label: string; columns: string
   orders: {
     label: "Orders",
     page: "/orders",
-    columns: "order_id, client, country, product, metal, stone, stones_per_pc, qty_pcs, order_value_inr, order_date, due_date, stage_no, unit, status, notes",
+    columns: "order_id, client, country, product, metal, stone, stones_per_pc, qty_pcs, order_value_inr, order_date, due_date, stage_no, status, notes",
   },
   weekly: { label: "Weekly output", page: "/production", columns: "week_start, cast_pcs, set_pcs, qc_passed_pcs, qc_rejected_pcs, dispatched_pcs" },
   stones: { label: "Stones", page: "/stones", columns: "stone, rough_carats_in, polished_carats_out, stock_pcs" },

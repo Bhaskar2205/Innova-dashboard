@@ -130,7 +130,8 @@ export async function saveOrder(fd: FormData): Promise<Result> {
     orderDate: str(fd, "orderDate", 10),
     dueDate: str(fd, "dueDate", 10),
     stageNo: numOr(fd, "stageNo", 1),
-    unit: str(fd, "unit", 60),
+    // Units (factory locations) are no longer shown; an edited order keeps the one it had.
+    unit: "",
     status: ORDER_STATUSES.includes(status) ? status : "On track",
     notes: str(fd, "notes", 1000),
   };
@@ -142,7 +143,7 @@ export async function saveOrder(fd: FormData): Promise<Result> {
     if (id) {
       const i = db.orders.findIndex((o) => o.id === id);
       // Staff don't see the order value, so an edit by staff keeps it as it was.
-      if (i >= 0) db.orders[i] = { ...db.orders[i], ...order, value: who.role === "staff" ? db.orders[i].value : order.value };
+      if (i >= 0) db.orders[i] = { ...db.orders[i], ...order, unit: db.orders[i].unit, value: who.role === "staff" ? db.orders[i].value : order.value };
       noteStaff(db, who, `edited order ${id}`);
     } else {
       const orderId = nextOrderId(db.orders);
@@ -188,7 +189,6 @@ export async function saveStage(fd: FormData): Promise<Result> {
     s.name = str(fd, "name", 60) || s.name;
     s.what = str(fd, "what", 200);
     s.mode = str(fd, "mode", 40);
-    s.unit = str(fd, "unit", 60);
     s.capacity = cap === "" ? null : numOr(fd, "capacity");
     s.avgDays = numOr(fd, "avgDays");
     noteStaff(db, who, `edited stage ${s.no} (${s.name})`);

@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+
 import { useMemo, useState } from "react";
 import { Thumb } from "./photo-grid";
 import { GemChips, Metal } from "./jewel";
@@ -98,7 +100,8 @@ function StateCell({ row }: { row: SampleRow }) {
   );
 }
 
-export function SampleTable({ rows, steps, brands, initialBrand = "" }: { rows: SampleRow[]; steps: string[]; brands: string[]; initialBrand?: string }) {
+/** linkSkus: each SKU code opens its full status page (owner only). */
+export function SampleTable({ rows, steps, brands, initialBrand = "", linkSkus = false }: { rows: SampleRow[]; steps: string[]; brands: string[]; initialBrand?: string; linkSkus?: boolean }) {
   const [view, setView] = useState<(typeof VIEWS)[number]["key"]>("open");
   const [brand, setBrand] = useState(brands.includes(initialBrand) ? initialBrand : "");
   const [q, setQ] = useState("");
@@ -171,7 +174,15 @@ export function SampleTable({ rows, steps, brands, initialBrand = "" }: { rows: 
                     </td>
                   )}
                   <td className="whitespace-nowrap">
-                    <div className="font-medium">{r.sku || "–"}</div>
+                    <div className="font-medium">
+                      {linkSkus && r.sku ? (
+                        <Link href={`/sku/${encodeURIComponent(r.sku)}`} className="text-accent underline decoration-dotted underline-offset-2 hover:decoration-solid" title="See this SKU's full status">
+                          {r.sku}
+                        </Link>
+                      ) : (
+                        r.sku || "–"
+                      )}
+                    </div>
                     {r.vendorSku && <div className="text-[12px] text-ink-3">{r.vendorSku}</div>}
                   </td>
                   <td className="whitespace-nowrap">

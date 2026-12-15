@@ -32,7 +32,6 @@ export default async function ProductionPage() {
                 <th>#</th>
                 <th>Stage</th>
                 <th>Done in-house or job work</th>
-                <th>Unit</th>
                 <th className="num">Orders</th>
                 <th className="num">Pcs here</th>
                 <th className="num">Capacity / week</th>
@@ -50,7 +49,6 @@ export default async function ProductionPage() {
                     <div className="max-w-[280px] text-xs text-ink-3">{s.what}</div>
                   </td>
                   <td className="text-ink-2">{s.mode}</td>
-                  <td className="text-ink-2">{s.unit}</td>
                   <td className="num">{orders}</td>
                   <td className="num font-medium">{num(pcs)}</td>
                   <td className="num">{s.capacity ? num(s.capacity) : "–"}</td>
@@ -79,7 +77,6 @@ export default async function ProductionPage() {
                         <Field label="Stage name" name="name" defaultValue={s.name} span2 />
                         <Field label="What happens" name="what" defaultValue={s.what} span2 />
                         <Field label="In-house / job work" name="mode" defaultValue={s.mode} />
-                        <Field label="Unit" name="unit" defaultValue={s.unit} />
                         <Field label="Capacity (pcs / week)" name="capacity" type="number" defaultValue={s.capacity} hint="Leave empty if not limited" />
                         <Field label="Average days" name="avgDays" type="number" defaultValue={s.avgDays} />
                       </Grid>
