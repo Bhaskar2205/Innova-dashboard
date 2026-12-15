@@ -10,6 +10,7 @@ import { smallPhoto } from "@/lib/photo-url";
 import { cellProblem, DONE_STEPS, norm, parseDate, sheetDate, STEP_COL, type RowTiming } from "@/lib/tracking";
 import type { ColumnRule, HistoryEvent } from "@/lib/types";
 import {
+  addListValue,
   addTrackingColumns,
   deleteSheetColumn,
   deleteSheetRow,
@@ -65,6 +66,8 @@ export type SheetGridProps = {
   initialQuery?: string;
   /** Saved photo for a sheet row (by row number), shown in the IMAGE column. */
   photos?: Record<number, string>;
+  /** Each brand's collections (brand in upper case), for collection dropdowns. */
+  byBrand?: Record<string, string[]>;
 };
 
 const ROW_H = 30;
@@ -80,8 +83,14 @@ const TYPES: { value: NonNullable<ColumnRule["type"]>; label: string }[] = [
   { value: "date", label: "Date (calendar)" },
   { value: "choice", label: "Dropdown" },
   { value: "person", label: "Person (names)" },
+  { value: "brand", label: "Brand (+ add new)" },
+  { value: "collection", label: "Collection of the row's brand" },
 ];
 const EMPTY_REQUIRED = "This column must be filled.";
+const DROPDOWN = new Set(["choice", "person", "brand", "collection"]);
+const ADD_NEW = "\u0000add";
+const ADD_PROMPT = { brands: "Name of the new brand", collections: "Name of the new collection", issuedTo: "Name of the new person" } as const;
+const upper = (s: string) => s.replace(/\s+/g, " ").trim().toUpperCase();
 /** Columns offered as filters straight away (others via "Filter by…"). */
 const FILTER_KEYS = /BRAND|COLLECTION|PRODUCT|METAL|STATUS|STEP|ASSIGNED|DESIGNER|CLIENT|PARTY|CUSTOMER|VENDOR|KARIGAR|CATEGORY|PLATING TYPE|^TYPE$|^SIZE$/;
 const BLANK = "\u0000blank";
@@ -114,9 +123,12 @@ export function SheetGrid(p: SheetGridProps) {
   const [deptF, setDeptF] = useState("");
   const [statusF, setStatusF] = useState("");
   const [colF, setColF] = useState<Record<number, string>>({});
+  const brandColF = p.cols.includes(p.keys.indexOf("BRAND")) ? p.keys.indexOf("BRAND") : -1;
   const [extraCols, setExtraCols] = useState<number[]>([]);
   const [showFilters, setShowFilters] = useState(false);
   const [bigPhoto, setBigPhoto] = useState<number | null>(null);
+  // Names added with a dropdown's + button since the page loaded, by list ("collections:BRAND" per brand).
+  const [added, setAdded] = useState<Record<string, string[]>>({});
   const filterBox = useRef<HTMLDivElement>(null);
   // The filter panel closes on a click outside it or Esc.
   useEffect(() => {
@@ -167,7 +179,14 @@ export function SheetGrid(p: SheetGridProps) {
     },
     [p.rows, p.rowNums, p.skuCol, p.cols, p.formulas],
   );
-  const problemOf = (idx: number, col: number) => (idx > headerIdx && isDataRow(idx) && !formulaOf(idx, col) ? cellProblem(p.rules[col], valueOf(idx, col), p.today) : null);
+  /** A column's rule, with the names added with + since the page loaded (and also, one just added). */
+  const ruleAt = (col: number, also?: string): ColumnRule | undefined => {
+    const base = p.rules[col];
+    if (!base?.options?.length || !DROPDOWN.has(base.type ?? "")) return base;
+    const extra = [...(base.add ? Object.entries(added).filter(([k]) => k === base.add || (base.add === "collections" && k.startsWith("collections:"))).flatMap(([, v]) => v) : []), ...(also ? [also] : [])];
+    return extra.length ? { ...base, options: [...base.options, ...extra] } : base;
+  };
+  const problemOf = (idx: number, col: number) => (idx > headerIdx && isDataRow(idx) && !formulaOf(idx, col) ? cellProblem(ruleAt(col), valueOf(idx, col), p.today) : null);
 
   // Counts for the bar above the grid.
   const counts = useMemo(() => {
@@ -214,6 +233,8 @@ export function SheetGrid(p: SheetGridProps) {
   );
 
   // Columns to filter by: brand, collection, step … with their values (most used first).
+  // With a brand chosen, the collection filter lists only that brand's collections.
+  const brandF = brandColF >= 0 ? (colF[brandColF] ?? "") : "";
   const filterCols = useMemo(() => {
     const out: { col: number; values: [string, number][] }[] = [];
     const want = new Set(extraCols);
@@ -221,9 +242,11 @@ export function SheetGrid(p: SheetGridProps) {
       const key = p.keys[c] ?? "";
       const suggested = FILTER_KEYS.test(key) && !/SKU|DATE|DYE/.test(key) && p.rules[c]?.type !== "date";
       if (!suggested && !want.has(c)) continue;
+      const byChosenBrand = p.rules[c]?.type === "collection" && brandF && brandF !== BLANK;
       const seen = new Map<string, [string, number]>();
       for (let i = headerIdx + 1; i < p.rows.length; i++) {
         if (!isDataRow(i)) continue;
+        if (byChosenBrand && norm(p.rows[i]?.[brandColF] ?? "") !== norm(brandF)) continue;
         const v = (p.rows[i]?.[c] ?? "").trim();
         const k = v ? norm(v) : BLANK;
         const e = seen.get(k);
@@ -232,11 +255,14 @@ export function SheetGrid(p: SheetGridProps) {
       }
       const values = [...seen.values()].sort((x, y) => y[1] - x[1]);
       const named = values.filter(([v]) => v !== BLANK).length;
-      if (want.has(c) ? named >= 1 && named <= 500 : named >= 2 && named <= 300) out.push({ col: c, values });
+      // A brand's collection list stays even when the brand has just one collection.
+      if (want.has(c) || byChosenBrand ? named >= 1 && named <= 500 : named >= 2 && named <= 300) out.push({ col: c, values });
     }
-    // Suggested ones first, at most eight, then the ones picked with "Filter by…".
-    return [...out.filter((f) => !want.has(f.col)).slice(0, 8), ...out.filter((f) => want.has(f.col))];
-  }, [p.cols, p.keys, p.rules, p.rows, extraCols, headerIdx, isDataRow]);
+    // Brand before collection; suggested ones first, at most eight, then the ones picked with "Filter by…".
+    const rank = (f: { col: number }) => (f.col === brandColF ? 0 : p.rules[f.col]?.type === "collection" ? 1 : 2);
+    const suggested = out.filter((f) => !want.has(f.col)).sort((a, b) => rank(a) - rank(b));
+    return [...suggested.slice(0, 8), ...out.filter((f) => want.has(f.col))];
+  }, [p.cols, p.keys, p.rules, p.rows, extraCols, headerIdx, isDataRow, brandF, brandColF]);
   const departmentNames = useMemo(() => {
     const names = new Set<string>();
     if (stepCol >= 0) for (let i = headerIdx + 1; i < p.rows.length; i++) { const d = deptOfStep(p.rows[i]?.[stepCol] ?? ""); if (d) names.add(d); }
@@ -329,11 +355,12 @@ export function SheetGrid(p: SheetGridProps) {
     [start],
   );
 
-  function commit(idx: number, col: number, text: string) {
+  /** also: a name just added with +, which the dropdown's list doesn't have yet. */
+  function commit(idx: number, col: number, text: string, also?: string) {
     const key = cellKey(idx, col);
     const was = valueOf(idx, col);
     const formula = formulaOf(idx, col);
-    const rule = p.rules[col];
+    const rule = ruleAt(col, also);
     // A date from the calendar shows as the sheet will show it.
     const shown = rule?.type === "date" && /^\d{4}-\d{2}-\d{2}$/.test(text) ? sheetDate(text) : text;
     if (shown === (formula ?? was)) return;
@@ -354,6 +381,43 @@ export function SheetGrid(p: SheetGridProps) {
           return n;
         }),
     );
+  }
+
+  const brandCol = p.keys.indexOf("BRAND");
+  /**
+   * A dropdown's choices for one cell. A collection cell offers its row's brand's
+   * collections (all collections when the row has no brand, or the brand has none yet).
+   */
+  function optionsFor(idx: number, col: number): string[] {
+    const rule = p.rules[col];
+    if (!rule) return [];
+    let base = rule.options ?? [];
+    let extra: string[] = [];
+    if (rule.type === "collection") {
+      const b = brandCol >= 0 ? upper(valueOf(idx, brandCol)) : "";
+      const own = b ? [...(p.byBrand?.[b] ?? []), ...(added[`collections:${b}`] ?? [])] : [];
+      if (own.length) base = own;
+      else extra = Object.entries(added).filter(([k]) => k.startsWith("collections:")).flatMap(([, v]) => v);
+    } else if (rule.add) extra = added[rule.add] ?? [];
+    const seen = new Set<string>();
+    return [...base, ...extra].filter((o) => !seen.has(upper(o)) && (seen.add(upper(o)), true));
+  }
+
+  /** The + button: add a new brand, collection or person, then put it in the cell. */
+  function addNew(idx: number, col: number) {
+    const rule = p.rules[col];
+    if (!rule?.add) return;
+    const brand = rule.add === "collections" && brandCol >= 0 ? valueOf(idx, brandCol).trim() : "";
+    const name = window.prompt(rule.add === "collections" && brand ? `${ADD_PROMPT.collections} for ${brand}` : ADD_PROMPT[rule.add], "");
+    if (!name?.trim()) return;
+    const listKey = rule.add === "collections" ? `collections:${upper(brand)}` : rule.add;
+    run(async () => {
+      const r = await addListValue(p.sheetId, p.gid, rule.add!, name, brand);
+      if (r.error || !r.value) return { error: r.error ?? "Couldn't add it." };
+      setAdded((a) => ({ ...a, [listKey]: [...(a[listKey] ?? []), r.value!] }));
+      commit(idx, col, r.value, r.value);
+      return { message: r.message };
+    });
   }
 
   /** Selection lives in body coordinates: i = position in the body list, c = position in p.cols. */
@@ -391,7 +455,7 @@ export function SheetGrid(p: SheetGridProps) {
     }
     const type = p.rules[selCol]?.type;
     // Dropdowns and dates open their picker rather than taking typed letters.
-    setDraft(initial !== undefined && type !== "date" && type !== "choice" && type !== "person" ? initial : initialDraft(selIdx, selCol));
+    setDraft(initial !== undefined && type !== "date" && !DROPDOWN.has(type ?? "") ? initial : initialDraft(selIdx, selCol));
   }
 
   function onKey(e: KeyboardEvent<HTMLDivElement>) {
@@ -550,7 +614,14 @@ export function SheetGrid(p: SheetGridProps) {
                 {filterCols.map(({ col, values }) => (
                   <label key={col} className="block text-[12px] font-medium text-ink-2">
                     {keyLabel(p.keys[col])}
-                    <select className="input mt-1 py-1.5 text-[13px]" value={colF[col] ?? ""} onChange={(e) => setColF((f) => ({ ...f, [col]: e.target.value }))} aria-label={`Filter by ${keyLabel(p.keys[col])}`}>
+                    <select className="input mt-1 py-1.5 text-[13px]" value={colF[col] ?? ""} onChange={(e) =>
+                        setColF((f) => {
+                          const n = { ...f, [col]: e.target.value };
+                          // A new brand clears the collection filter, whose list changes with it.
+                          if (col === brandColF) for (const c of Object.keys(n)) if (p.rules[+c]?.type === "collection") delete n[+c];
+                          return n;
+                        })
+                      } aria-label={`Filter by ${keyLabel(p.keys[col])}`}>
                       <option value="">All</option>
                       {values.map(([v, n]) => (
                         <option key={v} value={v}>
@@ -915,23 +986,42 @@ export function SheetGrid(p: SheetGridProps) {
                         title={problem ?? formula ?? value}
                       >
                         {selected && draft !== null ? (
-                          type === "choice" || type === "person" ? (
-                            <select
-                              autoFocus
-                              className="absolute inset-0 w-full border-0 bg-surface px-1 text-[13px] outline outline-2 -outline-offset-2 outline-[var(--gold-2)]"
-                              value={draft}
-                              onChange={(e) => finish(true, undefined, e.target.value)}
-                              onBlur={() => finish(false)}
-                              onKeyDown={(e) => e.key === "Escape" && finish(false)}
-                            >
-                              <option value="">—</option>
-                              {(rule?.options ?? []).map((o) => (
-                                <option key={o} value={o}>
-                                  {o}
-                                </option>
-                              ))}
-                              {draft && !(rule?.options ?? []).some((o) => o.toUpperCase() === draft.toUpperCase()) && <option value={draft}>{draft}</option>}
-                            </select>
+                          DROPDOWN.has(type ?? "") ? (
+                            <span className="absolute inset-0 flex bg-surface outline outline-2 -outline-offset-2 outline-[var(--gold-2)]">
+                              <select
+                                autoFocus
+                                className="min-w-0 border-0 bg-transparent px-1 text-[13px]"
+                                style={{ width: rule?.add ? "calc(100% - 28px)" : "100%" }}
+                                value={draft}
+                                onChange={(e) => (e.target.value === ADD_NEW ? (finish(false), addNew(idx, c)) : finish(true, undefined, e.target.value))}
+                                onBlur={() => finish(false)}
+                                onKeyDown={(e) => e.key === "Escape" && finish(false)}
+                                aria-label={keyLabel(p.keys[c] ?? "")}
+                              >
+                                <option value="">—</option>
+                                {optionsFor(idx, c).map((o) => (
+                                  <option key={o} value={o}>
+                                    {o}
+                                  </option>
+                                ))}
+                                {draft && !optionsFor(idx, c).some((o) => upper(o) === upper(draft)) && <option value={draft}>{draft}</option>}
+                                {rule?.add && <option value={ADD_NEW}>+ Add new…</option>}
+                              </select>
+                              {rule?.add && (
+                                <button
+                                  type="button"
+                                  className="shrink-0 border-l border-line text-[16px] font-semibold leading-none text-accent hover:bg-[rgba(216,174,99,0.18)]"
+                                  style={{ width: 28 }}
+                                  // Keep the dropdown from closing before the click lands.
+                                  onMouseDown={(e) => e.preventDefault()}
+                                  onClick={() => (finish(false), addNew(idx, c))}
+                                  title={ADD_PROMPT[rule.add]}
+                                  aria-label={ADD_PROMPT[rule.add]}
+                                >
+                                  +
+                                </button>
+                              )}
+                            </span>
                           ) : (
                             <input
                               autoFocus

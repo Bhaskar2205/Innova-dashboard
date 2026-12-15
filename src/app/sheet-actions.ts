@@ -7,8 +7,8 @@ import { todayIso } from "@/lib/format";
 import { a1Col, a1Tab, canWriteSheets, changeLayout, readRange, writeCells, writeRanges } from "@/lib/google";
 import { addHistory, getHistory } from "@/lib/history";
 import { columnRules, departmentsOf } from "@/lib/sheet-data";
-import { ASSIGNED_COL, cellProblem, departmentOf, parseDate, sheetDate, splitNameDate, STEP_COL, STEP_DATE_COL } from "@/lib/tracking";
-import type { ColumnRule, HistoryEvent } from "@/lib/types";
+import { ASSIGNED_COL, cellProblem, departmentOf, norm, parseDate, sheetDate, splitNameDate, STEP_COL, STEP_DATE_COL } from "@/lib/tracking";
+import type { ColumnRule, HistoryEvent, ListName } from "@/lib/types";
 import { cleanCell, columnKeys, detectHeaderRow, formulaProblem, ownerOnlyKeys, keyLabel } from "@/lib/sheet-grid";
 import { markEdited } from "@/lib/sheets/copies";
 import { viewer } from "@/lib/viewer";
@@ -120,7 +120,7 @@ export async function saveSheetCell(sheetId: string, gid: string, row: number, c
       const problem = cellProblem(rule, input, today);
       if (problem) return { error: `${keyLabelOf(key)}: ${problem}` };
       // A dropdown keeps the list's own spelling.
-      if ((rule?.type === "choice" || rule?.type === "person") && input.trim()) input = rule.options?.find((o) => o.trim().toUpperCase() === input.trim().toUpperCase()) ?? input;
+      if (rule?.type && ["choice", "person", "brand", "collection"].includes(rule.type) && input.trim()) input = rule.options?.find((o) => o.trim().toUpperCase() === input.trim().toUpperCase()) ?? input;
     }
     if (v.role === "staff") {
       if (row <= headerIdx + 1) return { error: "Only the owner can change the header and the rows above it." };
@@ -165,6 +165,33 @@ export async function saveSheetCell(sheetId: string, gid: string, row: number, c
 
 const keyLabelOf = (key: string) => keyLabel(key);
 
+const LIST_LABEL: Record<ListName, string> = { brands: "the brands", collections: "the collections", issuedTo: "the people work is issued to" };
+
+/**
+ * The + button of a dropdown: adds a brand, a collection (under a brand) or a person work
+ * is issued to, so it can be picked from then on. Anyone who can change cells in the sheet
+ * can add one; the cell itself is saved separately.
+ */
+export async function addListValue(sheetId: string, gid: string, list: ListName, value: string, brand = ""): Promise<{ error?: string; message?: string; value?: string }> {
+  const ctx = await context(sheetId, gid);
+  if ("error" in ctx) return { error: ctx.error };
+  if (!canWriteSheets()) return { error: NOT_SET_UP };
+  if (!LIST_LABEL[list]) return { error: "Unknown list." };
+  if (ctx.v.role === "staff" && ctx.access?.mode !== "all" && !(ctx.access?.cols ?? []).length) return { error: "You can only look at this sheet." };
+  const name = value.replace(/\s+/g, " ").trim();
+  if (!name || name.length > 60 || /^[=+@-]/.test(name)) return { error: "Type a name of up to 60 letters." };
+  await updateDb((db) => {
+    db.lists ??= {};
+    const add = (arr: string[] = []) => (arr.some((x) => norm(x) === norm(name)) ? arr : [...arr, name]);
+    if (list === "collections") {
+      db.lists.collections ??= {};
+      db.lists.collections[norm(brand)] = add(db.lists.collections[norm(brand)]);
+    } else db.lists[list] = add(db.lists[list]);
+  });
+  await noteRow(ctx, `added "${name}" to ${LIST_LABEL[list]}${list === "collections" && brand ? ` of ${brand}` : ""}`);
+  return { message: `Added ${name}${list === "collections" && brand ? ` to ${brand}` : ""}.`, value: name };
+}
+
 /** An SKU's history, newest first: the owner, or staff with that sheet. */
 export async function getSkuHistory(sheetId: string, sku: string): Promise<{ events?: HistoryEvent[]; error?: string }> {
   const v = await viewer();
@@ -185,7 +212,7 @@ export async function getSkuHistory(sheetId: string, sku: string): Promise<{ eve
 export async function setColumnRule(sheetId: string, key: string, rule: ColumnRule): Promise<Result> {
   const v = await viewer();
   if (v?.role !== "owner") return { error: "Only the owner can set what a column holds." };
-  const type = ["text", "number", "date", "choice", "person"].includes(String(rule.type)) ? rule.type : "text";
+  const type = ["text", "number", "date", "choice", "person", "brand", "collection"].includes(String(rule.type)) ? rule.type : "text";
   const options = Array.isArray(rule.options) ? [...new Set(rule.options.map((o) => String(o).trim().slice(0, 60)).filter(Boolean))].slice(0, 200) : undefined;
   await updateDb((db) => {
     db.sheetSettings ??= {};

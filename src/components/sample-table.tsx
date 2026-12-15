@@ -104,19 +104,28 @@ function StateCell({ row }: { row: SampleRow }) {
 export function SampleTable({ rows, steps, brands, initialBrand = "", linkSkus = false }: { rows: SampleRow[]; steps: string[]; brands: string[]; initialBrand?: string; linkSkus?: boolean }) {
   const [view, setView] = useState<(typeof VIEWS)[number]["key"]>("open");
   const [brand, setBrand] = useState(brands.includes(initialBrand) ? initialBrand : "");
+  const [collection, setCollection] = useState("");
   const [q, setQ] = useState("");
   const [limit, setLimit] = useState(60);
+  const same = (a: string, b: string) => a.trim().toUpperCase() === b.trim().toUpperCase();
+  // The chosen brand's collections (all collections when no brand is chosen).
+  const collections = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const r of rows) if (r.collection.trim() && (!brand || r.brand === brand)) m.set(r.collection.trim().toUpperCase(), m.get(r.collection.trim().toUpperCase()) ?? r.collection.trim());
+    return [...m.values()].sort((a, b) => a.localeCompare(b));
+  }, [rows, brand]);
+  const inPick = (r: SampleRow) => (!brand || r.brand === brand) && (!collection || same(r.collection, collection));
 
   const counts = useMemo(
-    () => Object.fromEntries(VIEWS.map((v) => [v.key, rows.filter((r) => (!brand || r.brand === brand) && v.match(r)).length])),
-    [rows, brand],
+    () => Object.fromEntries(VIEWS.map((v) => [v.key, rows.filter((r) => (!brand || r.brand === brand) && (!collection || r.collection.trim().toUpperCase() === collection.trim().toUpperCase()) && v.match(r)).length])),
+    [rows, brand, collection],
   );
   const anyPhoto = rows.some((r) => r.photo);
   const needle = q.trim().toLowerCase();
   const shown = rows.filter(
     (r) =>
       VIEWS.find((v) => v.key === view)!.match(r) &&
-      (!brand || r.brand === brand) &&
+      inPick(r) &&
       (!needle || `${r.sku} ${r.vendorSku} ${r.collection} ${r.product} ${r.stones} ${r.updates}`.toLowerCase().includes(needle)),
   );
 
@@ -141,10 +150,24 @@ export function SampleTable({ rows, steps, brands, initialBrand = "", linkSkus =
             </button>
           ))}
         </div>
-        <select className="input max-w-[180px]" value={brand} onChange={(e) => setBrand(e.target.value)} aria-label="Brand">
+        <select
+          className="input max-w-[180px]"
+          value={brand}
+          onChange={(e) => {
+            setBrand(e.target.value);
+            setCollection("");
+          }}
+          aria-label="Brand"
+        >
           <option value="">All brands</option>
           {brands.map((b) => (
             <option key={b}>{b}</option>
+          ))}
+        </select>
+        <select className="input max-w-[220px]" value={collection} onChange={(e) => setCollection(e.target.value)} aria-label="Collection" disabled={!collections.length}>
+          <option value="">{brand ? `All ${brand} collections` : "All collections"}</option>
+          {collections.map((c) => (
+            <option key={c}>{c}</option>
           ))}
         </select>
         <input className="input max-w-[240px]" placeholder="Search SKU, stone, note…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search samples" />

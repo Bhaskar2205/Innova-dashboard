@@ -3,7 +3,8 @@ import { a1Tab, canWriteSheets, readRange, readRanges } from "./google";
 import { fetchTabRows, tabRowsNow } from "./sheets/fetch";
 import { todayIso } from "./format";
 import { cleanCell, columnKeys, detectHeaderRow, keyLabel, ownerOnlyKeys } from "./sheet-grid";
-import { allSteps, ASSIGNED_COL, DEFAULT_DEPARTMENTS, norm, rowTiming, STEP_COL, STEP_DATE_COL, type RowTiming } from "./tracking";
+import { allSteps, ASSIGNED_COL, DEFAULT_DEPARTMENTS, ISSUED_COL, norm, rowTiming, STEP_COL, STEP_DATE_COL, type RowTiming } from "./tracking";
+import { parseJobWork } from "./sheets/jobwork";
 import type { Viewer } from "./viewer";
 import type { ColumnRule, DB, SheetTab, Source } from "./types";
 
@@ -42,6 +43,8 @@ export type GridData = {
   warning?: string;
   /** What each shown column holds (by sheet column), with the choices for dropdowns. */
   rules: Record<number, ColumnRule>;
+  /** For collection dropdowns: each brand's collections, by brand in upper case. */
+  byBrand: Record<string, string[]>;
   /** The column that names the SKU on each row (for its history), or -1. */
   skuCol: number;
   /** Rows (by sheet row) that are due today or late in their department. */
@@ -71,6 +74,9 @@ export function columnRules(db: DB, sheetId: string, keys: string[]): Record<str
     if (key === STEP_COL) rule = { type: "choice", options: allSteps(departmentsOf(db)), required: true, ...own };
     else if (key === ASSIGNED_COL) rule = { type: "person", required: true, ...own };
     else if (key === STEP_DATE_COL) rule = { type: "date", required: true, ...own };
+    else if (key === "BRAND") rule = { type: "brand", add: "brands", ...own };
+    else if (isCollectionKey(key)) rule = { type: "collection", add: "collections", ...own };
+    else if (key === ISSUED_COL) rule = { type: "choice", add: "issuedTo", ...own };
     // A person column offers its own names (e.g. found when splitting cells) and everyone in the app.
     if (rule?.type === "person") rule = { ...rule, options: [...new Set([...(rule.options ?? []), ...names])] };
     if (rule) out[key] = rule;
@@ -176,6 +182,22 @@ export async function loadGrid(db: DB, source: Source, tab: SheetTab, v: Viewer)
   cols.forEach((c) => {
     if (ruleByKey[keys[c]]) rules[c] = ruleByKey[keys[c]];
   });
+  // Brand, collection and issued-to dropdowns get their lists.
+  let byBrand: Record<string, string[]> = {};
+  const listed = Object.values(rules);
+  if (listed.some((r) => r.type === "brand" || r.type === "collection")) {
+    const cat = await loadCatalog(db);
+    byBrand = cat.byBrand;
+    for (const c of Object.keys(rules)) {
+      const r = rules[+c];
+      if (r.type === "brand" && !r.options?.length) rules[+c] = { ...r, options: cat.brands };
+      if (r.type === "collection" && !r.options?.length) rules[+c] = { ...r, options: cat.collections };
+    }
+  }
+  if (listed.some((r) => r.add === "issuedTo")) {
+    const people = issuedToNames(db, values);
+    for (const c of Object.keys(rules)) if (rules[+c].add === "issuedTo") rules[+c] = { ...rules[+c], options: [...new Set([...(rules[+c].options ?? []), ...people])] };
+  }
   const today = todayIso();
   const stepC = keys.indexOf(STEP_COL);
   const dateC = keys.indexOf(STEP_DATE_COL);
@@ -206,6 +228,7 @@ export async function loadGrid(db: DB, source: Source, tab: SheetTab, v: Viewer)
       live,
       warning,
       rules,
+      byBrand,
       skuCol: skuColumn(keys, rows, headerIdx + 1),
       timing,
       tracking: stepC >= 0 && dateC >= 0,
@@ -246,4 +269,74 @@ export async function sheetChoices(db: DB): Promise<{ id: string; label: string;
       };
     }),
   );
+}
+
+/** Columns that hold a collection (one sheet spells it COLLETION). */
+export const isCollectionKey = (key: string) => key.includes("COLLECTION") || key === "COLLETION";
+
+/** People a job-work line can be issued to: the job workers in the sheet's blocks, and names added with +. */
+export function issuedToNames(db: DB, rows: string[][]): string[] {
+  let workers: string[] = [];
+  try {
+    workers = parseJobWork(rows).vendors.map((v) => v.name);
+  } catch {
+    // Not a job-work layout: only the added names.
+  }
+  return uniqueNames([...workers, ...(db.lists?.issuedTo ?? [])]);
+}
+
+/** One spelling per name (the first seen), sorted A to Z. */
+function uniqueNames(names: string[]): string[] {
+  const seen = new Map<string, string>();
+  for (const n of names) {
+    const t = n.replace(/\s+/g, " ").trim();
+    if (t && !seen.has(norm(t))) seen.set(norm(t), t);
+  }
+  return [...seen.values()].sort((a, b) => a.localeCompare(b, "en", { sensitivity: "base" }));
+}
+
+export type Catalog = { brands: string[]; collections: string[]; byBrand: Record<string, string[]> };
+
+// Brands and collections as written in the sheets, from the last copies (refreshed with them).
+let fromSheets: { at: number; pairs: [string, string][]; brands: string[]; collections: string[] } | null = null;
+const CATALOG_MS = 2 * 60_000;
+const useful = (v: string) => !!v && v.length <= 40 && !v.startsWith("=") && !v.startsWith("#") && !/^[\d.,\s-]+$/.test(v) && !["TOTAL", "N/A", "NA"].includes(norm(v));
+
+/**
+ * Every brand and collection in the linked sheets, and which collections each brand has
+ * (from rows that have both), with the names added from the dropdowns' + button.
+ */
+export async function loadCatalog(db: DB): Promise<Catalog> {
+  if (!fromSheets || Date.now() - fromSheets.at > CATALOG_MS) {
+    const pairs: [string, string][] = [];
+    const brands: string[] = [];
+    const collections: string[] = [];
+    const all = await Promise.all(db.sources.map((s) => readTables(db, s).catch((): TabTable[] => [])));
+    for (const t of all.flat()) {
+      const b = t.keys.indexOf("BRAND");
+      const cs = t.keys.map((k, c) => (isCollectionKey(k) ? c : -1)).filter((c) => c >= 0);
+      for (const r of t.rows.slice(t.headerIdx + 1)) {
+        const brand = b >= 0 ? (r[b] ?? "").replace(/\s+/g, " ").trim() : "";
+        if (useful(brand)) brands.push(brand);
+        for (const c of cs) {
+          const coll = (r[c] ?? "").replace(/\s+/g, " ").trim();
+          if (!useful(coll)) continue;
+          collections.push(coll);
+          if (useful(brand)) pairs.push([brand, coll]);
+        }
+      }
+    }
+    fromSheets = { at: Date.now(), pairs, brands, collections };
+  }
+  const lists = db.lists ?? {};
+  const byBrandRaw = new Map<string, string[]>();
+  for (const [b, c] of fromSheets.pairs) byBrandRaw.set(norm(b), [...(byBrandRaw.get(norm(b)) ?? []), c]);
+  for (const [b, cs] of Object.entries(lists.collections ?? {})) if (b) byBrandRaw.set(norm(b), [...(byBrandRaw.get(norm(b)) ?? []), ...cs]);
+  const byBrand: Record<string, string[]> = {};
+  for (const [b, cs] of byBrandRaw) byBrand[b] = uniqueNames(cs);
+  return {
+    brands: uniqueNames([...fromSheets.brands, ...(lists.brands ?? [])]),
+    collections: uniqueNames([...fromSheets.collections, ...Object.values(lists.collections ?? {}).flat()]),
+    byBrand,
+  };
 }
