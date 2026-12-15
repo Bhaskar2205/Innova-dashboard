@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { logActivity } from "@/lib/accounts";
 import { getDb, updateDb } from "@/lib/db";
 import { todayIso } from "@/lib/format";
-import { a1Col, a1Tab, canWriteSheets, changeLayout, readRange, writeCells, writeRanges } from "@/lib/google";
+import { a1Col, a1Tab, canWriteSheets, changeLayout, growTab, MAX_COLUMNS, pastGridEdge, readRange, writeCells, writeRanges } from "@/lib/google";
 import { addHistory, getHistory } from "@/lib/history";
 import { columnRules, departmentsOf } from "@/lib/sheet-data";
 import { ASSIGNED_COL, cellProblem, departmentOf, norm, parseDate, sheetDate, splitNameDate, STEP_COL, STEP_DATE_COL } from "@/lib/tracking";
@@ -77,9 +77,9 @@ async function noteRow(ctx: { v: Awaited<ReturnType<typeof viewer>>; source: { l
 
 /** The header row (0-based) and column names (at least minWidth of them), read from the sheet now. */
 async function headerNow(spreadsheetId: string, tabName: string, chosen: number | undefined, minWidth = 0) {
-  const top = (await readRange(spreadsheetId, `${a1Tab(tabName)}!A1:ZZ15`)).map((r) => r.map(cleanCell));
+  const top = (await readRange(spreadsheetId, `${a1Tab(tabName)}!1:15`)).map((r) => r.map(cleanCell));
   const headerIdx = chosen ? chosen - 1 : detectHeaderRow(top);
-  const head = chosen && chosen > 15 ? ((await readRange(spreadsheetId, `${a1Tab(tabName)}!A${chosen}:ZZ${chosen}`))[0] ?? []).map(cleanCell) : (top[headerIdx] ?? []);
+  const head = chosen && chosen > 15 ? ((await readRange(spreadsheetId, `${a1Tab(tabName)}!${chosen}:${chosen}`))[0] ?? []).map(cleanCell) : (top[headerIdx] ?? []);
   return { headerIdx, keys: columnKeys(head, Math.max(minWidth, head.length, ...top.map((r) => r.length))) };
 }
 
@@ -91,19 +91,40 @@ async function changed(source: { spreadsheetId: string }) {
   revalidatePath("/", "layout");
 }
 
-/** Change one cell. was: the value the person saw, so a change made meanwhile by someone else isn't overwritten. */
+/**
+ * Change one cell. was: the value the person saw, so a change made meanwhile by someone
+ * else isn't overwritten. A cell past the tab's last row or column (the blank rows and
+ * columns the page shows beyond the data, as in Excel) first makes the tab big enough.
+ */
 export async function saveSheetCell(sheetId: string, gid: string, row: number, col: number, value: string, was: string): Promise<Result> {
   if (!canWriteSheets()) return { error: NOT_SET_UP };
   const ctx = await context(sheetId, gid);
   if ("error" in ctx) return ctx;
+  if (!Number.isInteger(row) || row < 1 || row > 5_000_000 || !Number.isInteger(col) || col < 0 || col >= MAX_COLUMNS) return { error: "That cell isn't in the sheet." };
+  try {
+    return await saveCell(ctx, sheetId, gid, row, col, value, was);
+  } catch (e) {
+    if (!pastGridEdge(e)) return fail(e);
+  }
+  try {
+    await growTab(ctx.source.spreadsheetId, Number(ctx.tab.gid), row, col + 1);
+    return await saveCell(ctx, sheetId, gid, row, col, value, was);
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+type Ctx = Exclude<Awaited<ReturnType<typeof context>>, { error: string }>;
+
+/** saveSheetCell's work; throws Google's errors so a cell past the tab's edge can make room and try again. */
+async function saveCell(ctx: Ctx, sheetId: string, gid: string, row: number, col: number, value: string, was: string): Promise<Result> {
   const { v, db, source, tab, access, settings } = ctx;
-  if (!Number.isInteger(row) || row < 1 || !Number.isInteger(col) || col < 0 || col > 701) return { error: "That cell isn't in the sheet." };
   const text = String(value ?? "").slice(0, 5000);
   const cell = `${a1Tab(tab.name)}!${a1Col(col)}${row}`;
   try {
     const [{ headerIdx, keys }, rowNow, formulas] = await Promise.all([
       headerNow(source.spreadsheetId, tab.name, settings.headerRows?.[gid], col + 1),
-      readRange(source.spreadsheetId, `${a1Tab(tab.name)}!A${row}:ZZ${row}`),
+      readRange(source.spreadsheetId, `${a1Tab(tab.name)}!${row}:${row}`),
       readRange(source.spreadsheetId, cell, "FORMULA"),
     ]);
     const cells = (rowNow[0] ?? []).map(cleanCell);
@@ -159,13 +180,14 @@ export async function saveSheetCell(sheetId: string, gid: string, row: number, c
     await changed(source);
     return { message: `Saved ${a1Col(col)}${row}${extra}.` };
   } catch (e) {
+    if (pastGridEdge(e)) throw e;
     return fail(e);
   }
 }
 
 const keyLabelOf = (key: string) => keyLabel(key);
 
-const LIST_LABEL: Record<ListName, string> = { brands: "the brands", collections: "the collections", issuedTo: "the people work is issued to" };
+const LIST_LABEL: Record<ListName, string> = { brands: "the brands", collections: "the collections", issuedTo: "the people work is issued to", products: "the products", metals: "the metals", statuses: "the statuses", platings: "the plating types" };
 
 /**
  * The + button of a dropdown: adds a brand, a collection (under a brand) or a person work
@@ -250,7 +272,7 @@ export async function addTrackingColumns(sheetId: string, gid: string, everyTab:
   const done: string[] = [];
   try {
     for (const tab of tabs) {
-      const top = (await readRange(ctx.source.spreadsheetId, `${a1Tab(tab.name)}!A1:ZZ40`)).map((r) => r.map(cleanCell));
+      const top = (await readRange(ctx.source.spreadsheetId, `${a1Tab(tab.name)}!1:40`)).map((r) => r.map(cleanCell));
       const chosen = ctx.settings.headerRows?.[tab.gid];
       const headerIdx = chosen ? chosen - 1 : detectHeaderRow(top);
       const keys = columnKeys(top[headerIdx] ?? [], Math.max(0, ...top.map((r) => r.length)));
@@ -295,7 +317,7 @@ export async function previewSplit(sheetId: string, gid: string): Promise<{ erro
   const ctx = await ownerContext(sheetId, gid);
   if ("error" in ctx) return ctx;
   try {
-    const rows = (await readRange(ctx.source.spreadsheetId, `${a1Tab(ctx.tab.name)}!A1:ZZ`)).map((r) => r.map(cleanCell));
+    const rows = (await readRange(ctx.source.spreadsheetId, a1Tab(ctx.tab.name))).map((r) => r.map(cleanCell));
     const chosen = ctx.settings.headerRows?.[gid];
     const headerIdx = chosen ? chosen - 1 : detectHeaderRow(rows);
     const keys = columnKeys(rows[headerIdx] ?? [], Math.max(0, ...rows.map((r) => r.length)));
@@ -317,7 +339,7 @@ export async function runSplit(sheetId: string, gid: string): Promise<Result> {
   let moved = 0;
   let found: string[] = [];
   try {
-    const rows = (await readRange(ctx.source.spreadsheetId, `${a1Tab(ctx.tab.name)}!A1:ZZ`)).map((r) => r.map(cleanCell));
+    const rows = (await readRange(ctx.source.spreadsheetId, a1Tab(ctx.tab.name))).map((r) => r.map(cleanCell));
     const chosen = ctx.settings.headerRows?.[gid];
     const headerIdx = chosen ? chosen - 1 : detectHeaderRow(rows);
     const keys = columnKeys(rows[headerIdx] ?? [], Math.max(0, ...rows.map((r) => r.length)));
@@ -398,7 +420,7 @@ export async function deleteSheetRow(sheetId: string, gid: string, row: number, 
   if (!Number.isInteger(row) || row < 1) return { error: "Choose a row." };
   try {
     const [cells, { headerIdx, keys }] = await Promise.all([
-      readRange(ctx.source.spreadsheetId, `${a1Tab(ctx.tab.name)}!A${row}:ZZ${row}`),
+      readRange(ctx.source.spreadsheetId, `${a1Tab(ctx.tab.name)}!${row}:${row}`),
       headerNow(ctx.source.spreadsheetId, ctx.tab.name, ctx.settings.headerRows?.[gid]),
     ]);
     let now = (cells[0] ?? []).map(cleanCell);
@@ -442,7 +464,7 @@ export async function insertSheetColumn(sheetId: string, gid: string, at: number
 export async function deleteSheetColumn(sheetId: string, gid: string, col: number, key: string): Promise<Result> {
   const ctx = await ownerContext(sheetId, gid);
   if ("error" in ctx) return ctx;
-  if (!Number.isInteger(col) || col < 0 || col > 701) return { error: "Choose a column." };
+  if (!Number.isInteger(col) || col < 0 || col >= MAX_COLUMNS) return { error: "Choose a column." };
   try {
     const { keys } = await headerNow(ctx.source.spreadsheetId, ctx.tab.name, ctx.settings.headerRows?.[gid]);
     if ((keys[col] ?? "") !== key) return { error: "That column moved in the sheet since the page opened. Nothing was deleted; open the page again." };

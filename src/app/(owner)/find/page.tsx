@@ -2,7 +2,7 @@ import Link from "next/link";
 import { getDb } from "@/lib/db";
 import { todayIso } from "@/lib/format";
 import { departmentOf, DONE_STEPS, norm, rowTiming, STEP_COL, STEP_DATE_COL, type RowTiming } from "@/lib/tracking";
-import { departmentsOf, readTables, settingsFor, type TabTable } from "@/lib/sheet-data";
+import { departmentsOf, isMetalKey, isProductKey, readTables, settingsFor, type TabTable } from "@/lib/sheet-data";
 import { keyLabel, ownerOnlyKeys } from "@/lib/sheet-grid";
 import { requirePage } from "@/lib/viewer";
 import { Card, Empty, PageHeader, StatusPill } from "@/components/ui";
@@ -57,6 +57,10 @@ export default async function FindPage({ searchParams }: PageProps<"/find">) {
   // The brand and collection picked in the dropdowns (a collection keeps its brand).
   const pickedBrand = by === "brand" ? q : typeof sp.brand === "string" ? sp.brand.trim().slice(0, 100) : "";
   const pickedCollection = by === "collection" ? q : "";
+  // Product and metal narrow whatever else is chosen (or show all rows of that product or metal).
+  const param = (k: string) => (typeof sp[k] === "string" ? (sp[k] as string).trim().slice(0, 100) : "");
+  const product = param("product");
+  const metal = param("metal");
   const brandOf = (t: TabTable, r: string[]) => {
     const b = t.keys.findIndex(isBrandKey);
     return b >= 0 ? (r[b] ?? "").trim() : null;
@@ -83,15 +87,21 @@ export default async function FindPage({ searchParams }: PageProps<"/find">) {
   };
   const brands = tally(isBrandKey);
   const collections = tally(isCollectionKey, pickedBrand);
+  const products = tally(isProductKey, pickedBrand);
+  const metals = tally(isMetalKey, pickedBrand);
+  const what = [q, product, metal].filter(Boolean).join(" · ");
 
   // Matching rows, tab by tab.
   const results: TabHits[] = [];
-  if (q) {
+  if (q || product || metal) {
     const needle = q.toLowerCase();
     for (const { source, tables } of sheets) {
       for (const t of tables) {
         const matchCols = t.keys.map((k, c) => [k, c] as const).filter(([k]) => (by === "sku" ? isSkuKey(k) : by === "brand" ? isBrandKey(k) : by === "collection" ? isCollectionKey(k) : true)).map(([, c]) => c);
-        if (!matchCols.length) continue;
+        if (q && !matchCols.length) continue;
+        const productC = t.keys.findIndex(isProductKey);
+        const metalC = t.keys.findIndex(isMetalKey);
+        if ((product && productC < 0) || (metal && metalC < 0)) continue;
         const stepC = t.keys.indexOf(STEP_COL);
         const dateC = t.keys.indexOf(STEP_DATE_COL);
         const hits: Hit[] = [];
@@ -99,10 +109,13 @@ export default async function FindPage({ searchParams }: PageProps<"/find">) {
         t.rows.forEach((r, i) => {
           if (i <= t.headerIdx || !hasData(r)) return;
           const ok =
-            matchCols.some((c) => {
+            (!product || norm(r[productC] ?? "") === norm(product)) &&
+            (!metal || norm(r[metalC] ?? "") === norm(metal)) &&
+            (!q ||
+              matchCols.some((c) => {
               const cell = (r[c] ?? "").trim();
-              return by === "brand" || by === "collection" ? norm(cell) === norm(q) : cell.toLowerCase().includes(needle);
-            }) &&
+                return by === "brand" || by === "collection" ? norm(cell) === norm(q) : cell.toLowerCase().includes(needle);
+              })) &&
             // A collection picked under a brand: only that brand's rows.
             !(by === "collection" && pickedBrand && norm(brandOf(t, r) ?? "") !== norm(pickedBrand));
           if (!ok) return;
@@ -162,12 +175,24 @@ export default async function FindPage({ searchParams }: PageProps<"/find">) {
         )}
       </form>
 
-      {(brands.length > 0 || collections.length > 0) && <BrandCollectionPicker brands={brands} collections={collections} brand={pickedBrand} collection={pickedCollection} />}
+      {(brands.length > 0 || collections.length > 0 || products.length > 0 || metals.length > 0) && (
+        <BrandCollectionPicker
+          brands={brands}
+          collections={collections}
+          products={products}
+          metals={metals}
+          brand={pickedBrand}
+          collection={pickedCollection}
+          product={product}
+          metal={metal}
+          typed={by === "all" || by === "sku" ? { q, by } : null}
+        />
+      )}
 
-      {!q ? (
-        <Empty>Type an SKU or dye number, or choose a brand and collection above.</Empty>
+      {!what ? (
+        <Empty>Type an SKU or dye number, or choose a brand, collection, product or metal above.</Empty>
       ) : results.length === 0 ? (
-        <Empty>Nothing found for “{q}”{by === "all" ? "" : ` in ${BY.find((b) => b.value === by)?.label.toLowerCase()} columns`}.</Empty>
+        <Empty>Nothing found for “{what}”{!q || by === "all" ? "" : ` in ${BY.find((b) => b.value === by)?.label.toLowerCase()} columns`}.</Empty>
       ) : (
         <>
           <div className="mb-4 flex flex-wrap items-center gap-2 text-[13.5px]">

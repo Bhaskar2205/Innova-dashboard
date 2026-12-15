@@ -194,7 +194,7 @@ export type SheetAccess = { mode: "all" | "some"; cols: string[] };
  * cell. "person" is a dropdown of names; "choice" a dropdown of the listed options.
  */
 /** A list people can add to from a dropdown's + button. */
-export type ListName = "brands" | "collections" | "issuedTo";
+export type ListName = "brands" | "collections" | "issuedTo" | "products" | "metals" | "statuses" | "platings";
 
 /**
  * What a sheet column holds. "brand" and "collection" are dropdowns of the brands and
@@ -294,7 +294,7 @@ export type DB = {
   /** Departments with day limits and the person called (missing: DEFAULT_DEPARTMENTS). */
   departments?: Department[];
   /** Names added from a dropdown's + button. collections are keyed by brand (upper case), "" for no brand. */
-  lists?: { brands?: string[]; collections?: Record<string, string[]>; issuedTo?: string[] };
+  lists?: { brands?: string[]; collections?: Record<string, string[]>; issuedTo?: string[]; products?: string[]; metals?: string[]; statuses?: string[]; platings?: string[] };
   /** The morning check of due and late SKUs: when it last ran and what it did. */
   alerts?: { lastRun?: string; log?: { at: string; text: string }[] };
   meta: {

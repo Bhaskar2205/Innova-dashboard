@@ -114,11 +114,22 @@ export function SampleTable({ rows, steps, brands, initialBrand = "", linkSkus =
     for (const r of rows) if (r.collection.trim() && (!brand || r.brand === brand)) m.set(r.collection.trim().toUpperCase(), m.get(r.collection.trim().toUpperCase()) ?? r.collection.trim());
     return [...m.values()].sort((a, b) => a.localeCompare(b));
   }, [rows, brand]);
-  const inPick = (r: SampleRow) => (!brand || r.brand === brand) && (!collection || same(r.collection, collection));
+  const [product, setProduct] = useState("");
+  const [metal, setMetal] = useState("");
+  // Products and metals of the chosen brand (all when no brand is chosen).
+  const listOf = (pick: (r: SampleRow) => string) => {
+    const m = new Map<string, string>();
+    for (const r of rows) if (pick(r).trim() && pick(r) !== "–" && (!brand || r.brand === brand)) m.set(pick(r).trim().toUpperCase(), m.get(pick(r).trim().toUpperCase()) ?? pick(r).trim());
+    return [...m.values()].sort((a, b) => a.localeCompare(b));
+  };
+  const products = useMemo(() => listOf((r) => r.product), [rows, brand]); // eslint-disable-line react-hooks/exhaustive-deps
+  const metals = useMemo(() => listOf((r) => r.metal), [rows, brand]); // eslint-disable-line react-hooks/exhaustive-deps
+  const inPick = (r: SampleRow) =>
+    (!brand || r.brand === brand) && (!collection || same(r.collection, collection)) && (!product || same(r.product, product)) && (!metal || same(r.metal, metal));
 
   const counts = useMemo(
-    () => Object.fromEntries(VIEWS.map((v) => [v.key, rows.filter((r) => (!brand || r.brand === brand) && (!collection || r.collection.trim().toUpperCase() === collection.trim().toUpperCase()) && v.match(r)).length])),
-    [rows, brand, collection],
+    () => Object.fromEntries(VIEWS.map((v) => [v.key, rows.filter((r) => inPick(r) && v.match(r)).length])),
+    [rows, brand, collection, product, metal], // eslint-disable-line react-hooks/exhaustive-deps
   );
   const anyPhoto = rows.some((r) => r.photo);
   const needle = q.trim().toLowerCase();
@@ -167,6 +178,18 @@ export function SampleTable({ rows, steps, brands, initialBrand = "", linkSkus =
         <select className="input max-w-[220px]" value={collection} onChange={(e) => setCollection(e.target.value)} aria-label="Collection" disabled={!collections.length}>
           <option value="">{brand ? `All ${brand} collections` : "All collections"}</option>
           {collections.map((c) => (
+            <option key={c}>{c}</option>
+          ))}
+        </select>
+        <select className="input max-w-[170px]" value={product} onChange={(e) => setProduct(e.target.value)} aria-label="Product" disabled={!products.length}>
+          <option value="">All products</option>
+          {products.map((c) => (
+            <option key={c}>{c}</option>
+          ))}
+        </select>
+        <select className="input max-w-[150px]" value={metal} onChange={(e) => setMetal(e.target.value)} aria-label="Metal" disabled={!metals.length}>
+          <option value="">All metals</option>
+          {metals.map((c) => (
             <option key={c}>{c}</option>
           ))}
         </select>

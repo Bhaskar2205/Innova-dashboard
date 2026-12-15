@@ -196,12 +196,24 @@ silver or brass batch, its sample's steps, every sheet row it appears in, and th
 to it in the app. SKU codes link here from the Overview's design library, Silver and Brass
 batches, Sampling, Product photos (large view), Find and the sheet pages.
 
+### Endless rows and columns
+
+Sheet pages work like Excel: after the last filled row come empty rows, and after the last
+filled column empty columns (at least to Z), and more keep appearing while scrolling down or
+right. Type in any of them and it is saved into the Google Sheet, which first grows to fit
+if the cell is past the tab's last row or column. Click an empty column's letter to name it.
+Empty rows show for anyone who can change cells; empty columns only for the owner and staff
+with whole-table access. "Only rows with data" hides the empty rows, and the row count counts
+only rows of the sheet. Tabs are read whole (no longer only to column ZZ).
+
 ### Brand, collection and issued-to dropdowns
 
 - **BRAND** cells on every sheet page are a dropdown of every brand found in the linked sheets. **COLLECTION** cells offer only the collections of that row's brand (all collections when the brand has none yet).
 - **ISSUED TO** cells (the job-work sheet's column after PENDING QTY) are a dropdown of the job workers named in the sheet.
 - Each of these dropdowns has a **+** button (and a "+ Add new…" choice): type a new brand, collection (saved under the row's brand) or person, and it is put in the cell and offered from then on. Added names are kept in the app (`lists` in the database), so they stay even before any row uses them.
 - On the sheet page's Filters panel, Brand comes first and the Collection filter lists only the chosen brand's collections. Find and both Sampling lists have a Brand dropdown and a Collection dropdown that follows it.
+- **PRODUCT**, **METAL**, **STATUS** and **PLATING TYPE** columns are dropdowns of the values the sheets hold, with the same **+** button. A STATUS list offers only that sheet's own statuses. EXTRA METAL WT. and the PLATING step column stay plain.
+- Find has Product and Metal dropdowns too, and both Sampling lists have Product and Metal filters.
 - The owner can still change what any column holds from its column menu; a saved choice there wins.
 
 ### Morning check and calls

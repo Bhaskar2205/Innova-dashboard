@@ -77,6 +77,10 @@ export function columnRules(db: DB, sheetId: string, keys: string[]): Record<str
     else if (key === "BRAND") rule = { type: "brand", add: "brands", ...own };
     else if (isCollectionKey(key)) rule = { type: "collection", add: "collections", ...own };
     else if (key === ISSUED_COL) rule = { type: "choice", add: "issuedTo", ...own };
+    else if (isProductKey(key)) rule = { type: "choice", add: "products", ...own };
+    else if (isMetalKey(key)) rule = { type: "choice", add: "metals", ...own };
+    else if (isStatusKey(key)) rule = { type: "choice", add: "statuses", ...own };
+    else if (isPlatingKey(key)) rule = { type: "choice", add: "platings", ...own };
     // A person column offers its own names (e.g. found when splitting cells) and everyone in the app.
     if (rule?.type === "person") rule = { ...rule, options: [...new Set([...(rule.options ?? []), ...names])] };
     if (rule) out[key] = rule;
@@ -107,7 +111,7 @@ export async function readTables(db: DB, source: Source, { now = false } = {}): 
   const read = now ? tabRowsNow : fetchTabRows;
   const oneByOne = () => Promise.all(source.tabs.map((t) => read(source.spreadsheetId, t.gid).catch(() => null)));
   const all: (string[][] | null)[] =
-    now && canWriteSheets() ? await readRanges(source.spreadsheetId, source.tabs.map((t) => `${a1Tab(t.name)}!A1:ZZ`)).catch(oneByOne) : await oneByOne();
+    now && canWriteSheets() ? await readRanges(source.spreadsheetId, source.tabs.map((t) => a1Tab(t.name))).catch(oneByOne) : await oneByOne();
   const out: TabTable[] = [];
   source.tabs.forEach((tab, i) => {
     const raw = all[i];
@@ -133,7 +137,7 @@ export async function loadGrid(db: DB, source: Source, tab: SheetTab, v: Viewer)
   let warning: string | undefined;
   try {
     if (canWriteSheets()) {
-      const range = `${a1Tab(tab.name)}!A1:ZZ`;
+      const range = a1Tab(tab.name);
       [values, formulasRaw] = await Promise.all([readRange(source.spreadsheetId, range), readRange(source.spreadsheetId, range, "FORMULA")]);
       live = true;
     } else values = await fetchTabRows(source.spreadsheetId, tab.gid);
@@ -182,16 +186,21 @@ export async function loadGrid(db: DB, source: Source, tab: SheetTab, v: Viewer)
   cols.forEach((c) => {
     if (ruleByKey[keys[c]]) rules[c] = ruleByKey[keys[c]];
   });
-  // Brand, collection and issued-to dropdowns get their lists.
+  // Brand, collection, product, metal and issued-to dropdowns get their lists.
   let byBrand: Record<string, string[]> = {};
   const listed = Object.values(rules);
-  if (listed.some((r) => r.type === "brand" || r.type === "collection")) {
+  if (listed.some((r) => r.type === "brand" || r.type === "collection" || (r.add && r.add !== "issuedTo"))) {
     const cat = await loadCatalog(db);
     byBrand = cat.byBrand;
     for (const c of Object.keys(rules)) {
       const r = rules[+c];
       if (r.type === "brand" && !r.options?.length) rules[+c] = { ...r, options: cat.brands };
       if (r.type === "collection" && !r.options?.length) rules[+c] = { ...r, options: cat.collections };
+      // The owner's own choices, if set, with the names added since; else everything in the sheets.
+      if (r.add === "products" || r.add === "metals" || r.add === "platings" || r.add === "statuses") {
+        const all = r.add === "statuses" ? (cat.statusesBySheet[source.id] ?? []) : cat[r.add];
+        rules[+c] = { ...r, options: r.options?.length ? uniqueNames([...r.options, ...(db.lists?.[r.add] ?? [])]) : all };
+      }
     }
   }
   if (listed.some((r) => r.add === "issuedTo")) {
@@ -275,6 +284,22 @@ export async function sheetChoices(db: DB): Promise<{ id: string; label: string;
 export const isCollectionKey = (key: string) => key.includes("COLLECTION") || key === "COLLETION";
 
 /** People a job-work line can be issued to: the job workers in the sheet's blocks, and names added with +. */
+/** PRODUCT (earring, pendant…) and METAL (silver, brass…) columns: dropdowns of what the sheets hold. Not "EXTRA METAL WT." and the like. */
+export const isProductKey = (k: string) => k === "PRODUCT" || k === "PRODUCT TYPE" || k === "PRODUCT CATEGORY";
+export const isMetalKey = (k: string) => k === "METAL" || k === "METAL TYPE";
+/** STATUS (delivered, ready to ship…) and PLATING TYPE (silver, gold…) columns: dropdowns too. Not the PLATING step column. */
+export const isStatusKey = (k: string) => k === "STATUS";
+export const isPlatingKey = (k: string) => k === "PLATING TYPE";
+
+/** The dropdown lists filled from what the sheets hold, besides brands and collections. */
+type ValueList = "products" | "metals" | "statuses" | "platings";
+const VALUE_LISTS: { list: ValueList; is: (k: string) => boolean }[] = [
+  { list: "products", is: isProductKey },
+  { list: "metals", is: isMetalKey },
+  { list: "statuses", is: isStatusKey },
+  { list: "platings", is: isPlatingKey },
+];
+
 export function issuedToNames(db: DB, rows: string[][]): string[] {
   let workers: string[] = [];
   try {
@@ -295,27 +320,45 @@ function uniqueNames(names: string[]): string[] {
   return [...seen.values()].sort((a, b) => a.localeCompare(b, "en", { sensitivity: "base" }));
 }
 
-export type Catalog = { brands: string[]; collections: string[]; byBrand: Record<string, string[]> };
+export type Catalog = {
+  brands: string[];
+  collections: string[];
+  byBrand: Record<string, string[]>;
+  products: string[];
+  metals: string[];
+  platings: string[];
+  /** Statuses mean different things in different sheets, so each sheet offers its own. */
+  statusesBySheet: Record<string, string[]>;
+};
 
 // Brands and collections as written in the sheets, from the last copies (refreshed with them).
-let fromSheets: { at: number; pairs: [string, string][]; brands: string[]; collections: string[] } | null = null;
+let fromSheets: { at: number; pairs: [string, string][]; brands: string[]; collections: string[]; values: Record<ValueList, string[]>; statusesBySheet: Record<string, string[]> } | null = null;
 const CATALOG_MS = 2 * 60_000;
 const useful = (v: string) => !!v && v.length <= 40 && !v.startsWith("=") && !v.startsWith("#") && !/^[\d.,\s-]+$/.test(v) && !["TOTAL", "N/A", "NA"].includes(norm(v));
 
 /**
- * Every brand and collection in the linked sheets, and which collections each brand has
- * (from rows that have both), with the names added from the dropdowns' + button.
+ * Every brand, collection, product, metal, status and plating type in the linked sheets, and which collections
+ * each brand has (from rows that have both), with the names added from the dropdowns' + button.
  */
 export async function loadCatalog(db: DB): Promise<Catalog> {
   if (!fromSheets || Date.now() - fromSheets.at > CATALOG_MS) {
     const pairs: [string, string][] = [];
     const brands: string[] = [];
     const collections: string[] = [];
-    const all = await Promise.all(db.sources.map((s) => readTables(db, s).catch((): TabTable[] => [])));
+    const values: Record<ValueList, string[]> = { products: [], metals: [], statuses: [], platings: [] };
+    const statusesBySheet: Record<string, string[]> = {};
+    const all = await Promise.all(db.sources.map(async (s) => (await readTables(db, s).catch((): TabTable[] => [])).map((t) => ({ ...t, sheet: s.id }))));
     for (const t of all.flat()) {
       const b = t.keys.indexOf("BRAND");
       const cs = t.keys.map((k, c) => (isCollectionKey(k) ? c : -1)).filter((c) => c >= 0);
+      const listCols = VALUE_LISTS.flatMap(({ list, is }) => t.keys.flatMap((k, c) => (is(k) ? [{ list, c }] : [])));
       for (const r of t.rows.slice(t.headerIdx + 1)) {
+        for (const { list, c } of listCols) {
+          const v = (r[c] ?? "").replace(/\s+/g, " ").trim();
+          if (!useful(v)) continue;
+          values[list].push(v);
+          if (list === "statuses") (statusesBySheet[t.sheet] ??= []).push(v);
+        }
         const brand = b >= 0 ? (r[b] ?? "").replace(/\s+/g, " ").trim() : "";
         if (useful(brand)) brands.push(brand);
         for (const c of cs) {
@@ -326,7 +369,7 @@ export async function loadCatalog(db: DB): Promise<Catalog> {
         }
       }
     }
-    fromSheets = { at: Date.now(), pairs, brands, collections };
+    fromSheets = { at: Date.now(), pairs, brands, collections, values, statusesBySheet };
   }
   const lists = db.lists ?? {};
   const byBrandRaw = new Map<string, string[]>();
@@ -338,5 +381,9 @@ export async function loadCatalog(db: DB): Promise<Catalog> {
     brands: uniqueNames([...fromSheets.brands, ...(lists.brands ?? [])]),
     collections: uniqueNames([...fromSheets.collections, ...Object.values(lists.collections ?? {}).flat()]),
     byBrand,
+    products: uniqueNames([...fromSheets.values.products, ...(lists.products ?? [])]),
+    metals: uniqueNames([...fromSheets.values.metals, ...(lists.metals ?? [])]),
+    platings: uniqueNames([...fromSheets.values.platings, ...(lists.platings ?? [])]),
+    statusesBySheet: Object.fromEntries(db.sources.map((s) => [s.id, uniqueNames([...(fromSheets!.statusesBySheet[s.id] ?? []), ...(lists.statuses ?? [])])])),
   };
 }
