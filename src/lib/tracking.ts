@@ -101,7 +101,7 @@ export function cellProblem(rule: ColumnRule | undefined, value: string, todayIs
     case "collection": {
       const options = rule.options ?? [];
       if (!options.length) return null;
-      return options.some((o) => norm(o) === norm(v)) ? null : `Choose one from the list: ${options.slice(0, 6).join(", ")}${options.length > 6 ? "…" : ""}.`;
+      return options.some((o) => norm(o) === norm(v)) || (rule.fits ?? []).some((o) => norm(o) === norm(v)) ? null : `Choose one from the list: ${options.slice(0, 6).join(", ")}${options.length > 6 ? "…" : ""}.`;
     }
     default:
       return null;
