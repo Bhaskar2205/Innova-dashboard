@@ -165,7 +165,7 @@ kept at the top while scrolling. Only the rows in view are drawn, so big tabs st
   three columns after the SKU column: **STEP** (a dropdown of every step), **ASSIGNED TO**
   (a person dropdown) and **STEP DATE** (a calendar). All three are required.
 - Changing STEP to a step in another department fills STEP DATE with today.
-- **Day limits** per department (whole group) are on Data & setup: CAD / CAM 3 days, Wax and
+- **Day limits** per department (whole group) are on Data & setup: CAD / CAM (CAD, CAM, Wax pieces) 3 days, Wax and
   casting 5, Production 7, QC 1, Packing 2. From an SKU's second last allowed day (its call day)
   to its last day the row is amber; after that, red.
 - **History.** Click any cell in a row, then *History of …*: every change made in the app to
