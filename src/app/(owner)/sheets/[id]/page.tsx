@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import { getDb } from "@/lib/db";
 import { canWriteSheets } from "@/lib/google";
 import { departmentsOf, loadGrid } from "@/lib/sheet-data";
+import { gridPhotos } from "@/lib/sheet-photos";
 import { sheetUrl } from "@/lib/sheets/fetch";
 import { requireSheet } from "@/lib/viewer";
 import { ErrorBox, PageHeader, StatusPill, Tabs } from "@/components/ui";
@@ -57,6 +58,7 @@ export default async function SheetPage({ params, searchParams }: PageProps<"/sh
   }
 
   const loaded = await loadGrid(db, source, tab, v);
+  const photos = loaded.ok ? await gridPhotos(loaded.grid, source) : {};
   return (
     <>
       {header}
@@ -95,6 +97,7 @@ export default async function SheetPage({ params, searchParams }: PageProps<"/sh
             today={loaded.grid.today}
             departments={departmentsOf(db).map((d) => ({ name: d.name, steps: d.steps }))}
             initialQuery={typeof q === "string" ? q.slice(0, 100) : undefined}
+            photos={photos}
           />
         </>
       )}

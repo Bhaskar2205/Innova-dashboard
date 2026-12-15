@@ -181,6 +181,13 @@ kept at the top while scrolling. Only the rows in view are drawn, so big tabs st
 - **Find SKU, brand…** (owner menu): one SKU or dye number, brand or collection across every
   tab of every linked sheet, with step, who has it and whether it's late. Each row opens its tab.
 
+### Photos on sheet pages
+
+Google doesn't send pictures pasted into cells, so the sheet pages show the photos the app
+saves from each sheet (Product photos, refreshed every night) in each row's IMAGE column:
+job-work rows by their serial number in column A, other sheets by SKU. Click a photo to
+open it large. A new row's photo shows after the next photo fetch.
+
 ### SKU status page
 
 `/sku/<code>` (owner only) shows one SKU's complete status: its photo, the step it is in now
