@@ -12,6 +12,7 @@ import type { ColumnRule, Department } from "./types";
 export const STEP_COL = "STEP";
 export const ASSIGNED_COL = "ASSIGNED TO";
 export const STEP_DATE_COL = "STEP DATE";
+export const ISSUED_COL = "ISSUED TO";
 
 /** The owner's day limits, per department (whole group of steps). Editable on Data & setup. */
 export const DEFAULT_DEPARTMENTS: Department[] = [
@@ -95,7 +96,9 @@ export function cellProblem(rule: ColumnRule | undefined, value: string, todayIs
     case "date":
       return parseDate(v, todayIso) ? null : "Only a date goes here (pick it from the calendar).";
     case "choice":
-    case "person": {
+    case "person":
+    case "brand":
+    case "collection": {
       const options = rule.options ?? [];
       if (!options.length) return null;
       return options.some((o) => norm(o) === norm(v)) ? null : `Choose one from the list: ${options.slice(0, 6).join(", ")}${options.length > 6 ? "…" : ""}.`;

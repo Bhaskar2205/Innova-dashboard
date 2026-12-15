@@ -196,6 +196,14 @@ silver or brass batch, its sample's steps, every sheet row it appears in, and th
 to it in the app. SKU codes link here from the Overview's design library, Silver and Brass
 batches, Sampling, Product photos (large view), Find and the sheet pages.
 
+### Brand, collection and issued-to dropdowns
+
+- **BRAND** cells on every sheet page are a dropdown of every brand found in the linked sheets. **COLLECTION** cells offer only the collections of that row's brand (all collections when the brand has none yet).
+- **ISSUED TO** cells (the job-work sheet's column after PENDING QTY) are a dropdown of the job workers named in the sheet.
+- Each of these dropdowns has a **+** button (and a "+ Add new…" choice): type a new brand, collection (saved under the row's brand) or person, and it is put in the cell and offered from then on. Added names are kept in the app (`lists` in the database), so they stay even before any row uses them.
+- On the sheet page's Filters panel, Brand comes first and the Collection filter lists only the chosen brand's collections. Find and both Sampling lists have a Brand dropdown and a Collection dropdown that follows it.
+- The owner can still change what any column holds from its column menu; a saved choice there wins.
+
 ### Morning check and calls
 
 Every morning the app reads the tabs with STEP and STEP DATE. For each department with SKUs

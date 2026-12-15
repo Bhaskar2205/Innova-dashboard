@@ -98,6 +98,7 @@ export default async function SheetPage({ params, searchParams }: PageProps<"/sh
             departments={departmentsOf(db).map((d) => ({ name: d.name, steps: d.steps }))}
             initialQuery={typeof q === "string" ? q.slice(0, 100) : undefined}
             photos={photos}
+            byBrand={loaded.grid.byBrand}
           />
         </>
       )}

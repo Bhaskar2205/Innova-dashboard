@@ -193,7 +193,15 @@ export type SheetAccess = { mode: "all" | "some"; cols: string[] };
  * What one column holds, by column name, for every tab of a sheet: one kind of value per
  * cell. "person" is a dropdown of names; "choice" a dropdown of the listed options.
  */
-export type ColumnRule = { type?: "text" | "number" | "date" | "choice" | "person"; options?: string[]; required?: boolean };
+/** A list people can add to from a dropdown's + button. */
+export type ListName = "brands" | "collections" | "issuedTo";
+
+/**
+ * What a sheet column holds. "brand" and "collection" are dropdowns of the brands and
+ * collections found in every sheet; a collection cell offers that row's brand's collections.
+ * add: the dropdown has a + button that adds a new name to that list.
+ */
+export type ColumnRule = { type?: "text" | "number" | "date" | "choice" | "person" | "brand" | "collection"; options?: string[]; required?: boolean; add?: ListName };
 
 /** A department: its steps, how many days an SKU may stay in them, and who is called. */
 export type Department = { id: string; name: string; steps: string[]; days: number; person: string; phone: string };
@@ -285,6 +293,8 @@ export type DB = {
   sheetSettings?: Record<string, SheetSettings>;
   /** Departments with day limits and the person called (missing: DEFAULT_DEPARTMENTS). */
   departments?: Department[];
+  /** Names added from a dropdown's + button. collections are keyed by brand (upper case), "" for no brand. */
+  lists?: { brands?: string[]; collections?: Record<string, string[]>; issuedTo?: string[] };
   /** The morning check of due and late SKUs: when it last ran and what it did. */
   alerts?: { lastRun?: string; log?: { at: string; text: string }[] };
   meta: {

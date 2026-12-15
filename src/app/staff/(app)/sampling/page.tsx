@@ -11,6 +11,7 @@ import { StaffShell } from "@/components/portal-shell";
 import { lockedPath, staffCan } from "@/lib/staff-access";
 import { Thumb } from "@/components/photo-grid";
 import { LiveSheets } from "@/components/live-sheets";
+import { BrandCollectionSelects } from "@/components/brand-collection-picker";
 import { staffSampleUpdate } from "../../actions";
 
 /**
@@ -83,17 +84,27 @@ export default async function StaffSampling({ searchParams }: PageProps<"/staff/
   const q = one(sp.q).trim();
   const brands = [...new Set(data.samples.map((s) => s.brand))].sort();
   const brand = brands.includes(one(sp.brand)) ? one(sp.brand) : "";
+  // Each brand's collections, for the Collection dropdown that follows the brand chosen.
+  const byBrand: Record<string, string[]> = {};
+  for (const s of data.samples) {
+    const c = s.collection.trim();
+    const list = (byBrand[s.brand] ??= []);
+    if (c && !list.some((x) => x.toUpperCase() === c.toUpperCase())) list.push(c);
+  }
+  for (const k of Object.keys(byBrand)) byBrand[k].sort((a, b) => a.localeCompare(b));
+  const collection = one(sp.collection).trim();
   const show = SHOW.find((v) => v.key === one(sp.show)) ?? SHOW[0];
   const limit = Math.min(600, Math.max(PAGE, Number(one(sp.n)) || PAGE));
   const needle = q.toLowerCase();
   const inScope = data.samples.filter(
-    (s) => (!brand || s.brand === brand) && (!needle || `${s.sku} ${s.vendorSku} ${s.brand} ${s.collection} ${s.product}`.toLowerCase().includes(needle)),
+    (s) => (!brand || s.brand === brand) && (!collection || s.collection.trim().toUpperCase() === collection.toUpperCase()) && (!needle || `${s.sku} ${s.vendorSku} ${s.brand} ${s.collection} ${s.product}`.toLowerCase().includes(needle)),
   );
   const shown = inScope.filter(show.match).sort((a, b) => Number(b.urgent) - Number(a.urgent) || a.row - b.row);
   const link = (o: { show?: string; n?: number }) => {
     const p = new URLSearchParams();
     if (q) p.set("q", q);
     if (brand) p.set("brand", brand);
+    if (collection) p.set("collection", collection);
     const s = o.show ?? show.key;
     if (s !== "open") p.set("show", s);
     if (o.n) p.set("n", String(o.n));
@@ -114,13 +125,8 @@ export default async function StaffSampling({ searchParams }: PageProps<"/staff/
 
       <form action="/staff/sampling" className="mb-3 grid grid-cols-2 gap-2">
         <input className="input col-span-2" name="q" defaultValue={q} placeholder="Search SKU, brand or product" aria-label="Search" />
-        <select className="input" name="brand" defaultValue={brand} aria-label="Brand">
-          <option value="">All brands</option>
-          {brands.map((b) => (
-            <option key={b}>{b}</option>
-          ))}
-        </select>
-        <select className="input" name="show" defaultValue={show.key} aria-label="Show">
+        <BrandCollectionSelects byBrand={byBrand} brand={brand} collection={collection} />
+        <select className="input col-span-2" name="show" defaultValue={show.key} aria-label="Show">
           {SHOW.map((v) => (
             <option key={v.key} value={v.key}>
               {v.label}

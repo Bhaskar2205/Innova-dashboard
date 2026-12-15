@@ -7,6 +7,7 @@ import { keyLabel, ownerOnlyKeys } from "@/lib/sheet-grid";
 import { requirePage } from "@/lib/viewer";
 import { Card, Empty, PageHeader, StatusPill } from "@/components/ui";
 import { LiveSheets } from "@/components/live-sheets";
+import { BrandCollectionPicker } from "@/components/brand-collection-picker";
 import type { DB, Source } from "@/lib/types";
 
 /**
@@ -53,14 +54,24 @@ export default async function FindPage({ searchParams }: PageProps<"/find">) {
   const sources = v.role === "owner" ? db.sources : db.sources.filter((s) => v.me.sheets?.[s.id]);
   const sheets = await Promise.all(sources.map(async (source) => ({ source, tables: (await readTables(db, source).catch(() => [] as TabTable[])).map((t) => (v.role === "owner" ? t : withoutOwnerOnly(db, source, t))) })));
 
-  // Brands and collections found in the sheets, most rows first, for one-click searches.
-  const tally = (pick: (k: string) => boolean) => {
+  // The brand and collection picked in the dropdowns (a collection keeps its brand).
+  const pickedBrand = by === "brand" ? q : typeof sp.brand === "string" ? sp.brand.trim().slice(0, 100) : "";
+  const pickedCollection = by === "collection" ? q : "";
+  const brandOf = (t: TabTable, r: string[]) => {
+    const b = t.keys.findIndex(isBrandKey);
+    return b >= 0 ? (r[b] ?? "").trim() : null;
+  };
+
+  // Brands and collections found in the sheets, most rows first, for the dropdowns. With a
+  // brand picked, only that brand's collections.
+  const tally = (pick: (k: string) => boolean, ofBrand = "") => {
     const m = new Map<string, [string, number]>();
     for (const { tables } of sheets)
       for (const t of tables)
         t.keys.forEach((k, c) => {
           if (!pick(k)) return;
           for (const r of t.rows.slice(t.headerIdx + 1)) {
+            if (ofBrand && norm(brandOf(t, r) ?? "") !== norm(ofBrand)) continue;
             const val = (r[c] ?? "").trim();
             if (!val || val.length > 40 || /^\d+([.,]\d+)?$/.test(val)) continue;
             const e = m.get(norm(val));
@@ -68,10 +79,10 @@ export default async function FindPage({ searchParams }: PageProps<"/find">) {
             else m.set(norm(val), [val, 1]);
           }
         });
-    return [...m.values()].sort((a, b) => b[1] - a[1]).slice(0, 30);
+    return [...m.values()].sort((a, b) => b[1] - a[1]);
   };
   const brands = tally(isBrandKey);
-  const collections = tally(isCollectionKey);
+  const collections = tally(isCollectionKey, pickedBrand);
 
   // Matching rows, tab by tab.
   const results: TabHits[] = [];
@@ -87,10 +98,13 @@ export default async function FindPage({ searchParams }: PageProps<"/find">) {
         let total = 0;
         t.rows.forEach((r, i) => {
           if (i <= t.headerIdx || !hasData(r)) return;
-          const ok = matchCols.some((c) => {
-            const cell = (r[c] ?? "").trim();
-            return by === "brand" || by === "collection" ? norm(cell) === norm(q) : cell.toLowerCase().includes(needle);
-          });
+          const ok =
+            matchCols.some((c) => {
+              const cell = (r[c] ?? "").trim();
+              return by === "brand" || by === "collection" ? norm(cell) === norm(q) : cell.toLowerCase().includes(needle);
+            }) &&
+            // A collection picked under a brand: only that brand's rows.
+            !(by === "collection" && pickedBrand && norm(brandOf(t, r) ?? "") !== norm(pickedBrand));
           if (!ok) return;
           total++;
           if (hits.length >= MAX_ROWS) return;
@@ -124,7 +138,6 @@ export default async function FindPage({ searchParams }: PageProps<"/find">) {
     const d = DONE_STEPS.some((s) => norm(s) === norm(h.step)) ? "Finished" : (departmentOf(deps, h.step)?.name ?? "Other step");
     byDept.set(d, (byDept.get(d) ?? 0) + 1);
   }
-  const searchHref = (b: By, value: string) => `/find?by=${b}&q=${encodeURIComponent(value)}`;
 
   return (
     <>
@@ -149,32 +162,10 @@ export default async function FindPage({ searchParams }: PageProps<"/find">) {
         )}
       </form>
 
-      {(brands.length > 0 || collections.length > 0) && (
-        <div className="mb-6 space-y-2 text-[13px]">
-          {[
-            ["Brands", "brand", brands],
-            ["Collections", "collection", collections],
-          ].map(([label, b, list]) =>
-            (list as [string, number][]).length ? (
-              <div key={b as string} className="flex flex-wrap items-center gap-1.5">
-                <span className="w-[86px] text-ink-3">{label as string}</span>
-                {(list as [string, number][]).map(([val, n]) => (
-                  <Link
-                    key={val}
-                    href={searchHref(b as By, val)}
-                    className={`rounded-full border px-2.5 py-0.5 ${by === b && norm(q) === norm(val) ? "border-gold bg-[rgba(216,174,99,0.2)] text-ink" : "border-line text-ink-2 hover:border-gold"}`}
-                  >
-                    {val} <span className="text-ink-3">{n}</span>
-                  </Link>
-                ))}
-              </div>
-            ) : null,
-          )}
-        </div>
-      )}
+      {(brands.length > 0 || collections.length > 0) && <BrandCollectionPicker brands={brands} collections={collections} brand={pickedBrand} collection={pickedCollection} />}
 
       {!q ? (
-        <Empty>Type an SKU or dye number, or pick a brand or collection above.</Empty>
+        <Empty>Type an SKU or dye number, or choose a brand and collection above.</Empty>
       ) : results.length === 0 ? (
         <Empty>Nothing found for “{q}”{by === "all" ? "" : ` in ${BY.find((b) => b.value === by)?.label.toLowerCase()} columns`}.</Empty>
       ) : (
