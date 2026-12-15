@@ -94,7 +94,7 @@ export async function loadSamplingTracker(db: DB, { now = false } = {}): Promise
   const base = { source: loaded.source, gid: t.gid, tabName };
   if (!now) return { ok: true, tracker: { ...base, data } };
   try {
-    const rows = await readRange(loaded.source.spreadsheetId, `${a1Tab(tabName)}!A1:ZZ`);
+    const rows = await readRange(loaded.source.spreadsheetId, a1Tab(tabName));
     return { ok: true, tracker: { ...base, data: parseTracker(rows, todayIso()) } };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) };

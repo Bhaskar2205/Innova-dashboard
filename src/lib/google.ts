@@ -187,6 +187,32 @@ export async function readRange(spreadsheetId: string, range: string, render: "F
   return asRows(body.values);
 }
 
+/** Google's own limit on columns in a tab (column ZZZ). */
+export const MAX_COLUMNS = 18278;
+
+/** Google refused a range past the tab's last row or column. */
+export const pastGridEdge = (e: unknown) => /exceeds grid limits/i.test(e instanceof Error ? e.message : String(e));
+
+/**
+ * Make a tab at least this big (rows and columns count from 1), adding empty rows and
+ * columns at its end. A sheet page can type past the tab's current edge, as in Excel;
+ * Google needs the room first. Adds a few spare rows so the next new rows fit too.
+ */
+export async function growTab(spreadsheetId: string, tabId: number, rows: number, cols: number, spareRows = 50) {
+  const meta = (await sheetsApi(`${encodeURIComponent(spreadsheetId)}?fields=${encodeURIComponent("sheets.properties(sheetId,gridProperties(rowCount,columnCount))")}`)) as {
+    sheets?: { properties?: { sheetId?: number; gridProperties?: { rowCount?: number; columnCount?: number } } }[];
+  };
+  const grid = meta.sheets?.find((t) => t.properties?.sheetId === tabId)?.properties?.gridProperties;
+  if (!grid) throw new GoogleAccessError("The tab was renamed or removed. Choose the sheet's tabs again on Data & setup.", "other");
+  const requests: unknown[] = [];
+  const haveRows = grid.rowCount ?? 0;
+  const haveCols = grid.columnCount ?? 0;
+  if (rows > haveRows) requests.push({ appendDimension: { sheetId: tabId, dimension: "ROWS", length: rows - haveRows + spareRows } });
+  if (cols > haveCols) requests.push({ appendDimension: { sheetId: tabId, dimension: "COLUMNS", length: Math.min(MAX_COLUMNS, cols) - haveCols } });
+  if (requests.length) await sheetsApi(`${encodeURIComponent(spreadsheetId)}:batchUpdate`, { method: "POST", body: JSON.stringify({ requests }) });
+  return requests.length > 0;
+}
+
 /** Several ranges in one request, as the sheet shows them. */
 export async function readRanges(spreadsheetId: string, ranges: string[], render: "FORMATTED_VALUE" | "FORMULA" = "FORMATTED_VALUE"): Promise<string[][][]> {
   const q = ranges.map((r) => `ranges=${encodeURIComponent(r)}`).join("&");

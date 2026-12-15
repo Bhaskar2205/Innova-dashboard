@@ -93,11 +93,19 @@ export default async function StaffSampling({ searchParams }: PageProps<"/staff/
   }
   for (const k of Object.keys(byBrand)) byBrand[k].sort((a, b) => a.localeCompare(b));
   const collection = one(sp.collection).trim();
+  const product = one(sp.product).trim();
+  const metal = one(sp.metal).trim();
+  const same = (a: string, b: string) => a.trim().toUpperCase() === b.trim().toUpperCase();
+  // Products and metals of the brand chosen (all when none is chosen).
+  const listOf = (pick: (s: Sample) => string) =>
+    [...new Map(data.samples.filter((s) => (!brand || s.brand === brand) && pick(s).trim() && pick(s) !== "–").map((s) => [pick(s).trim().toUpperCase(), pick(s).trim()])).values()].sort((a, b) => a.localeCompare(b));
+  const products = listOf((s) => s.product);
+  const metals = listOf((s) => s.metal);
   const show = SHOW.find((v) => v.key === one(sp.show)) ?? SHOW[0];
   const limit = Math.min(600, Math.max(PAGE, Number(one(sp.n)) || PAGE));
   const needle = q.toLowerCase();
   const inScope = data.samples.filter(
-    (s) => (!brand || s.brand === brand) && (!collection || s.collection.trim().toUpperCase() === collection.toUpperCase()) && (!needle || `${s.sku} ${s.vendorSku} ${s.brand} ${s.collection} ${s.product}`.toLowerCase().includes(needle)),
+    (s) => (!brand || s.brand === brand) && (!collection || s.collection.trim().toUpperCase() === collection.toUpperCase()) && (!product || same(s.product, product)) && (!metal || same(s.metal, metal)) && (!needle || `${s.sku} ${s.vendorSku} ${s.brand} ${s.collection} ${s.product}`.toLowerCase().includes(needle)),
   );
   const shown = inScope.filter(show.match).sort((a, b) => Number(b.urgent) - Number(a.urgent) || a.row - b.row);
   const link = (o: { show?: string; n?: number }) => {
@@ -105,6 +113,8 @@ export default async function StaffSampling({ searchParams }: PageProps<"/staff/
     if (q) p.set("q", q);
     if (brand) p.set("brand", brand);
     if (collection) p.set("collection", collection);
+    if (product) p.set("product", product);
+    if (metal) p.set("metal", metal);
     const s = o.show ?? show.key;
     if (s !== "open") p.set("show", s);
     if (o.n) p.set("n", String(o.n));
@@ -126,6 +136,18 @@ export default async function StaffSampling({ searchParams }: PageProps<"/staff/
       <form action="/staff/sampling" className="mb-3 grid grid-cols-2 gap-2">
         <input className="input col-span-2" name="q" defaultValue={q} placeholder="Search SKU, brand or product" aria-label="Search" />
         <BrandCollectionSelects byBrand={byBrand} brand={brand} collection={collection} />
+        <select className="input" name="product" defaultValue={product} aria-label="Product">
+          <option value="">All products</option>
+          {products.map((x) => (
+            <option key={x}>{x}</option>
+          ))}
+        </select>
+        <select className="input" name="metal" defaultValue={metal} aria-label="Metal">
+          <option value="">All metals</option>
+          {metals.map((x) => (
+            <option key={x}>{x}</option>
+          ))}
+        </select>
         <select className="input col-span-2" name="show" defaultValue={show.key} aria-label="Show">
           {SHOW.map((v) => (
             <option key={v.key} value={v.key}>

@@ -89,7 +89,7 @@ const TYPES: { value: NonNullable<ColumnRule["type"]>; label: string }[] = [
 const EMPTY_REQUIRED = "This column must be filled.";
 const DROPDOWN = new Set(["choice", "person", "brand", "collection"]);
 const ADD_NEW = "\u0000add";
-const ADD_PROMPT = { brands: "Name of the new brand", collections: "Name of the new collection", issuedTo: "Name of the new person" } as const;
+const ADD_PROMPT = { brands: "Name of the new brand", collections: "Name of the new collection", issuedTo: "Name of the new person", products: "Name of the new product", metals: "Name of the new metal", statuses: "Name of the new status", platings: "Name of the new plating type" } as const;
 const upper = (s: string) => s.replace(/\s+/g, " ").trim().toUpperCase();
 /** Columns offered as filters straight away (others via "Filter by…"). */
 const FILTER_KEYS = /BRAND|COLLECTION|PRODUCT|METAL|STATUS|STEP|ASSIGNED|DESIGNER|CLIENT|PARTY|CUSTOMER|VENDOR|KARIGAR|CATEGORY|PLATING TYPE|^TYPE$|^SIZE$/;
@@ -104,9 +104,61 @@ const STATUSES: { value: string; label: string; short: string }[] = [
 
 type Res = { error?: string; message?: string } | void;
 
+const MORE_ROWS = 100;
+const MORE_COLS = 10;
+// At least columns A to Z, as a new Google Sheet has.
+const MIN_COLS = 26;
+const MAX_ROWS = 1_000_000;
+const MAX_COLS = 18278;
+const BLANK_ROW: string[] = [];
+
+/**
+ * The sheet as in Excel: after the last filled row and column come empty rows and columns
+ * to type into, and more keep coming while scrolling down or right. A cell typed there is
+ * saved into the Google Sheet, which grows to fit. Empty rows show for anyone who can change
+ * cells; empty columns for whoever may change any column (the owner, whole-table staff).
+ */
 export function SheetGrid(p: SheetGridProps) {
+  const [moreRows, setMoreRows] = useState(MORE_ROWS);
+  // Columns added by scrolling right, after the first empty ones (to Z at least).
+  const [moreCols, setMoreCols] = useState(0);
+  const padRows = p.live && p.editable.length > 0;
+  const padCols = p.live && p.rowTools;
+  const dataCols = p.keys.length;
+  const rows = useMemo(() => (padRows ? [...p.rows, ...Array.from({ length: moreRows }, () => BLANK_ROW)] : p.rows), [p.rows, padRows, moreRows]);
+  const rowNums = useMemo(() => {
+    if (!padRows) return p.rowNums;
+    const last = p.rowNums.length ? p.rowNums[p.rowNums.length - 1] : p.headerRow;
+    return [...p.rowNums, ...Array.from({ length: moreRows }, (_, i) => last + i + 1)];
+  }, [p.rowNums, p.headerRow, padRows, moreRows]);
+  const newCols = useMemo(() => {
+    const total = padCols ? Math.min(MAX_COLS, Math.max(MIN_COLS, dataCols + MORE_COLS) + moreCols) : dataCols;
+    return Array.from({ length: Math.max(0, total - dataCols) }, (_, i) => dataCols + i);
+  }, [padCols, dataCols, moreCols]);
+  const keys = useMemo(() => [...p.keys, ...newCols.map((c) => `COLUMN ${colLetter(c)}`)], [p.keys, newCols]);
+  const cols = useMemo(() => [...p.cols, ...newCols], [p.cols, newCols]);
+  const editable = useMemo(() => [...p.editable, ...newCols], [p.editable, newCols]);
+  const grow = useCallback(
+    (what: "rows" | "cols") => {
+      if (what === "rows" && padRows) setMoreRows((n) => Math.min(MAX_ROWS, n + MORE_ROWS));
+      if (what === "cols" && padCols) setMoreCols((n) => n + MORE_COLS);
+    },
+    [padRows, padCols],
+  );
+  return <Grid {...p} rows={rows} rowNums={rowNums} keys={keys} cols={cols} editable={editable} data={p.rows} dataRows={p.rows.length} dataCols={dataCols} grow={grow} />;
+}
+
+type GridProps = SheetGridProps & {
+  /** The rows the sheet has (without the empty ones added after them). */
+  data: string[][];
+  dataRows: number;
+  dataCols: number;
+  grow: (what: "rows" | "cols") => void;
+};
+
+function Grid(p: GridProps) {
   const [edits, setEdits] = useState<Record<string, string>>({});
-  useEffect(() => setEdits({}), [p.rows]);
+  useEffect(() => setEdits({}), [p.data]);
   const [sel, setSel] = useState<{ i: number; c: number } | null>(null);
   const [draft, setDraftState] = useState<string | null>(null);
   // Enter, Tab and leaving the cell can all finish the same edit; only the first one saves.
@@ -313,6 +365,15 @@ export function SheetGrid(p: SheetGridProps) {
     return out;
   }, [p.rows, p.cols, p.skuCol, q, skuF, colF, deptF, statusF, onlyData, headerIdx, stepCol, deptOfStep, rowStatus, isDataRow]);
 
+  // Rows of the sheet shown (not the empty rows after the data).
+  const shownCount = useMemo(() => body.filter((i) => i < p.dataRows).length, [body, p.dataRows]);
+  // Empty rows are in view at the end: scrolling or moving down there brings more.
+  const endsInBlank = body.length > 0 && body[body.length - 1] >= p.dataRows;
+  function nearEdge(el: HTMLDivElement) {
+    if (endsInBlank && el.scrollHeight - el.scrollTop - el.clientHeight < el.clientHeight) p.grow("rows");
+    if (el.scrollWidth - el.scrollLeft - el.clientWidth < el.clientWidth / 2) p.grow("cols");
+  }
+
   useEffect(() => {
     const el = scroller.current;
     if (!el) return;
@@ -431,6 +492,8 @@ export function SheetGrid(p: SheetGridProps) {
     const i = Math.min(body.length - 1, Math.max(0, sel.i + di));
     const c = Math.min(p.cols.length - 1, Math.max(0, sel.c + dc));
     setSel({ i, c });
+    if (endsInBlank && i >= body.length - 3) p.grow("rows");
+    if (c >= p.cols.length - 3) p.grow("cols");
     const el = scroller.current;
     if (el) {
       const top = headH + i * bodyH;
@@ -528,7 +591,7 @@ export function SheetGrid(p: SheetGridProps) {
   const toolCol = tool?.kind === "col" ? p.cols[tool.c] : undefined;
   const toolIdx = tool?.kind === "row" ? tool.idx : undefined;
   const td = "border-b border-r border-line px-2 text-[13px] leading-[30px] whitespace-nowrap overflow-hidden text-ellipsis";
-  const sheetKeys = p.cols.map((c) => p.keys[c]);
+  const sheetKeys = p.cols.filter((c) => c < p.dataCols).map((c) => p.keys[c]);
 
   return (
     <div>
@@ -576,7 +639,7 @@ export function SheetGrid(p: SheetGridProps) {
             <div role="dialog" aria-label="Filters" className="absolute left-0 top-full z-40 mt-2 w-[min(360px,88vw)] rounded-xl border border-border bg-surface p-4 shadow-xl">
               <div className="mb-3 flex items-center justify-between">
                 <b className="text-[14px]">Filters</b>
-                <span className="text-[12px] text-ink-3">{body.length.toLocaleString("en-IN")} rows match</span>
+                <span className="text-[12px] text-ink-3">{shownCount.toLocaleString("en-IN")} rows match</span>
               </div>
               <div className="max-h-[60vh] space-y-3 overflow-y-auto pr-1">
                 {p.skuCol >= 0 && (
@@ -678,7 +741,7 @@ export function SheetGrid(p: SheetGridProps) {
           <input type="checkbox" checked={onlyData} onChange={(e) => setOnlyData(e.target.checked)} /> Only rows with data
         </label>
         <span className="flex flex-wrap gap-1.5 text-[12px]">
-          <span className="text-ink-3">{body.length.toLocaleString("en-IN")} rows</span>
+          <span className="text-ink-3">{shownCount.toLocaleString("en-IN")} rows</span>
           {counts.late > 0 && (
             <button type="button" className="rounded-full bg-[rgba(208,59,59,0.12)] px-2 text-critical-ink hover:underline" onClick={() => setStatusF(statusF === "late" ? "" : "late")} title="Show only these">
               {counts.late} late
@@ -767,7 +830,23 @@ export function SheetGrid(p: SheetGridProps) {
 
       {(p.owner || p.rowTools) && tool && (
         <div className="mb-2 flex flex-wrap items-center gap-2 rounded-xl border border-border bg-surface-2 px-3 py-2 text-[13px]">
-          {toolCol !== undefined ? (
+          {toolCol !== undefined && toolCol >= p.dataCols ? (
+            <>
+              <span className="font-medium">Column {colLetter(toolCol)} · empty</span>
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={!p.live}
+                onClick={() => {
+                  const name = window.prompt(`Name for column ${colLetter(toolCol)}`, "");
+                  if (name?.trim()) run(() => saveSheetCell(p.sheetId, p.gid, p.headerRow, toolCol, name.trim(), ""));
+                }}
+              >
+                Name this column
+              </button>
+              <span className="text-ink-3">Or just type in its cells.</span>
+            </>
+          ) : toolCol !== undefined ? (
             <>
               <span className="font-medium">
                 Column {colLetter(toolCol)} · {p.keys[toolCol]?.toLowerCase()}
@@ -873,7 +952,10 @@ export function SheetGrid(p: SheetGridProps) {
         ref={scroller}
         tabIndex={0}
         onKeyDown={onKey}
-        onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
+        onScroll={(e) => {
+          setScrollTop(e.currentTarget.scrollTop);
+          nearEdge(e.currentTarget);
+        }}
         className="relative max-h-[72vh] min-h-[320px] overflow-auto rounded-xl border border-border bg-surface outline-none focus-visible:ring-2 focus-visible:ring-[var(--gold-2)]"
         aria-label="Sheet"
       >
@@ -947,9 +1029,9 @@ export function SheetGrid(p: SheetGridProps) {
               return (
                 <tr key={idx} style={{ height: bodyH }}>
                   <th
-                    className={`sticky left-0 z-10 border-b border-r border-line bg-surface-2 text-[11.5px] font-medium ${numBg ? "text-white" : "text-ink-3"} ${p.owner || p.rowTools ? "cursor-pointer hover:text-ink" : ""} ${sel?.i === i && !numBg ? "text-ink" : ""}`}
+                    className={`sticky left-0 z-10 border-b border-r border-line bg-surface-2 text-[11.5px] font-medium ${numBg ? "text-white" : "text-ink-3"} ${(p.owner || p.rowTools) && idx < p.dataRows ? "cursor-pointer hover:text-ink" : ""} ${sel?.i === i && !numBg ? "text-ink" : ""}`}
                     style={numBg ? { background: numBg } : undefined}
-                    onClick={p.owner || p.rowTools ? () => setTool({ kind: "row", idx }) : undefined}
+                    onClick={(p.owner || p.rowTools) && idx < p.dataRows ? () => setTool({ kind: "row", idx }) : undefined}
                     title={t ? `${t.department}: day ${t.days} of ${t.limit}${t.state === "late" ? " — late" : t.call ? " — call today at 10:00" : " — last day"}` : undefined}
                   >
                     {p.rowNums[idx]}
