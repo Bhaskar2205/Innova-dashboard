@@ -271,6 +271,21 @@ export type Activity = {
 export const SAMPLE_COLLECTIONS = ["orders", "weekly", "stones", "qc", "tasks"] as const;
 export type SampleCollection = (typeof SAMPLE_COLLECTIONS)[number];
 
+/** A person who signs in to the owner's dashboard with a username and password (added on Super admin). */
+export type AdminAccount = {
+  id: string;
+  name: string;
+  /** Lower case, 3–30 letters, digits, dots, dashes or underscores. "owner" is kept for the main sign-in. */
+  username: string;
+  /** scrypt hash of the password; the password itself is never stored. */
+  passHash: string;
+  active: boolean;
+  /** Raised when the password changes or access is turned off, which ends old sign-ins. */
+  v: number;
+  createdAt: string;
+  lastSeenAt?: string;
+};
+
 export type DB = {
   orders: Order[];
   stages: Stage[];
@@ -288,6 +303,8 @@ export type DB = {
   requests: ClientRequest[];
   /** Staff asking for locked tabs and sheets. */
   accessRequests?: AccessRequest[];
+  /** Admins: full dashboard, each with their own username and password (Super admin page). */
+  admins?: AdminAccount[];
   activity: Activity[];
   /** Per linked sheet (Source id): owner-only columns and header rows for its sheet page. */
   sheetSettings?: Record<string, SheetSettings>;

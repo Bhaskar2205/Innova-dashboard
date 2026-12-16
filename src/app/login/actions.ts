@@ -2,7 +2,10 @@
 
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { AUTH_COOKIE, authToken, checkPassword } from "@/lib/auth";
+import { verifySecret } from "@/lib/accounts";
+import { MAIN_USERNAME, SUPER_COOKIE } from "@/lib/admins";
+import { ADMIN_MAX_AGE, AUTH_COOKIE, adminToken, authToken, checkPassword } from "@/lib/auth";
+import { readDbNow, updateDb } from "@/lib/db";
 import { clearTries, takeTry, visitorAddress } from "@/lib/limits";
 import { STAFF_COOKIE_NAME } from "@/lib/staff-access";
 
@@ -14,21 +17,39 @@ import { STAFF_COOKIE_NAME } from "@/lib/staff-access";
 const PER_VISITOR = 8;
 const ALL_VISITORS = 60;
 
+/** Username "owner" with the dashboard password, or an admin's own username and password (added on Super admin). */
 export async function login(_prev: { error?: string } | undefined, fd: FormData): Promise<{ error?: string }> {
+  const username = String(fd.get("username") ?? "").trim().toLowerCase();
   const attempt = String(fd.get("password") ?? "");
   const from = String(fd.get("from") ?? "/");
   const visitor = `owner:${await visitorAddress()}`;
   const until = (await takeTry(visitor, PER_VISITOR)) ?? (await takeTry("owner:all", ALL_VISITORS));
   if (until) return { error: `Too many wrong tries. Please try again after ${until}.` };
-  if (!(await checkPassword(attempt))) return { error: "That password is not right." };
+  const wrong = { error: "That username or password is not right." };
+
+  let token: string;
+  if (username === MAIN_USERNAME) {
+    if (!(await checkPassword(attempt))) return wrong;
+    token = await authToken(attempt);
+  } else {
+    const admin = ((await readDbNow()).admins ?? []).find((a) => a.username === username && a.active);
+    if (!admin || !process.env.DASHBOARD_PASSWORD || !(await verifySecret(attempt, admin.passHash))) return wrong;
+    token = await adminToken(admin.id, admin.v);
+    await updateDb((db) => {
+      const a = db.admins?.find((x) => x.id === admin.id);
+      if (a) a.lastSeenAt = new Date().toISOString();
+    });
+  }
   await clearTries(visitor);
-  (await cookies()).set(AUTH_COOKIE, await authToken(attempt), {
+  const jar = await cookies();
+  jar.set(AUTH_COOKIE, token, {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
     sameSite: "lax",
     path: "/",
-    maxAge: 60 * 60 * 24 * 30,
+    maxAge: ADMIN_MAX_AGE,
   });
+  jar.delete(SUPER_COOKIE);
   // One person per browser: the owner signing in ends a staff sign-in left open here.
   (await cookies()).delete(STAFF_COOKIE_NAME);
   // Only ever go to a page of this site ("//" and "/\\" would lead to another one).
@@ -36,6 +57,8 @@ export async function login(_prev: { error?: string } | undefined, fd: FormData)
 }
 
 export async function logout() {
-  (await cookies()).delete(AUTH_COOKIE);
+  const jar = await cookies();
+  jar.delete(AUTH_COOKIE);
+  jar.delete(SUPER_COOKIE);
   redirect("/login");
 }

@@ -1,7 +1,8 @@
 import { cookies } from "next/headers";
 import { after, connection } from "next/server";
 import { currentClient, currentStaff } from "@/lib/accounts";
-import { AUTH_COOKIE, isSignedIn } from "@/lib/auth";
+import { ownerSignedIn } from "@/lib/admins";
+import { AUTH_COOKIE } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { checkShown, warmSheets } from "@/lib/sheets/fetch";
 
@@ -12,7 +13,7 @@ import { checkShown, warmSheets } from "@/lib/sheets/fetch";
  */
 export async function POST(request: Request) {
   await connection();
-  const owner = await isSignedIn((await cookies()).get(AUTH_COOKIE)?.value);
+  const owner = await ownerSignedIn((await cookies()).get(AUTH_COOKIE)?.value);
   if (!owner && !(await currentStaff()) && !(await currentClient())) return Response.json({ error: "Please sign in." }, { status: 401 });
   const body = (await request.json().catch(() => null)) as { items?: unknown; first?: unknown } | null;
   const items = (Array.isArray(body?.items) ? body.items : [])

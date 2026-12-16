@@ -40,7 +40,7 @@ async function context(sheetId: string, gid: string) {
   return { v, db, source, tab, access, settings: db.sheetSettings?.[sheetId] ?? {} } as const;
 }
 
-const whoIs = (v: NonNullable<Awaited<ReturnType<typeof viewer>>>) => (v.role === "owner" ? "Owner" : v.me.name);
+const whoIs = (v: NonNullable<Awaited<ReturnType<typeof viewer>>>) => (v.role === "owner" ? v.name : v.me.name);
 
 /** The SKU named on a row: the SKU column, else the first column with SKU in its name that has a value, else DYE NO. */
 function rowSku(keys: string[], row: string[]) {

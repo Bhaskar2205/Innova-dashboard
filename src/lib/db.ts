@@ -166,6 +166,12 @@ export const getDb = cache(async (): Promise<DB> => {
   return (await readRaw()).db;
 });
 
+/** The store as it is now, not the copy shared while a page is made (the agent reads again after each change). */
+export async function readDbNow(): Promise<DB> {
+  await writeChain;
+  return (await readRaw()).db;
+}
+
 /**
  * Apply a change to the store. On this server, changes run one at a time. Online,
  * where several servers (and staff on their phones) may save at once, a save that

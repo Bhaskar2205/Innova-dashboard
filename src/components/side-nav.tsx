@@ -27,5 +27,5 @@ export async function SideNav() {
   const db = v ? await getDb() : null;
   const sources = db?.sources ?? [];
   if (v?.role === "staff") return <StaffNav me={v.me} areas={v.areas} sources={sources} />;
-  return <Nav signOut={passwordEnabled()} sheets={sheetLinks(sources)} waiting={db ? waitingRequests(db).length : 0} />;
+  return <Nav signOut={passwordEnabled()} sheets={sheetLinks(sources)} waiting={db ? waitingRequests(db).length : 0} admin={v?.role === "owner" ? { name: v.name } : undefined} />;
 }

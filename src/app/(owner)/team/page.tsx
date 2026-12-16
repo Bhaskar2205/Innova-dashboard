@@ -12,10 +12,12 @@ import { areaLabels, sheetLabels, staffAreas } from "@/lib/staff-access";
 import { sheetChoices } from "@/lib/sheet-data";
 import { addStaff, deleteStaff, resetStaffPin, setStaffActive } from "@/app/actions";
 import type { Activity } from "@/lib/types";
+import { requireOwner } from "@/lib/viewer";
 
 const ROLE_LABEL: Record<Activity["role"], string> = { owner: "You", staff: "Staff", client: "Client" };
 
 export default async function TeamPage({ searchParams }: PageProps<"/team">) {
+  await requireOwner();
   const { who } = await searchParams;
   const filter = who === "staff" || who === "client" || who === "owner" ? who : "";
   const db = await getDb();
@@ -180,7 +182,7 @@ export default async function TeamPage({ searchParams }: PageProps<"/team">) {
                   <span className={`rounded-full px-1.5 py-0.5 text-[10.5px] ${a.role === "client" ? "bg-[rgba(216,174,99,0.18)] text-accent" : "bg-surface-2 text-ink-2"}`}>{ROLE_LABEL[a.role]}</span>
                 </span>
                 <span>
-                  <span className="font-medium">{a.role === "owner" ? "You" : a.by}</span> {a.text}
+                  <span className="font-medium">{a.role === "owner" && a.by === "Owner" ? "You" : a.by}</span> {a.text}
                 </span>
               </li>
             ))}

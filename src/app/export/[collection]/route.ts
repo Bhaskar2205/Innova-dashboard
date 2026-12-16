@@ -1,5 +1,6 @@
 import { cookies } from "next/headers";
-import { AUTH_COOKIE, isSignedIn } from "@/lib/auth";
+import { ownerSignedIn } from "@/lib/admins";
+import { AUTH_COOKIE } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { toCsv } from "@/lib/csv";
 import { todayIso } from "@/lib/format";
@@ -7,7 +8,7 @@ import { stockByItem } from "@/lib/inventory";
 
 /** CSV downloads, for the owner only (checked here as well as in the proxy in front). Column names match the import templates, so a file can go out and back in. */
 export async function GET(_req: Request, ctx: RouteContext<"/export/[collection]">) {
-  if (!(await isSignedIn((await cookies()).get(AUTH_COOKIE)?.value))) return new Response("Please sign in.", { status: 401 });
+  if (!(await ownerSignedIn((await cookies()).get(AUTH_COOKIE)?.value))) return new Response("Please sign in.", { status: 401 });
   const { collection } = await ctx.params;
   const db = await getDb();
   let header: string[];

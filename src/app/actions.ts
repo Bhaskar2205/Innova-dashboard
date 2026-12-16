@@ -5,7 +5,8 @@ import { after } from "next/server";
 import { getDb, newId, updateDb } from "@/lib/db";
 import { askPhotoRefresh, photosOnline, photoSyncAvailable, runPhotoSync } from "@/lib/photos";
 import { cookies } from "next/headers";
-import { AUTH_COOKIE, isSignedIn } from "@/lib/auth";
+import { ownerSignedIn } from "@/lib/admins";
+import { AUTH_COOKIE } from "@/lib/auth";
 import { nextOrderId } from "@/lib/derive";
 import { parseCsvObjects } from "@/lib/csv";
 import { hideAmounts, num, todayIso } from "@/lib/format";
@@ -51,7 +52,7 @@ const isDate = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s);
 
 /** Every action checks the password cookie itself, not only the proxy in front of the pages. */
 async function requireSignIn() {
-  if (!(await isSignedIn((await cookies()).get(AUTH_COOKIE)?.value))) throw new Error("Please sign in again.");
+  if (!(await ownerSignedIn((await cookies()).get(AUTH_COOKIE)?.value))) throw new Error("Please sign in again.");
 }
 
 function done() {
@@ -67,14 +68,14 @@ type Editor = { by: string; role: "owner" | "staff" };
  */
 async function requireEditor(...areas: StaffArea[]): Promise<Editor> {
   const v = await viewer();
-  if (v?.role === "owner") return { by: "Owner", role: "owner" };
+  if (v?.role === "owner") return { by: v.name, role: "owner" };
   if (v?.role === "staff" && areas.some((a) => v.areas.includes(a))) return { by: v.me.name, role: "staff" };
   throw new Error("Please sign in again.");
 }
 
-/** A staff member's change goes into the owner's "who did what" feed. Call inside updateDb. */
+/** A staff member's or an admin's change goes into the owner's "who did what" feed. Call inside updateDb. */
 function noteStaff(db: DB, who: Editor, text: string) {
-  if (who.role === "staff") logActivity(db, { by: who.by, role: "staff", text });
+  if (who.role === "staff" || who.by !== "Owner") logActivity(db, { by: who.by, role: who.role, text });
 }
 
 /* ---------------- Google Sheets ---------------- */

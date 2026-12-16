@@ -5,6 +5,7 @@ import { num } from "@/lib/format";
 import { Card, PageHeader, SectionTitle } from "@/components/ui";
 import { CopyButton } from "@/components/client";
 import { Icon } from "@/components/icons";
+import { requireOwner } from "@/lib/viewer";
 
 const CAN: { what: string; owner: boolean; staff: boolean | "allowed"; client: boolean | "own" }[] = [
   { what: "See all orders, money and payments", owner: true, staff: false, client: false },
@@ -23,6 +24,7 @@ const CAN: { what: string; owner: boolean; staff: boolean | "allowed"; client: b
 ];
 
 export default async function PortalsPage() {
+  await requireOwner();
   const db = await getDb();
   const addr = await currentAddresses();
   const doors = [

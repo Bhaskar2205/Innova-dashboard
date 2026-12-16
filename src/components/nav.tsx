@@ -8,6 +8,7 @@ import { STAFF_AREAS } from "@/lib/types";
 import { BrandMark, Icon } from "./icons";
 import { Lozenge } from "./jewel";
 import { QuickLink } from "./quick-link";
+import { AdminMenu } from "./admin-menu";
 
 type Item = { href: string; label: string; icon: string; live?: boolean; locked?: boolean };
 type SheetLink = { href: string; label: string; locked?: boolean };
@@ -104,8 +105,11 @@ export function Nav({
   staff,
   sheets = [],
   waiting = 0,
+  admin,
 }: {
   signOut: boolean;
+  /** Owner or admin: their name, for the ⋮ menu in the phone's top bar. */
+  admin?: { name: string };
   staff?: { name: string; hrefs: string[] };
   /** Each linked Google Sheet's page. */
   sheets?: SheetLink[];
@@ -147,10 +151,15 @@ export function Nav({
           <div className="font-display text-gold-leaf whitespace-nowrap text-[16px] font-semibold uppercase tracking-[0.1em]">Innov Creaton</div>
           <div className="mt-0.5 whitespace-nowrap text-[8.5px] font-medium uppercase tracking-[0.2em] text-side-ink-2">Fine jewellery · Jaipur</div>
         </div>
-        {signOut && (
-          <form action={signOutAction} className="ml-auto md:hidden">
-            <SignOutButton compact />
-          </form>
+        {(signOut || admin) && (
+          <div className="ml-auto flex items-center gap-2 md:hidden">
+            {signOut && (
+              <form action={signOutAction}>
+                <SignOutButton compact />
+              </form>
+            )}
+            {admin && <AdminMenu name={admin.name} dark signOut={false} />}
+          </div>
         )}
       </div>
       <div className="hairline-gold relative mx-6 mb-4 hidden h-px opacity-40 md:block" aria-hidden />

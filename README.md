@@ -107,10 +107,13 @@ These steps are for Vercel.
 
 1. **Import the project from GitHub.** Under **Settings → Environment Variables**, add the
    five `SHEET_` links from your `.env.local` (job work, two silver sheets, brass, sampling).
-2. **Set a password.** Add `DASHBOARD_PASSWORD` with a password of your choice.
+2. **Set a password.** Add `DASHBOARD_PASSWORD` with a password of your choice. On the
+   sign-in page, the username **owner** with this password is the main sign-in.
    Everyone then signs in once per device, for 30 days. Changing the password signs
-   everyone out. Online, the dashboard stays locked until this is set, because its pages
-   show job workers' phone numbers and payments.
+   everyone out (admins too). Online, the dashboard stays locked until this is set,
+   because its pages show job workers' phone numbers and payments.
+   Also add `SUPER_ADMIN_PASSWORD` (a different password only you know) to use
+   **Super admin** (see below).
 3. **Connect a database.** Go to **Storage → Create → Upstash (Redis)**, choose the free
    plan, and connect it to this project. This adds `KV_REST_API_URL` and
    `KV_REST_API_TOKEN`. Without a database, pages still load, but they show a warning
@@ -239,6 +242,38 @@ To turn on the calls, add to Vercel's environment variables and redeploy:
   nobody else can start it. Without it, the check only runs between 8:30 and 10:00, once a day.
 
 Without Bolna, the call tasks still go on Follow-up calls.
+
+## Admins and Super admin
+
+More people can use the full dashboard, each with their own username and password:
+
+- Press **⋮** at the top right (on a phone: next to Sign out) and choose **Super admin**.
+  It asks for the super admin password (`SUPER_ADMIN_PASSWORD` in Vercel, never in the
+  code). It stays open for 30 minutes in that browser; **Lock** closes it sooner.
+- **+ Add admin**: their name, a username and a password. Send them the details shown
+  (Copy or WhatsApp): the password is stored scrambled and can't be shown again.
+- They sign in on the normal sign-in page with that username and password and can use the
+  whole dashboard and the chat button, but Super admin still needs its own password.
+- **New password** signs them out and gives them a new one. **Turn off** signs them out at
+  once; **Turn on** lets them sign in again. Each of these goes in the "who did what"
+  feed on Staff & entries, with any wrong super admin password typed.
+
+## Innov Creaton Agent (the chat button)
+
+The gold button at the bottom right of the owner's dashboard (never shown to staff or
+clients) is a chat with Claude that can do anything the dashboard does: answer questions
+from your figures and Google Sheets, add and change orders, assign follow-up calls, record
+stock, give staff access, add clients, answer requests, change sheet cells and more. Tell it
+a task in English, Hindi or Hinglish and it does it straight away, then shows a green ✓ line
+saying what it did. Deleting something, removing someone's access, unlinking a sheet and
+the morning check (it phones people) wait for one tap on **Yes, do it**. New PINs and
+passwords appear only on your screen, never in what is sent to Claude.
+
+To turn it on, create an API key in the Claude Console (console.anthropic.com → API keys),
+add it to Vercel's environment variables as `ANTHROPIC_API_KEY` and redeploy. Without it
+the button says the Claude connection is not linked. It uses Claude Opus 5.5, billed per
+message by Anthropic (roughly ₹2–6 a question); what it reads for an answer is sent to
+Claude. If Claude declines a request, it is retried on another Claude model automatically.
 
 ## Staff and client portals
 

@@ -1,5 +1,5 @@
 import { Suspense } from "react";
-import { AgentForOwner } from "@/components/agent-for-owner";
+import { AdminMenuForOwner, AgentForOwner } from "@/components/agent-for-owner";
 import { NavFallback } from "@/components/nav";
 import { PageParts } from "@/components/page-parts";
 import { SideNav } from "@/components/side-nav";
@@ -14,7 +14,10 @@ export default function OwnerLayout({ children }: { children: React.ReactNode })
         <SideNav />
       </Suspense>
       <PageParts />
-      <main className="min-w-0 flex-1 px-4 py-6 md:px-10 md:py-9">
+      <main className="relative min-w-0 flex-1 px-4 py-6 md:px-10 md:py-9">
+        <Suspense>
+          <AdminMenuForOwner />
+        </Suspense>
         <div className="rise mx-auto max-w-[1280px]">
           {storageMode() === "temporary" && (
             <div role="status" className="mb-6 flex gap-2.5 rounded-xl border border-border bg-surface px-4 py-3 text-sm shadow-card">

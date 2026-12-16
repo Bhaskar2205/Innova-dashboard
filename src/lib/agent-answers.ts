@@ -43,3 +43,16 @@ export const SAVED_ANSWERS: SavedAnswer[] = [
     link: { href: "/clients", label: "Clients & requests" },
   },
 ];
+
+/**
+ * Starting points on the agent once Claude is linked. `send` asks straight away;
+ * otherwise the words go into the box for the owner to finish.
+ */
+export const STARTERS: { label: string; icon: string; text: string; send: boolean }[] = [
+  { label: "What needs my attention today?", icon: "overview", text: "What needs my attention today?", send: true },
+  { label: "Which samples are late?", icon: "sampling", text: "Which samples are late or urgent?", send: true },
+  { label: "What is running low in stock?", icon: "box", text: "What is running low in stock?", send: true },
+  { label: "Add a new order…", icon: "orders", text: "Add an order for ", send: false },
+  { label: "Assign a follow-up call…", icon: "calls", text: "Assign a follow-up call to ", send: false },
+  { label: "Give a staff member access…", icon: "team", text: "Give staff access to ", send: false },
+];

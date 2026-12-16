@@ -29,6 +29,7 @@ import {
 } from "@/app/actions";
 import { EntryForm } from "@/components/portal-forms";
 import { LiveSheets } from "@/components/live-sheets";
+import { requireOwner } from "@/lib/viewer";
 
 const KIND_LABEL = { jobwork: "Job workers page", silver: "Silver batches page", brass: "Brass batches page", sampling: "Sampling page" } as const;
 
@@ -45,6 +46,7 @@ const COLLECTION_INFO: Record<SampleCollection, { label: string; columns: string
 };
 
 export default async function SetupPage() {
+  await requireOwner();
   const db = await getDb();
   const discovered = await Promise.all(
     db.sources.map(async (s) => {

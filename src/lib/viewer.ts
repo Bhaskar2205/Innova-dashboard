@@ -3,24 +3,33 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { cache } from "react";
 import { currentStaff, STAFF_COOKIE } from "./accounts";
-import { AUTH_COOKIE, isSignedIn, passwordEnabled } from "./auth";
+import { ownerSession } from "./admins";
+import { AUTH_COOKIE, passwordEnabled } from "./auth";
 import { lockedPath, sheetWhat, staffAreas, staffPageArea } from "./staff-access";
 import type { StaffArea, StaffMember } from "./types";
 
 /**
- * Who is looking at a dashboard page: the owner (dashboard password), or a staff
- * member (name + PIN) who was given that page on Staff access.
+ * Who is looking at a dashboard page: the owner or an admin (full dashboard; `name` is
+ * "Owner" for the main sign-in), or a staff member (name + PIN) who was given that page
+ * on Staff access.
  */
-export type Viewer = { role: "owner" } | { role: "staff"; me: StaffMember; areas: StaffArea[] };
+export type Viewer = { role: "owner"; name: string; adminId?: string } | { role: "staff"; me: StaffMember; areas: StaffArea[] };
 
 export const viewer = cache(async (): Promise<Viewer | null> => {
-  const owner = await isSignedIn((await cookies()).get(AUTH_COOKIE)?.value);
-  if (owner && passwordEnabled()) return { role: "owner" };
+  const owner = await ownerSession((await cookies()).get(AUTH_COOKIE)?.value);
+  if (owner && passwordEnabled()) return { role: "owner", ...owner };
   // With no dashboard password set (the office computer) everyone counts as the owner, except someone signed in as staff.
   const s = await currentStaff();
   if (s) return { role: "staff", me: s.me, areas: staffAreas(s.me) };
-  return owner ? { role: "owner" } : null;
+  return owner ? { role: "owner", ...owner } : null;
 });
+
+/** For pages only the owner and admins open (settings, staff, Super admin). */
+export async function requireOwner() {
+  const v = await viewer();
+  if (v?.role !== "owner") redirect("/login");
+  return v;
+}
 
 /**
  * For a dashboard page staff can be given: the owner, or a staff member with this

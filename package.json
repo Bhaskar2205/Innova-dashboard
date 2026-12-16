@@ -9,6 +9,7 @@
     "lint": "eslint"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.21.0",
     "fflate": "^0.8.4",
     "next": "16.5.1",
     "react": "19.3.1",

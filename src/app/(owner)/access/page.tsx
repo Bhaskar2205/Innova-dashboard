@@ -9,11 +9,13 @@ import { Icon } from "@/components/icons";
 import { MenuPreview, SheetLevels, TabSwitches } from "@/components/access-control";
 import { LiveSheets } from "@/components/live-sheets";
 import { answerAccessRequest } from "@/app/actions";
+import { requireOwner } from "@/lib/viewer";
 
 const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
 
 /** Staff access (owner only): pick a person, then choose their dashboard tabs and their Google Sheets. */
 export default async function AccessPage({ searchParams }: PageProps<"/access">) {
+  await requireOwner();
   const sp = await searchParams;
   const db = await getDb();
   const people = db.staff.filter((s) => s.active);
