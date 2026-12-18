@@ -29,6 +29,7 @@ const GROUPS: { title: string; rows: Row[] }[] = [
       { key: "brass", icon: "brass", what: "See brass batches" },
       { key: "jobwork", icon: "workers", what: "See job work, without payments or phone numbers" },
       { key: "photos", icon: "photos", what: "See product photos" },
+      { key: "jobcard", icon: "jobcard", what: "See and print job cards, without rates or amounts" },
     ],
   },
   {

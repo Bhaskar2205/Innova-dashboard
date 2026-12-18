@@ -152,6 +152,7 @@ export const STAFF_AREAS = [
   { key: "brass", label: "Brass batches", hi: "ब्रास बैच", href: "/brass" },
   { key: "jobwork", label: "Job workers", hi: "जॉब वर्कर", href: "/job-workers" },
   { key: "photos", label: "Product photos", hi: "प्रोडक्ट फ़ोटो", href: "/product-photos" },
+  { key: "jobcard", label: "Job cards", hi: "जॉब कार्ड", href: "/job-card" },
   { key: "orders", label: "Orders", hi: "ऑर्डर", href: "/orders" },
   { key: "stock", label: "Inventory", hi: "स्टॉक", href: "/inventory" },
   { key: "production", label: "Production", hi: "उत्पादन", href: "/production" },

@@ -1,0 +1,437 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useMemo, useState, useTransition, type ReactNode } from "react";
+import { saveJobCard } from "@/app/job-card-actions";
+import type { JobCardData } from "@/lib/job-card";
+import { smallPhoto } from "@/lib/photo-url";
+import type { JobCard, JobCardStone } from "@/lib/types";
+
+/**
+ * The job card: one SKU of a batch on one A4 landscape page, laid out like the Design Master
+ * form. Its main photo, the design details, the weights and (for the owner) rates and amounts,
+ * every part line with its own photo and an empty STEP column that staff fill in by hand on
+ * the printed card, and the stone details. The owner types the fields the sheets don't hold.
+ */
+
+const n = (s: string | undefined) => {
+  const v = parseFloat((s ?? "").replace(/,/g, ""));
+  return Number.isFinite(v) ? v : null;
+};
+const g3 = (v: number | null) => (v === null ? "" : v.toLocaleString("en-IN", { minimumFractionDigits: 3, maximumFractionDigits: 3 }));
+const inr = (v: number | null) => (v === null ? "" : `₹${Math.round(v).toLocaleString("en-IN")}`);
+const isDiamond = (s: JobCardStone) => /DIA|CZ|MOISS/i.test(s.item);
+const EMPTY_STONE: JobCardStone = { item: "", size: "", remark: "", sizeWt: "", pc: "", wt: "", rate: "", unit: "" };
+
+/* ---------- picking a batch and an SKU ---------- */
+
+export function JobCardPicker({
+  batches,
+  batch,
+  skus,
+  sku,
+}: {
+  batches: { id: string; label: string; group: string }[];
+  batch: string;
+  skus: { code: string; label: string }[];
+  sku: string;
+}) {
+  const router = useRouter();
+  const [pending, start] = useTransition();
+  const [q, setQ] = useState("");
+  const shown = q ? skus.filter((s) => s.label.toLowerCase().includes(q.toLowerCase())) : skus;
+  const groups = [...new Set(batches.map((b) => b.group))];
+  const go = (b: string, s: string) => start(() => router.push(`/job-card?batch=${encodeURIComponent(b)}${s ? `&sku=${encodeURIComponent(s)}` : ""}`, { scroll: false }));
+  return (
+    <div className="mb-5 flex flex-wrap items-center gap-3 print:hidden">
+      <label className="flex items-center gap-2 text-sm">
+        <span className="text-ink-2">Batch</span>
+        <select className="input min-w-[220px] font-medium" value={batch} onChange={(e) => go(e.target.value, "")}>
+          {groups.map((grp) => (
+            <optgroup key={grp} label={grp}>
+              {batches
+                .filter((b) => b.group === grp)
+                .map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.label}
+                  </option>
+                ))}
+            </optgroup>
+          ))}
+        </select>
+      </label>
+      <label className="flex items-center gap-2 text-sm">
+        <span className="text-ink-2">SKU</span>
+        <input className="input max-w-[150px]" placeholder="Search" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search SKUs" />
+        <select className="input min-w-[240px] font-medium" value={sku} onChange={(e) => e.target.value && go(batch, e.target.value)} aria-label="SKU">
+          <option value="">{shown.length ? `Choose an SKU (${shown.length})` : "No SKU matches"}</option>
+          {shown.map((s) => (
+            <option key={s.code} value={s.code}>
+              {s.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      {pending && <span className="text-xs text-ink-3">Loading…</span>}
+    </div>
+  );
+}
+
+/* ---------- the card ---------- */
+
+export function JobCardSheet({
+  data,
+  saved,
+  batch,
+  source,
+  canEdit,
+  money,
+}: {
+  data: JobCardData;
+  saved: JobCard;
+  batch: string;
+  source: string;
+  /** The owner: may type and save. */
+  canEdit: boolean;
+  /** Rates, amounts and values: the owner's only. */
+  money: boolean;
+}) {
+  const [card, setCard] = useState<JobCard>(() => ({ ...saved, stones: saved.stones?.length ? saved.stones : data.stones }));
+  const [dirty, setDirty] = useState(false);
+  const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
+  const [saving, start] = useTransition();
+  const set = (k: keyof JobCard, v: string) => {
+    setCard((c) => ({ ...c, [k]: v }));
+    setDirty(true);
+  };
+  const stones = useMemo(() => card.stones ?? [], [card.stones]);
+  const setStone = (i: number, k: keyof JobCardStone, v: string) => {
+    setCard((c) => ({ ...c, stones: (c.stones ?? []).map((s, j) => (j === i ? { ...s, [k]: v } : s)) }));
+    setDirty(true);
+  };
+
+  // Worked out from what is typed.
+  const gross = n(card.grossWt);
+  const net = gross === null ? null : gross - (n(card.beadsWt) ?? 0) - (n(card.lessWt) ?? 0);
+  const metalAmt = net !== null && n(card.metalRate) !== null ? net * (1 + (n(card.wastagePct) ?? 0) / 100) * n(card.metalRate)! : null;
+  const labourAmt = net !== null && n(card.labPerGm) !== null ? net * n(card.labPerGm)! : null;
+  const t = useMemo(() => {
+    const sum = (list: JobCardStone[], f: (s: JobCardStone) => number | null) => list.reduce((a, s) => a + (f(s) ?? 0), 0);
+    const dia = stones.filter(isDiamond);
+    const other = stones.filter((s) => !isDiamond(s));
+    const value = (s: JobCardStone) => (n(s.wt) !== null && n(s.rate) !== null ? n(s.wt)! * n(s.rate)! : null);
+    return {
+      diaWt: sum(dia, (s) => n(s.wt)),
+      stoneWt: sum(other, (s) => n(s.wt)),
+      diaPc: sum(dia, (s) => n(s.pc)),
+      stonePc: sum(other, (s) => n(s.pc)),
+      diaVal: sum(dia, value),
+      stoneVal: sum(other, value),
+      value,
+    };
+  }, [stones]);
+  const estValue = metalAmt !== null || labourAmt !== null || t.diaVal + t.stoneVal > 0 ? (metalAmt ?? 0) + (labourAmt ?? 0) + t.diaVal + t.stoneVal : null;
+
+  const save = () =>
+    start(async () => {
+      const res: { error?: string; message?: string } = await saveJobCard(data.sku, card).catch(() => ({ error: "Could not save. Check the internet and try again." }));
+      setStatus(res.error ? { ok: false, text: res.error } : { ok: true, text: res.message ?? "Saved." });
+      if (!res.error) setDirty(false);
+    });
+
+  const field = (k: keyof JobCard, opts: { w?: string; right?: boolean; ph?: string } = {}) =>
+    canEdit ? (
+      <input
+        className={`jc-in ${opts.right ? "text-right" : ""}`}
+        style={opts.w ? { width: opts.w } : undefined}
+        value={(card[k] as string | undefined) ?? ""}
+        placeholder={opts.ph}
+        onChange={(e) => set(k, e.target.value)}
+        aria-label={String(k)}
+      />
+    ) : (
+      <span className={`jc-val ${opts.right ? "text-right" : ""}`}>{(card[k] as string | undefined) || ""}</span>
+    );
+
+  const sheetWt = (re: RegExp) => data.weights.find((w) => re.test(w.label.toUpperCase()));
+  const showStoneCols = data.lines.some((l) => l.stone || l.shape || l.size || l.stoneQty);
+  const showWeights = data.lines.some((l) => l.weights.length);
+
+  return (
+    <div>
+      {/* A4 landscape, small margins; the print time goes in the bottom margin (components/print-stamp). */}
+      <style>{"@page { size: A4 landscape; margin: 8mm; }"}</style>
+      <div className="mb-3 flex flex-wrap items-center gap-2 print:hidden">
+        {canEdit && (
+          <button type="button" className="btn btn-primary" onClick={save} disabled={saving}>
+            {saving ? "Saving…" : dirty ? "Save job card" : "Saved"}
+          </button>
+        )}
+        <button type="button" className="btn" onClick={() => window.print()}>
+          Print (A4 landscape)
+        </button>
+        {status && <span className={`text-[13px] ${status.ok ? "text-good-ink" : "text-critical-ink"}`}>{status.text}</span>}
+        {canEdit && dirty && <span className="text-[12.5px] text-ink-3">Unsaved changes print as shown; save to keep them.</span>}
+        {saved.updatedAt && !dirty && (
+          <span className="text-[12px] text-ink-3">
+            Last saved {new Date(saved.updatedAt).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
+            {saved.by ? ` by ${saved.by}` : ""}
+          </span>
+        )}
+      </div>
+
+      <div className="overflow-x-auto print:overflow-visible">
+        <article className="jobcard">
+          <header className="jc-head">
+            <div className="jc-title">Job card</div>
+            <div className="jc-brand">Innov Creaton · Fine jewellery · Jaipur</div>
+            <div className="jc-headmeta">
+              <span>
+                Batch: <b>{batch}</b>
+              </span>
+              <span className="jc-muted">{source}</span>
+            </div>
+          </header>
+
+          <section className="jc-top">
+            <div className="jc-photo">
+              {data.photo ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={data.photo} alt={data.sku} />
+              ) : (
+                <span className="jc-muted">No photo yet</span>
+              )}
+              <div className="jc-sku">{data.sku}</div>
+              {data.innovSku && data.innovSku !== data.sku && <div className="jc-muted">{data.innovSku}</div>}
+            </div>
+
+            <div className="jc-fields">
+              <Row label="Item name">
+                <span className="jc-val">{data.product || "–"}</span>
+              </Row>
+              <Row label="Design no">
+                <span className="jc-val">{data.dye || "–"}</span>
+              </Row>
+              <Row label="Design name">{field("designName")}</Row>
+              <Row label="Collection">
+                <span className="jc-val">{data.collection || "–"}</span>
+              </Row>
+              <Row label="Brand">
+                <span className="jc-val">{data.brand || "–"}</span>
+              </Row>
+              <Row label="Metal">
+                <span className="jc-val">{data.metal || "–"}</span>
+              </Row>
+              <Row label="Pcs ordered">
+                <span className="jc-val">{data.pieces ? data.pieces.toLocaleString("en-IN") : "–"}</span>
+              </Row>
+              <Row label="Parts">
+                <span className="jc-val">{data.lines.length}</span>
+              </Row>
+              <Row label="Stamp">{field("stamp")}</Row>
+              <Row label="Size">{field("size")}</Row>
+              <Row label="Reference">{field("reference")}</Row>
+              <Row label="Date">{field("date", { ph: "dd-mm-yyyy" })}</Row>
+              {data.weights.length > 0 && (
+                <div className="jc-sheetwt">
+                  From the sheet:{" "}
+                  {data.weights.map((w) => (
+                    <span key={w.label}>
+                      {w.label} <b>{g3(w.value)} g</b>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="jc-weights">
+              <Row label="Gross wt" unit="g">
+                {field("grossWt", { right: true, ph: sheetWt(/TOTAL (SKU|SILVER) WT/) ? g3(sheetWt(/TOTAL (SKU|SILVER) WT/)!.value) : "" })}
+              </Row>
+              <Row label="Beads wt" unit="g">
+                {field("beadsWt", { right: true })}
+              </Row>
+              <Row label="Less wt" unit="g">
+                {field("lessWt", { right: true })}
+              </Row>
+              <Row label="Net wt" unit="g" strong>
+                <span className="jc-val text-right">{g3(net)}</span>
+              </Row>
+              <Row label="Others wt" unit="g">
+                {field("otherWt", { right: true })}
+              </Row>
+              <Row label="Others pc">{field("otherPc", { right: true })}</Row>
+              <Row label="Wax wt" unit="g">
+                {field("waxWt", { right: true })}
+              </Row>
+              <Row label="Wstg %">{field("wastagePct", { right: true })}</Row>
+            </div>
+          </section>
+
+          <section className="jc-block">
+            <h3>Parts · write the step each part is at</h3>
+            <table className="jc-table jc-parts">
+              <thead>
+                <tr>
+                  <th style={{ width: "7mm" }}>#</th>
+                  <th style={{ width: "17mm" }}>Photo</th>
+                  <th>Part</th>
+                  <th style={{ width: "15mm" }}>Qty / pc</th>
+                  <th style={{ width: "15mm" }}>Order</th>
+                  <th style={{ width: "15mm" }}>Wax qty</th>
+                  {showStoneCols && <th>Stone</th>}
+                  {showWeights && <th>Weights (g)</th>}
+                  <th style={{ width: "62mm" }}>Step now (write)</th>
+                  <th style={{ width: "30mm" }}>Date / sign</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.lines.map((l) => (
+                  <tr key={l.rowNum}>
+                    <td className="jc-c">{l.n}</td>
+                    <td className="jc-c">
+                      <div className="jc-thumb">
+                        {l.photo ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img src={smallPhoto(l.photo, 160)} alt={`Part ${l.n}`} />
+                        ) : null}
+                      </div>
+                    </td>
+                    <td>
+                      {l.part || `Part ${l.n}`}
+                      <div className="jc-muted">Row {l.rowNum}</div>
+                    </td>
+                    <td className="jc-r">{l.perPc}</td>
+                    <td className="jc-r">{l.order ?? ""}</td>
+                    <td className="jc-r">{l.waxQty}</td>
+                    {showStoneCols && <td>{[l.stone, l.shape, l.size, l.stoneQty && `× ${l.stoneQty}`].filter(Boolean).join(" ")}</td>}
+                    {showWeights && <td>{l.weights.map((w) => `${w.label} ${g3(w.value)}`).join(" · ")}</td>}
+                    <td className="jc-write" />
+                    <td className="jc-write" />
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+
+          <section className="jc-bottom">
+            <div className="jc-block">
+              <h3>Stone details</h3>
+              <table className="jc-table">
+                <thead>
+                  <tr>
+                    <th>Item name</th>
+                    <th style={{ width: "16mm" }}>Size</th>
+                    <th>Remark</th>
+                    <th style={{ width: "15mm" }}>Size wt</th>
+                    <th style={{ width: "12mm" }}>Pc</th>
+                    <th style={{ width: "15mm" }}>Wt</th>
+                    {money && <th style={{ width: "16mm" }}>Rate</th>}
+                    {money && <th style={{ width: "18mm" }}>Total</th>}
+                    <th style={{ width: "13mm" }}>Unit</th>
+                    {canEdit && <th className="print:hidden" style={{ width: "7mm" }} aria-label="Remove" />}
+                  </tr>
+                </thead>
+                <tbody>
+                  {stones.map((s, i) => (
+                    <tr key={i}>
+                      {(["item", "size", "remark", "sizeWt", "pc", "wt", ...(money ? (["rate"] as const) : []), "unit"] as (keyof JobCardStone)[]).flatMap((k) => {
+                        const cellEl = (
+                          <td key={k} className={["sizeWt", "pc", "wt", "rate"].includes(k) ? "jc-r" : ""}>
+                            {canEdit ? <input className={`jc-in ${["sizeWt", "pc", "wt", "rate"].includes(k) ? "text-right" : ""}`} value={s[k]} onChange={(e) => setStone(i, k, e.target.value)} aria-label={k} /> : s[k]}
+                          </td>
+                        );
+                        return k === "unit" && money ? [<td key="total" className="jc-r">{inr(t.value(s))}</td>, cellEl] : [cellEl];
+                      })}
+                      {canEdit && (
+                        <td className="jc-c print:hidden">
+                          <button type="button" className="text-ink-3 hover:text-critical" onClick={() => (setCard((c) => ({ ...c, stones: (c.stones ?? []).filter((_, j) => j !== i) })), setDirty(true))} aria-label="Remove this line">
+                            ×
+                          </button>
+                        </td>
+                      )}
+                    </tr>
+                  ))}
+                  {!stones.length && (
+                    <tr>
+                      <td colSpan={money ? 9 : 7} className="jc-muted">
+                        {canEdit ? "No stones yet." : ""}
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+              <div className="jc-notes">
+                <span className="jc-label">Notes</span>
+                {canEdit ? <input className="jc-in" value={card.notes ?? ""} onChange={(e) => set("notes", e.target.value)} aria-label="Notes" /> : <span className="jc-val">{card.notes}</span>}
+              </div>
+              {canEdit && (
+                <div className="mt-1.5 print:hidden">
+                  <button type="button" className="btn btn-sm" onClick={() => (setCard((c) => ({ ...c, stones: [...(c.stones ?? []), { ...EMPTY_STONE, unit: "CTS" }] })), setDirty(true))}>
+                    + Add stone line
+                  </button>
+                </div>
+              )}
+            </div>
+            <div className={`jc-totals ${money ? "jc-totals-2" : ""}`}>
+              <Row label="Dia wt" unit="ct">
+                <span className="jc-val text-right">{t.diaWt ? g3(t.diaWt) : "–"}</span>
+              </Row>
+              <Row label="Stone wt" unit="ct">
+                <span className="jc-val text-right">{t.stoneWt ? g3(t.stoneWt) : "–"}</span>
+              </Row>
+              <Row label="Diamond pc">
+                <span className="jc-val text-right">{t.diaPc || "–"}</span>
+              </Row>
+              <Row label="Stone pc">
+                <span className="jc-val text-right">{t.stonePc || "–"}</span>
+              </Row>
+              {money && (
+                <>
+                  <Row label="Diamond val">
+                    <span className="jc-val text-right">{t.diaVal ? inr(t.diaVal) : "–"}</span>
+                  </Row>
+                  <Row label="Stone val">
+                    <span className="jc-val text-right">{t.stoneVal ? inr(t.stoneVal) : "–"}</span>
+                  </Row>
+                  <Row label="Lab / gm" unit="₹">
+                    {field("labPerGm", { right: true })}
+                  </Row>
+                  <Row label="Metal rate" unit="₹/g">
+                    {field("metalRate", { right: true })}
+                  </Row>
+                  <Row label="Labour amt">
+                    <span className="jc-val text-right">{inr(labourAmt)}</span>
+                  </Row>
+                  <Row label="Metal amt">
+                    <span className="jc-val text-right">{inr(metalAmt)}</span>
+                  </Row>
+                  <Row label="Est value" strong>
+                    <span className="jc-val text-right">{inr(estValue)}</span>
+                  </Row>
+                </>
+              )}
+            </div>
+          </section>
+
+        </article>
+      </div>
+      {money && (
+        <p className="mt-2 text-[12px] text-ink-3 print:hidden">
+          Net wt = gross − beads − less. Metal amt = net wt × (1 + wastage %) × metal rate. Labour amt = net wt × lab / gm. Est value = metal + labour + stone values (wt × rate).
+          Staff see and print this card without rates, amounts or values.
+        </p>
+      )}
+    </div>
+  );
+}
+
+function Row({ label, unit, strong = false, children }: { label: string; unit?: string; strong?: boolean; children: ReactNode }) {
+  return (
+    <div className={`jc-row ${strong ? "jc-strong" : ""}`}>
+      <span className="jc-label">{label}</span>
+      <span className="jc-box">{children}</span>
+      {unit !== undefined && <span className="jc-unit">{unit}</span>}
+    </div>
+  );
+}
