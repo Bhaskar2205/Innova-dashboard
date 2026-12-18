@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Cormorant_Garamond, Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
+import { PrintStamp } from "@/components/print-stamp";
 
 export const metadata: Metadata = {
   title: "Innov Creaton · Production dashboard",
@@ -17,7 +18,10 @@ const cormorant = Cormorant_Garamond({ subsets: ["latin"], weight: ["500", "600"
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="en" className={`h-full antialiased ${jakarta.variable} ${cormorant.variable}`}>
-      <body className="min-h-full">{children}</body>
+      <body className="min-h-full">
+        {children}
+        <PrintStamp />
+      </body>
     </html>
   );
 }

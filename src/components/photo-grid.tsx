@@ -6,9 +6,13 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { smallPhoto } from "@/lib/photo-url";
 import { Metal } from "./jewel";
+import { SkuWeightsPanel } from "./sku-weights";
 
-/** href: where "See SKU status" goes in the large view (SKU photos, owner only). */
-export type GalleryItem = { key: string; url: string; title: string; sub: string; group: string; extra: string; href?: string };
+/**
+ * href: where "See SKU status" goes in the large view (SKU photos, owner only).
+ * sku: the large view also shows this SKU's weights from the batch sheets.
+ */
+export type GalleryItem = { key: string; url: string; title: string; sub: string; group: string; extra: string; href?: string; sku?: string };
 
 export function PhotoGrid({ items, groups }: { items: GalleryItem[]; groups: string[] }) {
   const [q, setQ] = useState("");
@@ -81,7 +85,7 @@ export function PhotoGrid({ items, groups }: { items: GalleryItem[]; groups: str
       )}
       {big !== null && (
         <Lightbox
-          items={shown.map((i) => ({ url: i.url, title: i.title, lines: [i.group, i.sub, i.extra], href: i.href }))}
+          items={shown.map((i) => ({ url: i.url, title: i.title, lines: [i.group, i.sub, i.extra], href: i.href, sku: i.sku }))}
           index={big}
           onIndex={setBig}
           onClose={() => setBig(null)}
@@ -91,7 +95,8 @@ export function PhotoGrid({ items, groups }: { items: GalleryItem[]; groups: str
   );
 }
 
-export type LightboxItem = { url: string; title: string; lines?: string[]; href?: string };
+/** sku: show this SKU's code and weights (from the batch sheets) beside the photo. */
+export type LightboxItem = { url: string; title: string; lines?: string[]; href?: string; sku?: string };
 
 /**
  * Full-screen photo viewer. Esc or a click outside closes it; arrow keys and the
@@ -137,12 +142,21 @@ export function Lightbox({ items, index, onClose, onIndex }: { items: LightboxIt
         </>
       )}
       <figure
-        className="relative w-full max-w-3xl overflow-hidden rounded-2xl border border-[rgba(216,174,99,0.4)] bg-surface shadow-lift"
+        className={`relative w-full overflow-hidden rounded-2xl border border-[rgba(216,174,99,0.4)] bg-surface shadow-lift ${item.sku ? "max-w-5xl" : "max-w-3xl"}`}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="bg-white">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img key={item.url} src={item.url} alt={item.title} className="mx-auto max-h-[72vh] w-full object-contain p-4" />
+        <div className={item.sku ? "grid md:grid-cols-[1fr_340px]" : ""}>
+          <div className="bg-white">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img key={item.url} src={item.url} alt={item.title} className={`mx-auto w-full object-contain p-4 ${item.sku ? "max-h-[42vh] md:max-h-[68vh]" : "max-h-[72vh]"}`} />
+          </div>
+          {item.sku && (
+            <div className="max-h-[34vh] overflow-y-auto border-t border-border px-5 py-4 md:max-h-[68vh] md:border-l md:border-t-0">
+              <div className="text-[11px] font-semibold uppercase tracking-[0.12em] text-accent">SKU code</div>
+              <div className="mb-3 font-display text-[22px] font-semibold leading-tight">{item.sku}</div>
+              <SkuWeightsPanel sku={item.sku} />
+            </div>
+          )}
         </div>
         <figcaption className="flex items-start justify-between gap-4 border-t border-border px-5 py-3.5">
           <div className="min-w-0">

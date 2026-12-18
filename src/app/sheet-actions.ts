@@ -6,7 +6,8 @@ import { getDb, updateDb } from "@/lib/db";
 import { todayIso } from "@/lib/format";
 import { a1Col, a1Tab, canWriteSheets, changeLayout, growTab, MAX_COLUMNS, pastGridEdge, readRange, writeCells, writeRanges } from "@/lib/google";
 import { addHistory, getHistory } from "@/lib/history";
-import { columnRules, departmentsOf } from "@/lib/sheet-data";
+import { columnRules, departmentsOf, readTables } from "@/lib/sheet-data";
+import { accessLimited, colSeen, rowAllowed } from "@/lib/staff-access";
 import { ASSIGNED_COL, cellProblem, departmentOf, norm, parseDate, sheetDate, splitNameDate, STEP_COL, STEP_DATE_COL } from "@/lib/tracking";
 import type { ColumnRule, HistoryEvent, ListName } from "@/lib/types";
 import { cleanCell, columnKeys, detectHeaderRow, formulaProblem, ownerOnlyKeys, keyLabel } from "@/lib/sheet-grid";
@@ -20,8 +21,14 @@ import { viewer } from "@/lib/viewer";
  *
  * - Staff can change cells (values or formulas) in the columns they were given, below the
  *   header row, but never owner-only columns, and a formula of theirs can't read them.
- * - Staff with Whole table access can also add and delete rows and choose the header row.
- * - Only the owner can rename, add or delete columns and choose owner-only columns.
+ * - Staff with Whole table access can also add and delete rows and choose the header row,
+ *   and add columns (unless they see only some columns).
+ * - Anyone who can change cells can add rows, unless their rows are given by number.
+ * - Staff given only some rows (by a column's value or by row number) or some columns
+ *   see and change only those, and can't type formulas, which could read the rest. A row
+ *   they add, or a blank row they type in, gets their value in the limiting column, so it
+ *   stays theirs.
+ * - Only the owner can rename or delete columns and choose owner-only columns.
  */
 
 type Result = { error?: string; message?: string } | void;
@@ -56,6 +63,28 @@ async function ownerContext(sheetId: string, gid: string) {
   const ctx = await context(sheetId, gid);
   if ("error" in ctx) return ctx;
   if (ctx.v.role !== "owner") return { error: "Only the owner can add, delete or rename columns." } as const;
+  if (!canWriteSheets()) return { error: NOT_SET_UP } as const;
+  return ctx;
+}
+
+/** Adding columns: the owner, or Whole table staff who see every column (a new column has to be one they see). */
+async function colAddContext(sheetId: string, gid: string) {
+  const ctx = await context(sheetId, gid);
+  if ("error" in ctx) return ctx;
+  if (ctx.v.role !== "owner" && (ctx.access?.mode !== "all" || ctx.access.see?.length)) return { error: "Only the owner and staff with Whole table access can add columns." } as const;
+  if (!canWriteSheets()) return { error: NOT_SET_UP } as const;
+  return ctx;
+}
+
+/** Adding rows: the owner, or staff who can change cells, unless their rows are given by number (a new row would shift them). */
+async function addRowsContext(sheetId: string, gid: string) {
+  const ctx = await context(sheetId, gid);
+  if ("error" in ctx) return ctx;
+  if (ctx.v.role === "staff") {
+    const a = ctx.access;
+    if (!a || (a.mode === "some" && !a.cols.length)) return { error: "You can only look at this sheet." } as const;
+    if (a.rows?.by === "numbers") return { error: "Your rows are given by number, so the owner adds rows for you. Ask the owner if you need more." } as const;
+  }
   if (!canWriteSheets()) return { error: NOT_SET_UP } as const;
   return ctx;
 }
@@ -143,13 +172,28 @@ async function saveCell(ctx: Ctx, sheetId: string, gid: string, row: number, col
       // A dropdown keeps the list's own spelling.
       if (rule?.type && ["choice", "person", "brand", "collection"].includes(rule.type) && input.trim()) input = rule.options?.find((o) => o.trim().toUpperCase() === input.trim().toUpperCase()) ?? input;
     }
+    // A blank row typed in by staff given rows by a column's value gets that value, so the row stays theirs.
+    let fill: { col: number; value: string } | null = null;
     if (v.role === "staff") {
       if (row <= headerIdx + 1) return { error: "Only the owner can change the header and the rows above it." };
       const hidden = ownerOnlyKeys(keys, settings.ownerOnly);
-      if (hidden.has(key)) return { error: "You can't change that column." };
+      if (hidden.has(key) || !colSeen(access, key)) return { error: "You can't change that column." };
       if (access?.mode === "some" && !access.cols.includes(key)) return { error: `You can't change the ${key.toLowerCase()} column. Ask the owner if you need to.` };
-      const problem = formulaProblem(input, new Set(keys.flatMap((k, i) => (hidden.has(k) ? [i] : []))));
+      if (accessLimited(access) && input.trim().startsWith("=")) return { error: "With access to only some rows or columns, type the value itself: formulas can't be used." };
+      const problem = formulaProblem(input, new Set(keys.flatMap((k, i) => (hidden.has(k) || !colSeen(access, k) ? [i] : []))));
       if (problem) return { error: problem };
+      const lim = access?.rows;
+      if (lim) {
+        const blank = cells.every((x) => !x);
+        if (!rowAllowed(access, keys, cells, row) && !(blank && lim.by === "value")) return { error: "That row isn't one of yours. Ask the owner if you need it." };
+        if (lim.by === "value") {
+          const limC = keys.indexOf(lim.col);
+          if (limC < 0) return { error: `This tab has no ${lim.col.toLowerCase()} column, so none of its rows are yours.` };
+          if (limC === col) {
+            if (!lim.values.some((x) => norm(x) === norm(input))) return { error: `${keyLabelOf(key)} must stay ${lim.values.join(" or ")}, or the row would no longer be yours.` };
+          } else if (!cells[limC]) fill = { col: limC, value: lim.values[0] };
+        }
+      }
     }
     if (now !== cleanCell(was)) {
       return { error: `Someone changed this cell to “${now || "empty"}” just now. Your change wasn't saved; open the page again to see it.` };
@@ -158,6 +202,10 @@ async function saveCell(ctx: Ctx, sheetId: string, gid: string, row: number, col
     const writes = [{ range: cell, value: input }];
     const at = new Date().toISOString();
     const events: HistoryEvent[] = [{ at, by: whoIs(v), tab: tab.name.trim(), row, col: key, from: now, to: input }];
+    if (fill) {
+      writes.push({ range: `${a1Tab(tab.name)}!${a1Col(fill.col)}${row}`, value: `'${fill.value}` });
+      events.push({ at, by: whoIs(v), tab: tab.name.trim(), row, col: keys[fill.col], from: "", to: fill.value });
+    }
     // Moving to a step in another department starts its clock: STEP DATE becomes today.
     const dateC = keys.indexOf(STEP_DATE_COL);
     let extra = "";
@@ -222,9 +270,19 @@ export async function getSkuHistory(sheetId: string, sku: string): Promise<{ eve
   try {
     const events = await getHistory(sheetId, String(sku).slice(0, 80));
     if (v.role === "owner") return { events };
-    // Changes to the owner-only columns (money, phone numbers) stay hidden from staff here too.
-    const hidden = ownerOnlyKeys(events.map((e) => e.col), (await getDb()).sheetSettings?.[sheetId]?.ownerOnly);
-    return { events: events.filter((e) => !hidden.has(e.col)) };
+    const db = await getDb();
+    const access = v.me.sheets?.[sheetId];
+    // Staff given only some rows see the history of an SKU on one of their rows.
+    if (access?.rows) {
+      const source = db.sources.find((x) => x.id === sheetId);
+      const K = norm(String(sku));
+      const tables = source ? await readTables(db, source) : [];
+      const theirs = tables.some((t) => t.rows.some((r, i) => i > t.headerIdx && rowAllowed(access, t.keys, r, i + 1) && r.some((c) => norm(c) === K)));
+      if (!theirs) return { error: "That SKU isn't on one of your rows." };
+    }
+    // Changes to the owner-only columns (money, phone numbers), and to columns they weren't given, stay hidden from staff here too.
+    const hidden = ownerOnlyKeys(events.map((e) => e.col), db.sheetSettings?.[sheetId]?.ownerOnly);
+    return { events: events.filter((e) => !hidden.has(e.col) && colSeen(access, e.col)) };
   } catch (e) {
     return fail(e);
   }
@@ -393,24 +451,53 @@ export async function runSplit(sheetId: string, gid: string): Promise<Result> {
   return { message: `Split ${found.length} columns (${found.map((k) => k.toLowerCase()).join(", ")}); ${moved} dates moved to their own columns.` };
 }
 
-/** Add an empty row so it becomes row `at` (1 = first row). */
-export async function insertSheetRow(sheetId: string, gid: string, at: number): Promise<Result> {
-  const ctx = await rowContext(sheetId, gid);
+/**
+ * Add `count` empty rows so the first becomes row `at` (1 = first row). Staff given rows by
+ * a column's value get that value in the new rows, so the rows are theirs.
+ */
+export async function insertSheetRow(sheetId: string, gid: string, at: number, count = 1): Promise<Result> {
+  const ctx = await addRowsContext(sheetId, gid);
   if ("error" in ctx) return ctx;
-  if (!Number.isInteger(at) || at < 1) return { error: "Choose where the row goes." };
+  if (!Number.isInteger(at) || at < 1 || at > 5_000_000) return { error: "Choose where the row goes." };
+  if (!Number.isInteger(count) || count < 1 || count > 500) return { error: "Add between 1 and 500 rows at a time." };
+  const lim = ctx.v.role === "staff" ? ctx.access?.rows : undefined;
   try {
     if (ctx.v.role === "staff") {
-      const { headerIdx } = await headerNow(ctx.source.spreadsheetId, ctx.tab.name, ctx.settings.headerRows?.[gid]);
+      const { headerIdx, keys } = await headerNow(ctx.source.spreadsheetId, ctx.tab.name, ctx.settings.headerRows?.[gid]);
       if (at <= headerIdx + 1) return { error: "New rows go below the header row." };
-    }
-    await changeLayout(ctx.source.spreadsheetId, { insert: "ROWS", tabId: Number(gid), at: at - 1 });
+      // Staff without Whole table access add rows only after the last row with anything in it.
+      if (ctx.access?.mode !== "all") {
+        const used = (await readRange(ctx.source.spreadsheetId, a1Tab(ctx.tab.name))).length;
+        if (at <= used) return { error: "You can add rows after the last row of the sheet." };
+      }
+      if (lim?.by === "value") {
+        const limC = keys.indexOf(lim.col);
+        if (limC < 0) return { error: `This tab has no ${lim.col.toLowerCase()} column, so none of its rows are yours.` };
+        await changeLayout(ctx.source.spreadsheetId, { insert: "ROWS", tabId: Number(gid), at: at - 1, count });
+        const c = a1Col(limC);
+        await writeRanges(ctx.source.spreadsheetId, [{ range: `${a1Tab(ctx.tab.name)}!${c}${at}:${c}${at + count - 1}`, values: Array.from({ length: count }, () => [`'${lim.values[0]}`]) }]);
+      } else await changeLayout(ctx.source.spreadsheetId, { insert: "ROWS", tabId: Number(gid), at: at - 1, count });
+    } else await changeLayout(ctx.source.spreadsheetId, { insert: "ROWS", tabId: Number(gid), at: at - 1, count });
   } catch (e) {
-    return fail(e);
+    if (pastGridEdge(e) || /within the grid|out of (the )?range/i.test(e instanceof Error ? e.message : String(e))) {
+      // After the tab's last row: make the tab bigger instead.
+      try {
+        await growTab(ctx.source.spreadsheetId, Number(gid), at + count - 1, 0, 0);
+        if (lim?.by === "value") {
+          const { keys } = await headerNow(ctx.source.spreadsheetId, ctx.tab.name, ctx.settings.headerRows?.[gid]);
+          const c = a1Col(keys.indexOf(lim.col));
+          await writeRanges(ctx.source.spreadsheetId, [{ range: `${a1Tab(ctx.tab.name)}!${c}${at}:${c}${at + count - 1}`, values: Array.from({ length: count }, () => [`'${lim.values[0]}`]) }]);
+        }
+      } catch (e2) {
+        return fail(e2);
+      }
+    } else return fail(e);
   }
-  await shiftHeaderRow(sheetId, gid, at, +1);
-  await noteRow(ctx, `added row ${at}`);
+  await shiftHeaderRow(sheetId, gid, at, +count);
+  const what = count === 1 ? `row ${at}` : `${count} rows (${at}–${at + count - 1})`;
+  await noteRow(ctx, `added ${what}`);
   await changed(ctx.source);
-  return { message: `Added row ${at}.` };
+  return { message: `Added ${what}${lim?.by === "value" ? `, with ${lim.col.toLowerCase()} ${lim.values[0]}` : ""}.` };
 }
 
 /** Delete a row. check: the row's cells as the person saw them, joined, so a row that moved isn't deleted by mistake. */
@@ -426,9 +513,10 @@ export async function deleteSheetRow(sheetId: string, gid: string, row: number, 
     let now = (cells[0] ?? []).map(cleanCell);
     if (ctx.v.role === "staff") {
       if (row <= headerIdx + 1) return { error: "Only the owner can delete the header and the rows above it." };
-      // Staff saw the row without the owner-only columns.
+      if (!rowAllowed(ctx.access, keys, now, row)) return { error: "That row isn't one of yours. Ask the owner if you need it." };
+      // Staff saw the row without the owner-only columns (and the columns they weren't given).
       const hidden = ownerOnlyKeys(keys, ctx.settings.ownerOnly);
-      now = now.map((cell, c) => (hidden.has(keys[c] ?? "") ? "" : cell));
+      now = now.map((cell, c) => (hidden.has(keys[c] ?? "") || !colSeen(ctx.access, keys[c] ?? "") ? "" : cell));
     }
     if (now.join("|").replace(/\|+$/, "") !== check.replace(/\|+$/, "")) {
       return { error: "That row changed in the sheet since the page opened. Nothing was deleted; open the page again." };
@@ -445,7 +533,7 @@ export async function deleteSheetRow(sheetId: string, gid: string, row: number, 
 
 /** Add a column so it becomes column `at` (0 = A), with a name in the header row. */
 export async function insertSheetColumn(sheetId: string, gid: string, at: number, name: string): Promise<Result> {
-  const ctx = await ownerContext(sheetId, gid);
+  const ctx = await colAddContext(sheetId, gid);
   if ("error" in ctx) return ctx;
   if (!Number.isInteger(at) || at < 0 || at > 700) return { error: "Choose where the column goes." };
   try {
@@ -456,6 +544,7 @@ export async function insertSheetColumn(sheetId: string, gid: string, at: number
   } catch (e) {
     return fail(e);
   }
+  await noteRow(ctx, `added column ${a1Col(at)}${name?.trim() ? ` (${name.trim().slice(0, 60)})` : ""}`);
   await changed(ctx.source);
   return { message: `Added column ${a1Col(at)}.` };
 }
@@ -496,6 +585,7 @@ export async function setSheetHeaderRow(sheetId: string, gid: string, row: numbe
   const ctx = await context(sheetId, gid);
   if ("error" in ctx) return ctx;
   if (ctx.v.role !== "owner" && ctx.access?.mode !== "all") return { error: "Only the owner and staff with Whole table access can choose the header row." };
+  if (ctx.v.role !== "owner" && accessLimited(ctx.access)) return { error: "With access to only some rows or columns, the owner chooses the header row." };
   if (!Number.isInteger(row) || row < 0) return { error: "Choose a row." };
   if (ctx.v.role === "staff") {
     try {

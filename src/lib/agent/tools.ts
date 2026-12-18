@@ -589,7 +589,10 @@ const changes: AgentTool[] = [
       const st = find(db.staff, i.staff_id, "staff member");
       const src = find(db.sources, i.sheet_id, "linked sheet");
       const a = s(i.access);
-      const access: SheetAccess | null = a === "none" ? null : a === "edit_all" ? { mode: "all", cols: [] } : { mode: "some", cols: a === "edit_columns" ? ((i.columns as string[]) ?? []) : [] };
+      const base: SheetAccess | null = a === "none" ? null : a === "edit_all" ? { mode: "all", cols: [] } : { mode: "some", cols: a === "edit_columns" ? ((i.columns as string[]) ?? []) : [] };
+      // Rows and columns the owner limited them to on Staff access stay as they are.
+      const had = st.sheets?.[src.id];
+      const access: SheetAccess | null = base && had ? { ...base, ...(had.rows ? { rows: had.rows } : {}), ...(had.see?.length ? { see: had.see } : {}) } : base;
       return answer(await act.setStaffSheet(st.id, src.id, access), "Saved.");
     },
   },

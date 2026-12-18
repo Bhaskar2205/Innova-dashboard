@@ -45,19 +45,26 @@ export const photoSyncAvailable = () => storageMode() !== "temporary";
 /** True when photos are kept in the online database and fetched in the background. */
 export const photosOnline = () => storageMode() === "database";
 
-/** A sheet is fetched again after this long, or after an hour if it failed. */
-const REFRESH_MS = 20 * 3600_000;
+/** A sheet is fetched again after this long (when a page showing photos is opened), or after an hour if it failed. */
+const REFRESH_MS = 4 * 3600_000;
 const RETRY_MS = 3600_000;
 const FULL_MS = 7 * 24 * 3600_000;
 
 export type SkuPhoto = { url: string; sku: string; collection: string; product: string; dye: string; metal: string; tabs: string[] };
 export type JobPhoto = { url: string; design: string; collection: string };
 export type SamplePhoto = { url: string; sku: string; tab: string };
+/**
+ * The pictures on an SKU's part lines (its rows in a batch tab, in sheet order), from the
+ * first tab where it has any: urls[0] is the first line's picture, "" where a line has none.
+ */
+export type PartPhotos = { tab: string; urls: string[] };
 export type PhotoIndex = {
   updatedAt: string;
   skus: Record<string, SkuPhoto>;
   jobwork: Record<string, JobPhoto>;
   samples: Record<string, SamplePhoto>;
+  /** By SKU (skuKey). */
+  parts: Record<string, PartPhotos>;
 };
 
 /** What one spreadsheet gave. Kept per sheet so sheets can be fetched one at a time. */
@@ -72,6 +79,7 @@ type SheetPhotos = {
   skus: Record<string, SkuPhoto>;
   jobwork: Record<string, JobPhoto>;
   samples?: Record<string, SamplePhoto>;
+  parts?: Record<string, PartPhotos>;
   /** Sampling sheet: when every picture was last downloaded afresh. */
   fullAt?: string;
 };
@@ -125,6 +133,7 @@ function referencedFiles(store: PhotoStore) {
     for (const p of Object.values(part.skus)) out.add(fileOf(p.url));
     for (const p of Object.values(part.jobwork)) out.add(fileOf(p.url));
     for (const p of Object.values(part.samples ?? {})) out.add(fileOf(p.url));
+    for (const p of Object.values(part.parts ?? {})) for (const u of p.urls) if (u) out.add(fileOf(u));
   }
   return out;
 }
@@ -237,7 +246,7 @@ export async function askPhotoRefresh() {
 
 function flatten(store: PhotoStore, order: string[]): PhotoIndex {
   const ids = [...order.filter((id) => store.sheets[id]), ...Object.keys(store.sheets).filter((id) => !order.includes(id))];
-  const index: PhotoIndex = { updatedAt: "", skus: {}, jobwork: {}, samples: {} };
+  const index: PhotoIndex = { updatedAt: "", skus: {}, jobwork: {}, samples: {}, parts: {} };
   for (const id of ids) {
     const part = store.sheets[id];
     if (part.updatedAt && part.updatedAt > index.updatedAt) index.updatedAt = part.updatedAt;
@@ -252,6 +261,7 @@ function flatten(store: PhotoStore, order: string[]): PhotoIndex {
     }
     for (const [k, v] of Object.entries(part.jobwork)) index.jobwork[k] ??= v;
     for (const [k, v] of Object.entries(part.samples ?? {})) index.samples[k] ??= v;
+    for (const [k, v] of Object.entries(part.parts ?? {})) index.parts[k] ??= v;
   }
   return index;
 }
@@ -437,11 +447,21 @@ function findHeader(rows: string[][], want: (h: string[]) => boolean) {
   return rows.findIndex((r, i) => i < 15 && want(r.map(norm)));
 }
 
+/** The last of the first 15 rows that looks like the header. */
+function findLastHeader(rows: string[][], want: (h: string[]) => boolean) {
+  let hi = -1;
+  rows.slice(0, 15).forEach((r, i) => {
+    if (want(r.map(norm))) hi = i;
+  });
+  return hi;
+}
+
 /** Download one spreadsheet and file the picture in each row's IMAGE column. Throws if it can't be downloaded. */
 async function syncSheet(group: SheetGroup, known: Set<string>, deadline: number, prev: SheetPhotos | undefined, full: boolean) {
   if (group.sources[0].kind === "sampling") return syncSamplingSheet(group, known, deadline, prev, full);
   const skus: Record<string, SkuPhoto> = {};
   const jobwork: Record<string, JobPhoto> = {};
+  const parts: Record<string, PartPhotos> = {};
   const buf = await downloadXlsx(group.id, deadline);
 
   const xml = unzipSync(buf, { filter: (f) => f.name.endsWith(".xml") || f.name.endsWith(".rels") });
@@ -449,7 +469,7 @@ async function syncSheet(group: SheetGroup, known: Set<string>, deadline: number
   let matched = 0;
 
   // media path -> where it goes
-  type Want = { kind: "sku"; key: string } | { kind: "job"; key: string; design: string; collection: string };
+  type Want = { kind: "sku"; key: string } | { kind: "job"; key: string; design: string; collection: string } | { kind: "part"; key: string; n: number };
   const wanted = new Map<string, Want[]>();
   const want = (media: string, item: Want) => wanted.set(media, [...(wanted.get(media) ?? []), item]);
 
@@ -478,7 +498,8 @@ async function syncSheet(group: SheetGroup, known: Set<string>, deadline: number
           jobwork[sr] = { url: "", design: "", collection: "" };
         }
       } else {
-        const hi = findHeader(rows, (h) => h.includes("ORDER") && h.some((x) => x.includes("DYE")));
+        // The last such row: some tabs keep an older header row above the real one.
+        const hi = findLastHeader(rows, (h) => h.includes("ORDER") && h.some((x) => x.includes("DYE")));
         if (hi < 0) continue;
         const H = rows[hi].map(norm);
         const imageCol = H.findIndex((h) => h === "IMAGE");
@@ -491,6 +512,19 @@ async function syncSheet(group: SheetGroup, known: Set<string>, deadline: number
           metal: H.indexOf("METAL"),
         };
         const cell = (r: string[], i: number) => (i >= 0 ? (r[i] ?? "").trim() : "");
+        // Each row's place among its SKU's rows in this tab (its part line), for part pictures.
+        const partOf = new Map<number, number>();
+        const seen = new Map<string, number>();
+        rows.forEach((r, i) => {
+          if (i <= hi) return;
+          const sku = cell(r, c.sku) || cell(r, c.innov);
+          if (!sku) return;
+          const n = seen.get(skuKey(sku)) ?? 0;
+          seen.set(skuKey(sku), n + 1);
+          partOf.set(i, n);
+        });
+        // SKUs whose part pictures already came from an earlier tab.
+        const partsDone = new Set(Object.entries(parts).filter(([, v]) => v.tab !== tab.name.trim()).map(([k]) => k));
         for (const a of anchors) {
           if (a.row <= hi || (imageCol >= 0 && a.col !== imageCol)) continue;
           const r = rows[a.row];
@@ -498,6 +532,14 @@ async function syncSheet(group: SheetGroup, known: Set<string>, deadline: number
           const sku = cell(r, c.sku) || cell(r, c.innov);
           if (!sku) continue;
           const key = skuKey(sku);
+          const n = partOf.get(a.row);
+          if (n !== undefined && !partsDone.has(key)) {
+            const pp = (parts[key] ??= { tab: tab.name.trim(), urls: [] });
+            if (pp.urls[n] === undefined) {
+              pp.urls[n] = "";
+              want(a.media, { kind: "part", key, n });
+            }
+          }
           const metal = norm(cell(r, c.metal)) || (source.kind === "brass" ? "BRASS" : "SILVER");
           matched++;
           const existing = skus[key];
@@ -523,7 +565,8 @@ async function syncSheet(group: SheetGroup, known: Set<string>, deadline: number
       const hash = createHash("sha1").update(bytes).digest("hex").slice(0, 16);
       let file = `${hash}.webp`;
       if (!known.has(file) && !named.has(file)) {
-        const small = await webImage(bytes);
+        // A picture used only as a part picture is kept smaller (job cards show it small).
+        const small = await webImage(bytes, items.every((it) => it.kind === "part") ? 600 : 1000, items.every((it) => it.kind === "part") ? 82 : 90);
         if (small) {
           toSave.push([file, small]);
         } else {
@@ -536,6 +579,7 @@ async function syncSheet(group: SheetGroup, known: Set<string>, deadline: number
       const url = `/photos/${file}`;
       for (const it of items) {
         if (it.kind === "sku") skus[it.key].url = url;
+        else if (it.kind === "part") parts[it.key].urls[it.n] = url;
         else jobwork[it.key] = { url, design: it.design, collection: it.collection };
       }
     }
@@ -545,9 +589,13 @@ async function syncSheet(group: SheetGroup, known: Set<string>, deadline: number
   // Drop placeholders that never got a picture.
   for (const [k, v] of Object.entries(skus)) if (!v.url) delete skus[k];
   for (const [k, v] of Object.entries(jobwork)) if (!v.url) delete jobwork[k];
+  for (const [k, v] of Object.entries(parts)) {
+    v.urls = Array.from({ length: v.urls.length }, (_, i) => v.urls[i] ?? "");
+    if (!v.urls.some(Boolean)) delete parts[k];
+  }
 
   const note = !wanted.size && !matched ? "no pictures found in the IMAGE column of the picked tabs" : undefined;
-  return { skus, jobwork, samples: {}, fullAt: undefined, partial: false, saved: toSave.length, note };
+  return { skus, jobwork, samples: {}, parts, fullAt: undefined, partial: false, saved: toSave.length, note };
 }
 
 /** Sheet row (0-based, as in the CSV) -> first picture link on that row, from the tab's web view. */
@@ -695,6 +743,7 @@ export async function runPhotoSync(db: DB, opts: { all?: boolean; budgetMs?: num
           skus: r.skus,
           jobwork: r.jobwork,
           samples: r.samples,
+          parts: "parts" in r ? r.parts : undefined,
           fullAt: r.fullAt,
         };
         fetched.push({

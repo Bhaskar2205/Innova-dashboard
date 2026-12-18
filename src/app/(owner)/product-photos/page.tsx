@@ -23,6 +23,7 @@ export default async function ProductPhotosPage() {
       sub: p.collection,
       group: p.metal === "BRASS" ? "Brass" : "Silver",
       href: owner ? `/sku/${encodeURIComponent(p.sku)}` : undefined,
+      sku: p.sku,
       extra: [p.product, p.tabs.join(", ")].filter(Boolean).join(" · "),
     })),
     ...Object.entries(idx?.jobwork ?? {}).map(([sr, p]) => ({
@@ -40,6 +41,7 @@ export default async function ProductPhotosPage() {
       sub: p.tab,
       group: "Samples",
       href: owner ? `/sku/${encodeURIComponent(p.sku)}` : undefined,
+      sku: p.sku,
       extra: `Sampling sheet, ${p.tab}`,
     })),
   ];
@@ -53,8 +55,8 @@ export default async function ProductPhotosPage() {
         badge={<SourceBadge kind="live" />}
         subtitle={
           online
-            ? "Photos from the IMAGE column of your linked sheets, matched to each SKU and job-work line. Fetched automatically once a day; new SKUs appear after the next fetch."
-            : "Photos from the IMAGE column of your linked sheets, matched to each SKU and job-work line. Sync again after adding new SKUs."
+            ? "Photos from the IMAGE column of your linked sheets, matched to each SKU and job-work line. Click a photo for its SKU code and weights, read live from the batch sheets. Photos are fetched once a day; new SKUs appear after the next fetch."
+            : "Photos from the IMAGE column of your linked sheets, matched to each SKU and job-work line. Click a photo for its SKU code and weights, read live from the batch sheets. Sync again after adding new SKUs."
         }
         actions={
           photoSyncAvailable() && (

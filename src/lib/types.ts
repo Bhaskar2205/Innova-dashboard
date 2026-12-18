@@ -186,8 +186,17 @@ export type StaffMember = {
  */
 export type AccessRequest = { id: string; staffId: string; what: string; at: string; declined?: boolean };
 
-/** What they may change. "all": every column staff may see. "some": only the listed columns (names from the header row); none listed = see only. */
-export type SheetAccess = { mode: "all" | "some"; cols: string[] };
+/**
+ * Rows one staff member may see and change on a sheet, on every tab: rows whose `col` cell
+ * is one of `values` (case and extra spaces ignored), or rows by their number in the sheet.
+ */
+export type RowLimit = { by: "value"; col: string; values: string[] } | { by: "numbers"; ranges: { from: number; to: number }[] };
+
+/**
+ * What they may change. "all": every column staff may see. "some": only the listed columns (names from the header row); none listed = see only.
+ * rows: only these rows (none = every row). see: only these columns are shown (none = every column not hidden from staff).
+ */
+export type SheetAccess = { mode: "all" | "some"; cols: string[]; rows?: RowLimit; see?: string[] };
 
 /**
  * What one column holds, by column name, for every tab of a sheet: one kind of value per
@@ -286,6 +295,35 @@ export type AdminAccount = {
   lastSeenAt?: string;
 };
 
+/** A stone line on a job card: typed by the owner, or read from the batch sheet's STONE, SHAPE, SIZE and QTY columns. */
+export type JobCardStone = { item: string; size: string; remark: string; sizeWt: string; pc: string; wt: string; rate: string; unit: string };
+
+/**
+ * What the owner typed on an SKU's job card, kept by SKU (upper case). Everything is kept as
+ * typed; net weight, labour, metal amount and value are worked out from it on the card.
+ */
+export type JobCard = {
+  designName?: string;
+  stamp?: string;
+  reference?: string;
+  size?: string;
+  date?: string;
+  grossWt?: string;
+  beadsWt?: string;
+  lessWt?: string;
+  otherWt?: string;
+  otherPc?: string;
+  waxWt?: string;
+  /** Money: the owner's only. */
+  labPerGm?: string;
+  wastagePct?: string;
+  metalRate?: string;
+  stones?: JobCardStone[];
+  notes?: string;
+  updatedAt?: string;
+  by?: string;
+};
+
 export type DB = {
   orders: Order[];
   stages: Stage[];
@@ -312,6 +350,8 @@ export type DB = {
   departments?: Department[];
   /** Names added from a dropdown's + button. collections are keyed by brand (upper case), "" for no brand. */
   lists?: { brands?: string[]; collections?: Record<string, string[]>; issuedTo?: string[]; products?: string[]; metals?: string[]; statuses?: string[]; platings?: string[] };
+  /** Job cards: what the owner typed for each SKU (by SKU, upper case). */
+  jobCards?: Record<string, JobCard>;
   /** The morning check of due and late SKUs: when it last ran and what it did. */
   alerts?: { lastRun?: string; log?: { at: string; text: string }[] };
   meta: {

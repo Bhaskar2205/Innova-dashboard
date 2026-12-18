@@ -164,6 +164,7 @@ export function SkuTable({ skus, steps, photos = {}, linkSkus = false }: { skus:
     url: photos[s.key],
     title: s.sku,
     lines: [s.collection, s.product, s.furthest >= 0 ? `At: ${steps[s.furthest]}` : "Not started", `${fmt(s.pieces)} pcs`],
+    sku: s.sku || s.innovSku || undefined,
   }));
   return (
     <div>

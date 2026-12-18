@@ -39,6 +39,23 @@ export type BatchSku = {
   castWt: number;
   shippedWt: number;
   shippedQty: number;
+  /**
+   * The SKU's own weight columns from the tab (TOTAL SKU WT, STONE WT., ENAMEL WT,
+   * TOTAL SILVER WT, …), named as the sheet names them, in the sheet's order. Each is the
+   * sum over the SKU's ordered lines; columns left empty for this SKU are left out.
+   */
+  attrWeights: { label: string; value: number }[];
+};
+
+/** Metal now at one step: the casting weight of the SKUs whose furthest step it is. */
+export type StepMetal = {
+  name: string;
+  skus: number;
+  pieces: number;
+  /** Grams: casting weight of these SKUs (shipped weight for the last step). */
+  weight: number;
+  /** SKUs at this step with no casting weight entered, so not in `weight`. */
+  noWeight: number;
 };
 
 export type Finding = { name: string; qty: number | null; weight: number | null };
@@ -54,6 +71,10 @@ export type BatchData = {
   excludedOtherMetal: number;
   weights: { cast: number; shipped: number; runner: number; dust: number; loss: number };
   findings: Finding[];
+  /** Metal at each of the 13 steps right now (see StepMetal). */
+  metalAt: StepMetal[];
+  /** SKUs marked BRASS in a silver tab: counted as ordered, but not in the silver weights. */
+  metalAtLeftOut: number;
 };
 
 const norm = (s: string | undefined) => (s ?? "").replace(/\s+/g, " ").trim().toUpperCase();
@@ -63,10 +84,24 @@ const isEntry = (v: string | undefined) => {
   return !EMPTY.has(t.toUpperCase()) && !t.startsWith("#");
 };
 
+/**
+ * The header row: one of the first 15 rows naming ORDER, a WAX step and DYE NO. Some tabs
+ * keep an older header row above the real one (SH 30 NOV has SKU… on row 4 and BRAND SKU…
+ * on row 5), so the last such row counts: it sits right above the data.
+ */
+export function batchHeaderRow(rows: string[][]) {
+  let hi = -1;
+  rows.slice(0, 15).forEach((r, i) => {
+    if (r.some((c) => norm(c) === "ORDER") && r.some((c) => norm(c).includes("WAX")) && r.some((c) => norm(c).includes("DYE"))) hi = i;
+  });
+  return hi;
+}
+
+/** A weight column of the SKU's own details (before ORDER): its header names WT or WEIGHT, not QTY. */
+const isWeightHeader = (h: string) => /\bWT\b|WEIGHT/.test(h) && !h.includes("QTY");
+
 export function parseBatch(rows: string[][], opts: { metalFilter?: string } = {}): BatchData {
-  const hi = rows.findIndex(
-    (r, i) => i < 15 && r.some((c) => norm(c) === "ORDER") && r.some((c) => norm(c).includes("WAX")) && r.some((c) => norm(c).includes("DYE")),
-  );
+  const hi = batchHeaderRow(rows);
   if (hi < 0) throw new Error("Could not find the header row (ORDER, DYE NO, WAX - INJECTING) in this tab.");
   const H = rows[hi].map(norm);
   const find = (pred: (h: string) => boolean, from = 0) => H.findIndex((h, i) => i >= from && pred(h));
@@ -95,17 +130,21 @@ export function parseBatch(rows: string[][], opts: { metalFilter?: string } = {}
     [wax],
     [after((h) => h.includes("CLEANING") || h.includes("TREE"))],
     [castQty, castWt, castingHdr, castDate],
-    [after((h) => h.includes("HANDOVER 1"))],
+    [after((h) => h.includes("HANDOVER 1") || h === "H1")],
     [after((h) => h.includes("FILLING") || h.includes("FILING"))],
     [after((h) => h === "POLISHING")],
     [after((h) => h === "PLATING")],
     [after((h) => h === "STONE")],
     [after((h) => h === "QC")],
-    [after((h) => h.startsWith("HANDOVER 2"))],
+    [after((h) => h.startsWith("HANDOVER 2") || h === "H2")],
     [after((h) => h === "BARCODE")],
     [after((h) => h === "PACKAGING")],
     [shippedQty, shippedWt],
   ].map((cols) => cols.filter((c) => c >= 0));
+
+  // The SKU's own weights: weight columns before ORDER (casting and shipped weights come later).
+  const attrCols = H.map((h, i) => i).filter((i) => i !== col.dye && i < (col.order >= 0 ? col.order : wax >= 0 ? wax : H.length) && isWeightHeader(H[i]));
+  const attrLabel = (i: number) => (rows[hi][i] ?? "").replace(/\s+/g, " ").trim();
 
   const runner = after((h) => h === "RUNNER");
   const dust = after((h) => h === "DUST");
@@ -117,6 +156,7 @@ export function parseBatch(rows: string[][], opts: { metalFilter?: string } = {}
   let excludedOtherMetal = 0;
   let prevKey = "";
   let prevMetal = "";
+  let prevInnov = "";
   const weights = { cast: 0, shipped: 0, runner: 0, dust: 0, loss: 0 };
   const cell = (r: string[], c: number) => (c >= 0 ? (r[c] ?? "").trim() : "");
 
@@ -125,13 +165,15 @@ export function parseBatch(rows: string[][], opts: { metalFilter?: string } = {}
     const sku = cell(r, col.sku);
     const innovSku = cell(r, col.innovSku);
     const dye = cell(r, col.dye);
-    const ownKey = sku || innovSku;
+    // A part line often leaves BRAND SKU empty but repeats the INNOV CREATON SKU: it stays with the SKU above.
+    const ownKey = sku || (innovSku && innovSku === prevInnov && prevKey ? prevKey : innovSku);
     const key = ownKey || (dye && !prevKey ? `dye:${dye}` : prevKey);
     if (!key) continue;
     const metalCell = norm(cell(r, col.metal));
     const metal = metalCell || (key === prevKey ? prevMetal : "");
     prevKey = key;
     prevMetal = metal;
+    prevInnov = innovSku;
 
     if (orderRaw.startsWith("#")) {
       refErrors++;
@@ -163,8 +205,17 @@ export function parseBatch(rows: string[][], opts: { metalFilter?: string } = {}
         castWt: 0,
         shippedWt: 0,
         shippedQty: 0,
+        attrWeights: [],
       };
       skus.set(key, s);
+    }
+    for (const c of attrCols) {
+      const w = toNumber(cell(r, c));
+      if (!w) continue;
+      const label = attrLabel(c);
+      const have = s.attrWeights.find((a) => a.label === label);
+      if (have) have.value += w;
+      else s.attrWeights.push({ label, value: w });
     }
     s.parts++;
     s.pieces = Math.max(s.pieces, order);
@@ -210,8 +261,25 @@ export function parseBatch(rows: string[][], opts: { metalFilter?: string } = {}
     };
   });
 
+  const last = BATCH_STEPS.length - 1;
+  // A silver tab can hold a few brass lines (METAL says BRASS): their grams aren't silver.
+  const otherMetal = (s: BatchSku) => !opts.metalFilter && s.metal.includes("BRASS");
+  const metalAt: StepMetal[] = BATCH_STEPS.map((name, i) => {
+    const here = list.filter((s) => s.furthest === i && !otherMetal(s));
+    const wt = (s: BatchSku) => (i === last ? s.shippedWt || s.castWt : s.castWt);
+    return {
+      name,
+      skus: here.length,
+      pieces: here.reduce((a, s) => a + s.pieces, 0),
+      weight: here.reduce((a, s) => a + wt(s), 0),
+      noWeight: here.filter((s) => !wt(s)).length,
+    };
+  });
+
   return {
     steps,
+    metalAt,
+    metalAtLeftOut: list.filter(otherMetal).length,
     skus: list,
     lines,
     pieces: list.reduce((a, s) => a + s.pieces, 0),

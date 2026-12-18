@@ -142,6 +142,14 @@ const PATHS: Record<string, ReactNode> = {
       <path d="M3.5 13.5h5l1.2 2.5h4.6l1.2-2.5h5" />
     </>
   ),
+  jobcard: (
+    <>
+      <rect x="5" y="4.5" width="14" height="16" rx="1.5" />
+      <path d="M9 4.5V3.5h6v1" />
+      <rect x="8" y="8" width="3.5" height="3.5" rx=".6" />
+      <path d="M13.5 9h2.5M13.5 11h2.5M8 14.5h8M8 17h5" />
+    </>
+  ),
   pen: (
     <>
       <path d="M14.5 5.5l4 4L9 19H5v-4z" />

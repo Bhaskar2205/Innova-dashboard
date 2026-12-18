@@ -37,10 +37,10 @@ For everyday use on the office computer, `npm run build && npm start` is faster.
 | --- | --- | --- |
 | Overview | Mixed | Headline figures, weekly output, job workers, stage load, late orders, open items |
 | Sampling | Live: Google Sheets | Samples in progress per brand and step, ready to ship, delivered each month, stones needed, and the sheet's other tabs |
-| Silver batches | Live: Google Sheets | Pick a batch tab: progress through the 13 steps, weights and loss, findings needed, SKU list with photos |
+| Silver batches | Live: Google Sheets | Pick a batch tab: progress through the 13 steps, weights and loss, findings needed, SKU list with photos. Click SKUs ordered, Pieces ordered, Not started or Shipped for those SKUs one by one; **Silver in each department** shows the grams at each step, for the batch or all batches |
 | Brass batches | Live: Google Sheets | The same, counting only rows marked BRASS |
 | Job workers | Live: Google Sheets | Totals, one tab per job worker, payment due incl. old balance, every line with photos, "Add call" |
-| Product photos | Live: Google Sheets | Photo gallery of every SKU; **Sync photos from sheets** to refresh |
+| Product photos | Live: Google Sheets | Photo gallery of every SKU; click a photo for its SKU code and weights (read live from the batch sheets); **Sync photos from sheets** to refresh |
 | Orders | Your data | Add, edit, delete, move to the next stage, filter, export |
 | Production | Your data | 10 stages with capacity and load; log weekly output |
 | Stones | Your data | Stock vs what open orders still need; stock in/out log |
@@ -57,6 +57,12 @@ Orders, weekly output, stones, QC and calls start with the demo's **sample data*
 **Data & setup** you can import your own CSV (export first to get the right columns) or
 clear the samples.
 
+## Printing
+
+Any page prints on its own, without the menu or buttons, with the date and time of printing in
+small type at the bottom: `18-12-2026, TIME: 15-37-05`. Chrome and Edge put it in the bottom
+margin of every page; other browsers print it once, after the last line.
+
 ## Where the data lives
 
 - Everything you enter in the dashboard is kept in one of two places:
@@ -66,7 +72,8 @@ clear the samples.
     `KV_REST_API_TOKEN` into `.env.local` and the office computer uses that database
     too, so both show the same entries.
 - Product photos are downloaded from the sheets and kept with the data (in `data/photos/`
-  on the office computer, or in the database online). Online they refresh every night.
+  on the office computer, or in the database online). Online they refresh every night, and
+  during the day whenever a page with photos is opened and a sheet's photos are over 4 hours old.
 - Google Sheets are read live. Pages open at once from the last copy of each sheet, kept
   with your data (in the online database, or in `data/sheets/` on the office computer). If
   that copy is more than 2 minutes old, the open page checks Google in the background and
@@ -89,6 +96,17 @@ clear the samples.
   Data & setup → Choose tabs as soon as they're added to the sheet.
 - A line counts as ordered when its ORDER cell is above 0. Rows with `#REF!` are skipped.
 - A SKU's furthest step is the last of the 13 step columns with anything written in it.
+- The header row of a batch tab is the last of its first 15 rows naming ORDER, a WAX step and
+  DYE NO (some tabs keep an older header row above the real one). H1 and H2 count as
+  Handover 1 and 2. A part line with BRAND SKU empty but the same INNOV CREATON SKU as the
+  line above belongs to the SKU above.
+- **Metal in each department** is the casting weight of the SKUs whose furthest step is that
+  step (shipped weight for Shipped). Wax injection and tree cleaning hold wax, not metal. SKUs
+  past casting with no casting weight are counted and named, not guessed. On Silver, lines
+  marked BRASS in a silver tab are left out of the grams.
+- **SKU weights** (product photo large view) are the tab's own weight columns before ORDER
+  (TOTAL SKU WT, STONE WT., ENAMEL WT, TOTAL SILVER WT, …) as each tab names them, summed over
+  the SKU's lines, plus its casting and shipped weights. Columns left empty in the sheet aren't shown.
 - Payment due is the sheet's own TOTAL row, so it includes each job worker's old balance.
 - "Still with job workers" is the net of the sheet's *Pending To Receive* column.
 - Photos come from Google's Excel export, which keeps pictures pasted into cells. Each
@@ -139,12 +157,19 @@ kept at the top while scrolling. Only the rows in view are drawn, so big tabs st
   Tab moves right, Esc cancels.
 - **Columns (owner only).** Click a column letter to rename it, add a column left or right,
   delete it, or hide it from staff (money and phone columns are hidden by default).
+- **+ Add rows / + Add column** above the grid. Rows: anyone who can change cells (the owner
+  and Whole table staff choose where; others add them after the last row). Columns: the owner
+  and Whole table staff who see every column, with a name, after the column they choose.
 - **Rows (owner and Whole table access).** Click a row number to add a row above or below,
   delete it, or use it as the header row (found automatically otherwise). Staff can only
   work below the header and can only move the header down.
 - **Staff.** On **Staff access → Google Sheets**, choose for each person: no access, see
   only, edit chosen columns (e.g. one department's step) or edit everything (every column
-  they can see, plus the row tools; also called whole table access). Staff can type values or
+  they can see, plus the row tools; also called whole table access). Under that, choose
+  **which rows** they get (every row, rows where a column has one of the values you tick,
+  such as BRAND is SH, or rows by number) and **which columns** they see (every column, or
+  only the ones you tick). They see and change only those; rows they add or type in below the
+  sheet get their value, so the rows stay theirs. With such limits they can't type formulas. Staff can type values or
   formulas in their columns; a formula can't use other tabs, INDIRECT/OFFSET/IMPORT…, or
   any column hidden from staff. They never see owner-only columns or the rows above the
   header. Their changes show in "Who did what".
