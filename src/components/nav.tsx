@@ -29,6 +29,7 @@ const groups: { title: string; items: Item[] }[] = [
       { href: "/brass", label: "Brass batches", icon: "brass", live: true },
       { href: "/job-workers", label: "Job workers", icon: "workers", live: true },
       { href: "/product-photos", label: "Product photos", icon: "photos", live: true },
+      { href: "/job-card", label: "Job cards", icon: "jobcard", live: true },
     ],
   },
   {

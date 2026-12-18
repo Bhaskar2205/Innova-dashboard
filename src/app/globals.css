@@ -457,3 +457,254 @@ dialog.modal::backdrop {
     break-inside: avoid;
   }
 }
+
+/* job card (components/job-card): one A4 landscape page, 281 mm wide inside the print margins */
+.jobcard {
+  width: 100%;
+  max-width: 281mm;
+  min-width: 250mm;
+  margin: 0 auto;
+  background: #fff;
+  color: #1b1611;
+  border: 1px solid #c9b48a;
+  border-radius: 10px;
+  font-size: 9pt;
+  line-height: 1.3;
+  overflow: hidden;
+}
+.jc-head {
+  display: flex;
+  align-items: center;
+  gap: 6mm;
+  padding: 2.5mm 4mm;
+  background: #1b1611;
+  color: #f7e8c4;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+.jc-title {
+  font-family: var(--font-cormorant), Georgia, serif;
+  font-size: 17pt;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+.jc-brand {
+  font-size: 7.5pt;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: #d8ae63;
+}
+.jc-headmeta {
+  margin-left: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  font-size: 8.5pt;
+}
+.jc-head .jc-muted {
+  color: #c9b48a;
+}
+.jc-top {
+  display: grid;
+  grid-template-columns: 44mm 1fr 66mm;
+  gap: 4mm;
+  padding: 2.5mm 4mm;
+  border-bottom: 1px solid #e3d6bd;
+}
+.jc-photo {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+.jc-photo img {
+  width: 40mm;
+  height: 40mm;
+  object-fit: contain;
+  border: 1px solid #e3d6bd;
+  border-radius: 6px;
+  background: #fff;
+}
+.jc-sku {
+  font-family: var(--font-cormorant), Georgia, serif;
+  font-size: 14pt;
+  font-weight: 700;
+  margin-top: 1mm;
+}
+.jc-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.8mm 5mm;
+  align-content: start;
+}
+.jc-weights,
+.jc-totals {
+  display: grid;
+  gap: 0.8mm;
+  align-content: start;
+}
+.jc-totals-2 {
+  grid-template-columns: 1fr 1fr;
+  column-gap: 5mm;
+}
+.jc-row {
+  display: grid;
+  grid-template-columns: 22mm minmax(0, 1fr);
+  align-items: center;
+  gap: 2mm;
+  min-height: 4.8mm;
+}
+.jc-weights .jc-row,
+.jc-totals .jc-row {
+  grid-template-columns: 21mm minmax(0, 1fr) 8mm;
+}
+.jc-label {
+  color: #6b5c44;
+  font-size: 8.5pt;
+}
+.jc-box {
+  min-width: 0;
+  min-height: 4.6mm;
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid #d9c9a8;
+}
+.jc-strong .jc-label,
+.jc-strong .jc-val {
+  font-weight: 700;
+  color: #1b1611;
+}
+.jc-unit {
+  color: #8a7a5e;
+  font-size: 7.5pt;
+}
+.jc-val {
+  display: block;
+  width: 100%;
+  padding: 0 1mm;
+}
+.jc-in {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 0 1mm;
+  font: inherit;
+  color: inherit;
+  outline: none;
+}
+.jc-in:focus {
+  background: color-mix(in srgb, var(--gold-2) 16%, transparent);
+}
+.jc-muted {
+  color: #8a7a5e;
+  font-size: 7.5pt;
+}
+.jc-sheetwt {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1mm 4mm;
+  margin-top: 1mm;
+  font-size: 7.5pt;
+  color: #6b5c44;
+}
+.jc-block {
+  padding: 2mm 4mm;
+}
+.jc-block h3 {
+  margin-bottom: 1.5mm;
+  font-size: 8pt;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #8a6a2a;
+}
+.jc-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.jc-table th {
+  padding: 1mm 1.5mm;
+  border: 1px solid #d9c9a8;
+  background: #f6efe1;
+  font-size: 7.5pt;
+  font-weight: 600;
+  text-align: left;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+.jc-table td {
+  padding: 0.8mm 1.5mm;
+  border: 1px solid #d9c9a8;
+  vertical-align: middle;
+}
+.jc-table thead {
+  display: table-header-group;
+}
+.jc-table tr {
+  break-inside: avoid;
+}
+.jc-parts td {
+  height: 11.5mm;
+}
+.jc-thumb {
+  width: 10mm;
+  height: 10mm;
+  margin: 0 auto;
+  display: grid;
+  place-items: center;
+  border: 1px solid #eadfca;
+  border-radius: 3px;
+  background: #fff;
+}
+.jc-thumb img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+.jc-c {
+  text-align: center;
+}
+.jc-r {
+  text-align: right;
+}
+.jc-bottom {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4mm;
+  border-top: 1px solid #e3d6bd;
+}
+.jc-bottom > .jc-block {
+  padding-right: 0;
+}
+.jc-totals {
+  width: 62mm;
+  padding: 2mm 4mm 2mm 0;
+}
+.jc-totals.jc-totals-2 {
+  width: 120mm;
+}
+.jc-notes {
+  display: grid;
+  grid-template-columns: 12mm 1fr;
+  gap: 2mm;
+  align-items: center;
+  margin-top: 2mm;
+}
+.jc-notes .jc-in,
+.jc-notes .jc-val {
+  min-height: 6mm;
+  border-bottom: 1px solid #d9c9a8;
+}
+@media print {
+  .jobcard {
+    width: 281mm;
+    max-width: none;
+    min-width: 0;
+    border-radius: 0;
+  }
+  .jc-in::placeholder {
+    color: transparent;
+  }
+}

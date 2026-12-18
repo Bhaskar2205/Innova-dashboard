@@ -41,6 +41,7 @@ For everyday use on the office computer, `npm run build && npm start` is faster.
 | Brass batches | Live: Google Sheets | The same, counting only rows marked BRASS |
 | Job workers | Live: Google Sheets | Totals, one tab per job worker, payment due incl. old balance, every line with photos, "Add call" |
 | Product photos | Live: Google Sheets | Photo gallery of every SKU; click a photo for its SKU code and weights (read live from the batch sheets); **Sync photos from sheets** to refresh |
+| Job cards | Live: Google Sheets + your data | Pick a batch and an SKU: a card for one A4 landscape page with the SKU's photo, design details, weights, every part line with its own photo and an empty *Step now* column to fill in by hand, and stone details. The owner types the design name, weights, rates and stones and saves; staff given Job cards see and print it without rates, amounts or values |
 | Orders | Your data | Add, edit, delete, move to the next stage, filter, export |
 | Production | Your data | 10 stages with capacity and load; log weekly output |
 | Stones | Your data | Stock vs what open orders still need; stock in/out log |
@@ -56,6 +57,17 @@ For everyday use on the office computer, `npm run build && npm start` is faster.
 Orders, weekly output, stones, QC and calls start with the demo's **sample data**. On
 **Data & setup** you can import your own CSV (export first to get the right columns) or
 clear the samples.
+
+## Job cards
+
+A job card is one SKU of one batch tab. Its parts are the SKU's rows in that tab, in sheet
+order (rows naming it in BRAND SKU or INNOV CREATON SKU, plus part rows that leave BRAND SKU
+empty but repeat its INNOV CREATON SKU). Each part's photo is the picture in that row's IMAGE
+column, kept by the photo fetch (a part without its own picture shows an empty box). What the
+owner types is kept by SKU, so the same card opens from any batch. Worked out on the card:
+net wt = gross − beads − less; metal amt = net wt × (1 + wastage %) × metal rate; labour amt =
+net wt × lab / gm; est value = metal + labour + stone values (wt × rate). Lines whose item names
+DIA, CZ or MOISS count as diamonds.
 
 ## Printing
 

@@ -98,7 +98,7 @@ export function batchHeaderRow(rows: string[][]) {
 }
 
 /** A weight column of the SKU's own details (before ORDER): its header names WT or WEIGHT, not QTY. */
-const isWeightHeader = (h: string) => /\bWT\b|WEIGHT/.test(h) && !h.includes("QTY");
+export const isWeightHeader = (h: string) => /\bWT\b|WEIGHT/.test(h) && !h.includes("QTY");
 
 export function parseBatch(rows: string[][], opts: { metalFilter?: string } = {}): BatchData {
   const hi = batchHeaderRow(rows);
