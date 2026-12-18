@@ -30,6 +30,7 @@ const GROUPS: { title: string; rows: Row[] }[] = [
       { key: "jobwork", icon: "workers", what: "See job work, without payments or phone numbers" },
       { key: "photos", icon: "photos", what: "See product photos" },
       { key: "jobcard", icon: "jobcard", what: "See and print job cards, without rates or amounts" },
+      { key: "expenses", icon: "expenses", what: "See every expense, salary and payment in the expenses sheet" },
     ],
   },
   {
@@ -41,6 +42,7 @@ const GROUPS: { title: string; rows: Row[] }[] = [
       { key: "stones", icon: "stones", what: "See and update stones" },
       { key: "qc", icon: "quality", what: "See and enter rejections" },
       { key: "tasks", icon: "calls", what: "See and update calls, without phone numbers" },
+      { key: "shipments", icon: "shipments", what: "See, add and update Trackon shipments" },
     ],
   },
   { title: "Portals", rows: [{ key: "clients", icon: "clients", what: "See and answer client requests; client logins stay with you" }] },

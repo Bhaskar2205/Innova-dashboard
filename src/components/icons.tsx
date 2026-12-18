@@ -142,6 +142,19 @@ const PATHS: Record<string, ReactNode> = {
       <path d="M3.5 13.5h5l1.2 2.5h4.6l1.2-2.5h5" />
     </>
   ),
+  expenses: (
+    <>
+      <rect x="4" y="4.5" width="16" height="15" rx="1.5" />
+      <path d="M9 9h6M9 9c2.2 0 3 1 3 2.2S11.2 13.4 9 13.4h1.2L14.5 17M9 11.2h6" />
+    </>
+  ),
+  shipments: (
+    <>
+      <path d="M3.5 7.5h10v9h-10zM13.5 10.5h3.6l3.4 3.2v2.8h-7" />
+      <circle cx="7" cy="17.5" r="1.6" />
+      <circle cx="17" cy="17.5" r="1.6" />
+    </>
+  ),
   jobcard: (
     <>
       <rect x="5" y="4.5" width="14" height="16" rx="1.5" />

@@ -1,7 +1,8 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useMemo, useState, useTransition, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition, type ReactNode, type RefObject } from "react";
+import { flushSync } from "react-dom";
 import { saveJobCard } from "@/app/job-card-actions";
 import type { JobCardData } from "@/lib/job-card";
 import { smallPhoto } from "@/lib/photo-url";
@@ -99,6 +100,50 @@ export function JobCardPicker({
 
 /* ---------- the card ---------- */
 
+/** Inside the 8 mm print margins of A4 (a little kept spare): landscape 281 × 194 mm, portrait 194 × 281 mm. */
+const MM = 96 / 25.4;
+const LANDSCAPE_H = 191;
+const PORTRAIT_H = 278;
+type PageFit = { portrait: boolean; zoom: number };
+
+/**
+ * One page, always: a card too long for A4 landscape prints portrait (narrower, so taller); one
+ * too long even for that is shrunk to fit. Worked out from the card as it is on screen, again
+ * whenever it changes and just before printing.
+ */
+function usePageFit(card: RefObject<HTMLElement | null>, deps: unknown[]) {
+  const [fit, setFit] = useState<PageFit>({ portrait: false, zoom: 1 });
+  const measure = useCallback(() => {
+    const el = card.current;
+    if (!el) return;
+    const cls = el.className;
+    const style = { width: el.style.width, maxWidth: el.style.maxWidth, minWidth: el.style.minWidth, zoom: el.style.zoom };
+    const heightAt = (portrait: boolean) => {
+      el.classList.toggle("jc-portrait", portrait);
+      Object.assign(el.style, { width: portrait ? "194mm" : "281mm", maxWidth: "none", minWidth: "0", zoom: "1" });
+      return el.scrollHeight / MM;
+    };
+    let next: PageFit = { portrait: false, zoom: 1 };
+    if (heightAt(false) > LANDSCAPE_H) {
+      const h = heightAt(true);
+      next = { portrait: true, zoom: h > PORTRAIT_H ? Math.max(0.55, Math.floor((PORTRAIT_H / h) * 100) / 100) : 1 };
+    }
+    el.className = cls;
+    Object.assign(el.style, style);
+    setFit((f) => (f.portrait === next.portrait && f.zoom === next.zoom ? f : next));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useLayoutEffect(measure, deps);
+  useEffect(() => {
+    // Ctrl+P too: decide just before the page is laid out for printing.
+    const before = () => flushSync(measure);
+    window.addEventListener("beforeprint", before);
+    return () => window.removeEventListener("beforeprint", before);
+  }, [measure]);
+  return fit;
+}
+
 export function JobCardSheet({
   data,
   dateKey,
@@ -176,14 +221,20 @@ export function JobCardSheet({
       <span className={`jc-val ${opts.right ? "text-right" : ""}`}>{(card[k] as string | undefined) || ""}</span>
     );
 
+  const cardRef = useRef<HTMLElement>(null);
+  const fit = usePageFit(cardRef, [data, card]);
+  const pageCss =
+    `@page { size: A4 ${fit.portrait ? "portrait" : "landscape"}; margin: 8mm; }` +
+    (fit.portrait ? `@media print { .jobcard.jc-portrait { width: ${(194 / fit.zoom).toFixed(1)}mm; max-width: none; zoom: ${fit.zoom}; } }` : "");
+
   const grams = (v: number | null) => (v === null ? "–" : `${g3(v)} g`);
   /** From the sheet when it has the column; otherwise typed on the card (or written by hand). */
   const sheetOr = (fromSheet: string | null, k: keyof JobCard) => (fromSheet !== null ? <span className="jc-val">{fromSheet || "–"}</span> : field(k, { ph: "dd-mm-yyyy" }));
 
   return (
     <div>
-      {/* A4 landscape, small margins; the print time goes in the bottom margin (components/print-stamp). */}
-      <style>{"@page { size: A4 landscape; margin: 8mm; }"}</style>
+      {/* A4 landscape, or portrait when the card is too long for it (usePageFit); small margins; the print time goes in the bottom margin (components/print-stamp). */}
+      <style>{pageCss}</style>
       <div className="mb-3 flex flex-wrap items-center gap-2 print:hidden">
         {canEdit && (
           <button type="button" className="btn btn-primary" onClick={save} disabled={saving}>
@@ -191,8 +242,13 @@ export function JobCardSheet({
           </button>
         )}
         <button type="button" className="btn" onClick={() => window.print()}>
-          Print (A4 landscape)
+          Print (A4 {fit.portrait ? "portrait" : "landscape"})
         </button>
+        {fit.portrait && (
+          <span className="text-[12.5px] text-ink-3">
+            {fit.zoom < 1 ? `Too long for one page: prints portrait, shrunk to ${Math.round(fit.zoom * 100)}%.` : "Too long for one landscape page: prints portrait."}
+          </span>
+        )}
         {status && <span className={`text-[13px] ${status.ok ? "text-good-ink" : "text-critical-ink"}`}>{status.text}</span>}
         {canEdit && dirty && <span className="text-[12.5px] text-ink-3">Unsaved changes print as shown; save to keep them.</span>}
         {saved.updatedAt && !dirty && (
@@ -204,7 +260,7 @@ export function JobCardSheet({
       </div>
 
       <div className="overflow-x-auto print:overflow-visible">
-        <article className="jobcard">
+        <article ref={cardRef} className={`jobcard ${fit.portrait ? "jc-portrait" : ""}`}>
           <header className="jc-head">
             <div className="jc-title">Job card</div>
             <div className="jc-brand">Innov Creaton · Fine jewellery · Jaipur</div>
@@ -299,16 +355,16 @@ export function JobCardSheet({
             <table className="jc-table jc-parts">
               <thead>
                 <tr>
-                  <th style={{ width: "7mm" }}>#</th>
-                  <th style={{ width: "15mm" }}>Photo</th>
+                  <th className="jc-w-n">#</th>
+                  <th className="jc-w-photo">Photo</th>
                   <th>Part</th>
-                  <th style={{ width: "13mm" }}>Qty</th>
-                  <th style={{ width: "14mm" }}>Order</th>
-                  <th style={{ width: "15mm" }}>Wax qty</th>
-                  <th style={{ width: "19mm" }}>Casting wt (g)</th>
-                  <th style={{ width: "16mm" }}>Casting qty</th>
-                  <th style={{ width: "22mm" }}>Date</th>
-                  <th style={{ width: "72mm" }}>Step it is at (write)</th>
+                  <th className="jc-w-qty">Qty</th>
+                  <th className="jc-w-order">Order</th>
+                  <th className="jc-w-wax">Wax qty</th>
+                  <th className="jc-w-castwt">Casting wt (g)</th>
+                  <th className="jc-w-castqty">Casting qty</th>
+                  <th className="jc-w-date">Date</th>
+                  <th className="jc-w-step">Step it is at (write)</th>
                 </tr>
               </thead>
               <tbody>

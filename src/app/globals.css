@@ -704,12 +704,74 @@ dialog.modal::backdrop {
   min-height: 6mm;
   border-bottom: 1px solid #d9c9a8;
 }
+/* Parts columns (Part takes the rest). */
+.jc-parts .jc-w-n { width: 7mm; }
+.jc-parts .jc-w-photo { width: 15mm; }
+.jc-parts .jc-w-qty { width: 13mm; }
+.jc-parts .jc-w-order { width: 14mm; }
+.jc-parts .jc-w-wax { width: 15mm; }
+.jc-parts .jc-w-castwt { width: 19mm; }
+.jc-parts .jc-w-castqty { width: 16mm; }
+.jc-parts .jc-w-date { width: 22mm; }
+.jc-parts .jc-w-step { width: 72mm; }
+
+/*
+ * Portrait (components/job-card usePageFit): a card too long for one landscape page prints on
+ * A4 portrait, 194 mm wide. The weights go under the details, the totals under the stones, and
+ * the parts columns are narrower.
+ */
+.jobcard.jc-portrait {
+  min-width: 0;
+  max-width: 194mm;
+}
+.jc-portrait .jc-top {
+  grid-template-columns: 36mm minmax(0, 1fr);
+}
+.jc-portrait .jc-photo img {
+  width: 34mm;
+  height: 34mm;
+}
+.jc-portrait .jc-fields .jc-row {
+  grid-template-columns: 24mm minmax(0, 1fr);
+}
+.jc-portrait .jc-weights {
+  grid-column: 1 / -1;
+  grid-template-columns: 1fr 1fr;
+  column-gap: 5mm;
+}
+.jc-portrait .jc-bottom {
+  grid-template-columns: minmax(0, 1fr);
+}
+.jc-portrait .jc-bottom > .jc-block {
+  padding-right: 4mm;
+}
+.jc-portrait .jc-totals,
+.jc-portrait .jc-totals.jc-totals-2 {
+  width: auto;
+  padding-left: 4mm;
+}
+.jc-portrait .jc-parts .jc-w-n { width: 6mm; }
+.jc-portrait .jc-parts .jc-w-photo { width: 13mm; }
+.jc-portrait .jc-parts .jc-w-qty { width: 10mm; }
+.jc-portrait .jc-parts .jc-w-order { width: 11mm; }
+.jc-portrait .jc-parts .jc-w-wax { width: 12mm; }
+.jc-portrait .jc-parts .jc-w-castwt { width: 14mm; }
+.jc-portrait .jc-parts .jc-w-castqty { width: 12mm; }
+.jc-portrait .jc-parts .jc-w-date { width: 17mm; }
+.jc-portrait .jc-parts .jc-w-step { width: 44mm; }
+.jc-portrait .jc-table th {
+  font-size: 7pt;
+}
+
 @media print {
   .jobcard {
     width: 281mm;
     max-width: none;
     min-width: 0;
     border-radius: 0;
+  }
+  .jobcard.jc-portrait {
+    width: 194mm;
   }
   .jc-in::placeholder {
     color: transparent;

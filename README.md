@@ -41,7 +41,8 @@ For everyday use on the office computer, `npm run build && npm start` is faster.
 | Brass batches | Live: Google Sheets | The same, counting only rows marked BRASS |
 | Job workers | Live: Google Sheets | Totals, one tab per job worker, payment due incl. old balance, every line with photos, "Add call" |
 | Product photos | Live: Google Sheets | Photo gallery of every SKU; click a photo for its SKU code and weights (read live from the batch sheets); **Sync photos from sheets** to refresh |
-| Job cards | Live: Google Sheets + your data | Pick a batch, an order date and an SKU: a card for one A4 landscape page with only that date's lines. Above the parts: the SKU's photo, SKU number, order date, brand, collection, dye no, total silver, metal finding and components (stone + enamel) weights, order qty, delivery and issue dates. Each part: photo, qty, order, wax qty, casting weight, casting qty, date and an empty column to write the step it is at. Then stone details. The owner types what the sheets don't hold and saves; staff given Job cards see and print it without rates, amounts or values |
+| Job cards | Live: Google Sheets + your data | Pick a batch, an order date and an SKU: a card for one A4 page with only that date's lines (landscape; portrait when it is too long for landscape, shrunk to fit if needed). Above the parts: the SKU's photo, SKU number, order date, brand, collection, dye no, total silver, metal finding and components (stone + enamel) weights, order qty, delivery and issue dates. Each part: photo, qty, order, wax qty, casting weight, casting qty, date and an empty column to write the step it is at. Then stone details. The owner types what the sheets don't hold and saves; staff given Job cards see and print it without rates, amounts or values |
+| Expenses | Live: Google Sheets | Every row of the expense sheet (linked "for Expenses" on Data & setup): date, purpose, price, type, department, name and any other columns, filtered by month, type, department, name or a search; totals by type, department, month and payee; salaries; job-work payments owed and paid from the job-work sheet |
 | Orders | Your data | Add, edit, delete, move to the next stage, filter, export |
 | Production | Your data | 10 stages with capacity and load; log weekly output |
 | Stones | Your data | Stock vs what open orders still need; stock in/out log |
@@ -52,6 +53,7 @@ For everyday use on the office computer, `npm run build && npm start` is faster.
 | Staff & entries | Portals | Give staff a PIN; see who entered what, and when |
 | How portals work | Guide | The three doors, your addresses, step-by-step setup, who can see what |
 | Follow-up calls | Your data | Task list for the Bolna AI calling agent: download for Bolna, upload Bolna's report |
+| Shipments | Your data | Parcels sent with Trackon: AWB number, date, who it went to, what was in it; **Track** opens its latest scans; mark picked up, delivered or returned |
 | Data & setup | Settings | Link sheets and pick tabs, import/export CSV, clear sample data, open items |
 
 Orders, weekly output, stones, QC and calls start with the demo's **sample data**. On
@@ -69,8 +71,12 @@ first row; its part rows below take that date. A row with no order date takes th
 batch tab's name (SH 30 NOV → 30 Nov). Delivery and issue dates come from a DELIVERY or ISSUE
 DATE column when the tab has one, else the owner types them on the card. Each part's photo is
 the picture in that row's IMAGE column, kept by the photo fetch (a part without its own picture
-shows an empty box). What the owner types is kept by SKU and order date; a date's card starts
-from the SKU's card until it is saved. Worked out on the card:
+shows the SKU's picture: the sheets put one picture on an SKU's first row). What the owner types
+is kept by SKU and order date; a date's card starts from the SKU's card until it is saved.
+
+A card prints on one A4 page: landscape, or portrait (the weights under the details) when it is
+too long for landscape, shrunk to fit (down to 55%) when it is too long even for portrait. The
+Print button says which; Ctrl+P decides the same way. Worked out on the card:
 net wt = gross − beads − less; metal amt = net wt × (1 + wastage %) × metal rate; labour amt =
 net wt × lab / gm; est value = metal + labour + stone values (wt × rate). Lines whose item names
 DIA, CZ or MOISS count as diamonds.
@@ -264,9 +270,9 @@ only rows of the sheet. Tabs are read whole (no longer only to column ZZ).
 
 ### Brand, collection and issued-to dropdowns
 
-- **BRAND** cells on every sheet page are a dropdown of every brand found in the linked sheets. **COLLECTION** cells offer only the collections of that row's brand (all collections when the brand has none yet).
+- **BRAND** cells on every sheet page are a dropdown of every brand found in the linked sheets. **COLLECTION** cells offer only the collections of that row's brand (a part row with no brand of its own takes the brand of its SKU's rows above), even when that brand has none yet: then only **+ Add collection**. All collections show only in a row with no brand at all.
 - **ISSUED TO** cells (the job-work sheet's column after PENDING QTY) are a dropdown of the job workers named in the sheet.
-- Each of these dropdowns has a **+** button (and a "+ Add new…" choice): type a new brand, collection (saved under the row's brand) or person, and it is put in the cell and offered from then on. Added names are kept in the app (`lists` in the database), so they stay even before any row uses them.
+- Each of these dropdowns has a **+** button (and a "+ Add brand", "+ Add collection"… choice): type a new brand, collection (saved under the row's brand) or person, and it is put in the cell and offered from then on. Added names are kept in the app (`lists` in the database), so they stay even before any row uses them.
 - On the sheet page's Filters panel, Brand comes first and the Collection filter lists only the chosen brand's collections. Find and both Sampling lists have a Brand dropdown and a Collection dropdown that follows it.
 - **PRODUCT**, **METAL**, **STATUS** and **PLATING TYPE** columns are dropdowns of the values the sheets hold, with the same **+** button. A STATUS list offers only that sheet's own statuses. EXTRA METAL WT. and the PLATING step column stay plain.
 - Find has Product and Metal dropdowns too, and both Sampling lists have Product and Metal filters.

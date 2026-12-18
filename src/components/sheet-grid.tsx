@@ -97,6 +97,8 @@ const TYPES: { value: NonNullable<ColumnRule["type"]>; label: string }[] = [
 const EMPTY_REQUIRED = "This column must be filled.";
 const DROPDOWN = new Set(["choice", "person", "brand", "collection"]);
 const ADD_NEW = "\u0000add";
+/** The dropdown's last choice, naming what it adds. */
+const ADD_LABEL: Partial<Record<string, string>> = { brands: "+ Add brand", collections: "+ Add collection", products: "+ Add product", metals: "+ Add metal", issuedTo: "+ Add person" };
 const ADD_PROMPT = { brands: "Name of the new brand", collections: "Name of the new collection", issuedTo: "Name of the new person", products: "Name of the new product", metals: "Name of the new metal", statuses: "Name of the new status", platings: "Name of the new plating type" } as const;
 const upper = (s: string) => s.replace(/\s+/g, " ").trim().toUpperCase();
 /** Columns offered as filters straight away (others via "Filter by…"). */
@@ -455,8 +457,26 @@ function Grid(p: GridProps) {
 
   const brandCol = p.keys.indexOf("BRAND");
   /**
-   * A dropdown's choices for one cell. A collection cell offers its row's brand's
-   * collections (all collections when the row has no brand, or the brand has none yet).
+   * The brand a row belongs to: its own BRAND cell, or, for a part row that leaves it empty,
+   * the brand of the SKU's rows just above (same SKU).
+   */
+  function brandOf(idx: number): string {
+    if (brandCol < 0) return "";
+    const own = upper(valueOf(idx, brandCol));
+    if (own || p.skuCol < 0) return own;
+    const sku = upper(valueOf(idx, p.skuCol));
+    for (let i = idx - 1; i > headerIdx && i >= idx - 60; i--) {
+      const s = upper(valueOf(i, p.skuCol));
+      if (sku && s && s !== sku) break;
+      const b = upper(valueOf(i, brandCol));
+      if (b) return b;
+    }
+    return "";
+  }
+  /**
+   * A dropdown's choices for one cell. A collection cell offers only its row's brand's
+   * collections (with + Add collection for a new one); all collections only when the row has
+   * no brand yet.
    */
   function optionsFor(idx: number, col: number): string[] {
     const rule = p.rules[col];
@@ -464,9 +484,8 @@ function Grid(p: GridProps) {
     let base = rule.options ?? [];
     let extra: string[] = [];
     if (rule.type === "collection") {
-      const b = brandCol >= 0 ? upper(valueOf(idx, brandCol)) : "";
-      const own = b ? [...(p.byBrand?.[b] ?? []), ...(added[`collections:${b}`] ?? [])] : [];
-      if (own.length) base = own;
+      const b = brandOf(idx);
+      if (b) base = [...(p.byBrand?.[b] ?? []), ...(added[`collections:${b}`] ?? [])];
       else extra = Object.entries(added).filter(([k]) => k.startsWith("collections:")).flatMap(([, v]) => v);
     } else if (rule.add) extra = added[rule.add] ?? [];
     const seen = new Set<string>();
@@ -477,7 +496,7 @@ function Grid(p: GridProps) {
   function addNew(idx: number, col: number) {
     const rule = p.rules[col];
     if (!rule?.add) return;
-    const brand = rule.add === "collections" && brandCol >= 0 ? valueOf(idx, brandCol).trim() : "";
+    const brand = rule.add === "collections" ? brandOf(idx) : "";
     const name = window.prompt(rule.add === "collections" && brand ? `${ADD_PROMPT.collections} for ${brand}` : ADD_PROMPT[rule.add], "");
     if (!name?.trim()) return;
     const listKey = rule.add === "collections" ? `collections:${upper(brand)}` : rule.add;
@@ -508,7 +527,22 @@ function Grid(p: GridProps) {
       const top = headH + i * bodyH;
       if (top < el.scrollTop + headH) el.scrollTop = top - headH;
       else if (top + bodyH > el.scrollTop + el.clientHeight) el.scrollTop = top + bodyH - el.clientHeight;
+      // Sideways too: with many columns the chosen cell used to slide out of view on the right,
+      // so Left and Right looked as if they did nothing. The row-number column stays on the left.
+      const left = NUM_W + c * COL_W;
+      if (left < el.scrollLeft + NUM_W) el.scrollLeft = left - NUM_W;
+      else if (left + COL_W > el.scrollLeft + el.clientWidth) el.scrollLeft = left + COL_W - el.clientWidth;
     }
+  }
+
+  /** The top-left cell in view: where the arrow keys start when no cell is chosen yet. */
+  function firstInView() {
+    const el = scroller.current;
+    if (!el || !body.length || !p.cols.length) return null;
+    return {
+      i: Math.min(body.length - 1, Math.max(0, Math.ceil(el.scrollTop / bodyH))),
+      c: Math.min(p.cols.length - 1, Math.max(0, Math.ceil(el.scrollLeft / COL_W))),
+    };
   }
 
   /** What the editor starts with: the formula, the date as YYYY-MM-DD for the calendar, or the value. */
@@ -531,7 +565,17 @@ function Grid(p: GridProps) {
   }
 
   function onKey(e: KeyboardEvent<HTMLDivElement>) {
-    if (draft !== null || !sel) return;
+    if (draft !== null) return;
+    if (!sel) {
+      // Arrived with Tab, or the keys pressed before clicking a cell: start at the top-left cell in view.
+      if (!["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "Enter"].includes(e.key)) return;
+      const start = firstInView();
+      if (start) {
+        setSel(start);
+        e.preventDefault();
+      }
+      return;
+    }
     if (e.key === "ArrowDown") move(1, 0);
     else if (e.key === "ArrowUp") move(-1, 0);
     else if (e.key === "ArrowRight" || e.key === "Tab") move(0, e.shiftKey && e.key === "Tab" ? -1 : 1);
@@ -1124,7 +1168,11 @@ function Grid(p: GridProps) {
                         key={c}
                         className={`${td} relative ${formula ? "italic text-ink-2" : ""} ${pending ? "text-accent" : ""} ${problem && !emptyRequired ? "text-critical-ink underline decoration-dotted" : ""} ${selected ? "outline outline-2 -outline-offset-2 outline-[var(--gold-2)]" : ""}`}
                         style={{ background }}
-                        onClick={() => setSel({ i, c: ci })}
+                        onClick={() => {
+                          setSel({ i, c: ci });
+                          // The keys go to the sheet even if focus was elsewhere (a filter, a photo, a message).
+                          if (draft === null) scroller.current?.focus({ preventScroll: true });
+                        }}
                         onDoubleClick={() => {
                           setSel({ i, c: ci });
                           if (editableHere) setDraft(initialDraft(idx, c));
@@ -1151,7 +1199,7 @@ function Grid(p: GridProps) {
                                   </option>
                                 ))}
                                 {draft && !optionsFor(idx, c).some((o) => upper(o) === upper(draft)) && <option value={draft}>{draft}</option>}
-                                {rule?.add && <option value={ADD_NEW}>+ Add new…</option>}
+                                {rule?.add && <option value={ADD_NEW}>{ADD_LABEL[rule.add] ?? "+ Add new…"}</option>}
                               </select>
                               {rule?.add && (
                                 <button
