@@ -33,9 +33,9 @@ export default async function SheetPage({ params, searchParams }: PageProps<"/sh
         owner
           ? "Every tab and column of the Google Sheet. Changes here go straight into Google; changes in Google show here. Click a column letter or row number for its tools."
           : access?.mode === "all"
-            ? "You can change every column shown here, type formulas, and add or delete rows (click a row number). Changes go straight into the sheet."
+            ? `You can change every column shown here${access.rows || access.see?.length ? "" : ", type formulas"}, add rows${access.see?.length ? "" : " and columns"}, and delete rows (click a row number). Changes go straight into the sheet.`
             : access?.cols.length
-              ? "You can change only your columns (white cells), values or formulas. Changes go straight into the sheet."
+              ? `You can change only your columns (white cells)${access.rows || access.see?.length ? "" : ", values or formulas"}, and add rows with + Add rows. Changes go straight into the sheet.`
               : "You can look at this sheet but not change it."
       }
       actions={
@@ -87,6 +87,10 @@ export default async function SheetPage({ params, searchParams }: PageProps<"/sh
             formulas={loaded.grid.formulas}
             editable={loaded.grid.editable}
             rowTools={loaded.grid.rowTools}
+            addRows={loaded.grid.addRows}
+            addCols={loaded.grid.addCols}
+            lastRow={loaded.grid.lastRow}
+            rowLimit={loaded.grid.rowLimit}
             ownerOnly={loaded.grid.ownerOnly}
             owner={owner}
             live={loaded.grid.live}

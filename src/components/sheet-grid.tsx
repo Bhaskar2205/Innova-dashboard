@@ -3,7 +3,7 @@
 import Link from "next/link";
 
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition, type KeyboardEvent } from "react";
-import { colLetter, keyLabel } from "@/lib/sheet-grid";
+import { colIndex, colLetter, keyLabel } from "@/lib/sheet-grid";
 import { Icon } from "@/components/icons";
 import { Lightbox } from "@/components/photo-grid";
 import { smallPhoto } from "@/lib/photo-url";
@@ -52,6 +52,14 @@ export type SheetGridProps = {
   formulas: Record<string, string>;
   editable: number[];
   rowTools: boolean;
+  /** The "Add rows" button: anyone who can change cells, unless their rows are given by number. */
+  addRows: boolean;
+  /** The "Add column" button: the owner, and Whole table staff who see every column. */
+  addCols: boolean;
+  /** The sheet's last row with anything in it; the empty rows to type in come after it. */
+  lastRow: number;
+  /** Staff given only some rows: which, in words; byNumber: no new rows below the sheet for them. */
+  rowLimit?: { label: string; byNumber: boolean };
   ownerOnly: string[];
   owner: boolean;
   live: boolean;
@@ -122,15 +130,16 @@ export function SheetGrid(p: SheetGridProps) {
   const [moreRows, setMoreRows] = useState(MORE_ROWS);
   // Columns added by scrolling right, after the first empty ones (to Z at least).
   const [moreCols, setMoreCols] = useState(0);
-  const padRows = p.live && p.editable.length > 0;
-  const padCols = p.live && p.rowTools;
+  const padRows = p.live && p.editable.length > 0 && !p.rowLimit?.byNumber;
+  const padCols = p.live && p.addCols;
   const dataCols = p.keys.length;
   const rows = useMemo(() => (padRows ? [...p.rows, ...Array.from({ length: moreRows }, () => BLANK_ROW)] : p.rows), [p.rows, padRows, moreRows]);
   const rowNums = useMemo(() => {
     if (!padRows) return p.rowNums;
-    const last = p.rowNums.length ? p.rowNums[p.rowNums.length - 1] : p.headerRow;
+    // After the sheet's last row, not the last row shown: staff given some rows don't see every row.
+    const last = Math.max(p.lastRow, p.headerRow, p.rowNums.length ? p.rowNums[p.rowNums.length - 1] : 0);
     return [...p.rowNums, ...Array.from({ length: moreRows }, (_, i) => last + i + 1)];
-  }, [p.rowNums, p.headerRow, padRows, moreRows]);
+  }, [p.rowNums, p.headerRow, p.lastRow, padRows, moreRows]);
   const newCols = useMemo(() => {
     const total = padCols ? Math.min(MAX_COLS, Math.max(MIN_COLS, dataCols + MORE_COLS) + moreCols) : dataCols;
     return Array.from({ length: Math.max(0, total - dataCols) }, (_, i) => dataCols + i);
@@ -587,6 +596,38 @@ function Grid(p: GridProps) {
     });
   }
 
+  /** "+ Add rows": how many, and (with the row tools) below which row; else after the sheet's last row. */
+  function addRows() {
+    const n = window.prompt("How many rows to add? (1 to 500)", "1");
+    if (n === null) return;
+    const count = Math.floor(Number(n));
+    if (!(count >= 1 && count <= 500)) return setStatus({ ok: false, text: "Type a number of rows from 1 to 500." });
+    let at = p.lastRow + 1;
+    if (p.rowTools) {
+      const w = window.prompt(`Add them below which row? Leave ${p.lastRow} to add them after the last row.`, String(p.lastRow));
+      if (w === null) return;
+      const r = Math.floor(Number(w));
+      if (!(r >= p.headerRow && r <= p.lastRow + 1000)) return setStatus({ ok: false, text: `Type a row number from ${p.headerRow} (the header row) down.` });
+      at = r + 1;
+    }
+    run(() => insertSheetRow(p.sheetId, p.gid, at, count));
+  }
+
+  /** "+ Add column": its name, and after which column (by letter); else after the last column. */
+  function addColumn() {
+    const name = window.prompt("Name of the new column", "");
+    if (name === null) return;
+    if (!name.trim()) return setStatus({ ok: false, text: "Type a name for the new column." });
+    const lastLetter = colLetter(Math.max(0, p.dataCols - 1));
+    const where = window.prompt(`Put it after which column? Type its letter (the last column is ${lastLetter}).`, lastLetter);
+    if (where === null) return;
+    const letters = where.trim().toUpperCase();
+    if (!/^[A-Z]{1,3}$/.test(letters)) return setStatus({ ok: false, text: "Type a column letter, like D or AB." });
+    const after = colIndex(letters);
+    if (after > p.dataCols - 1) return setStatus({ ok: false, text: `The last column with a name is ${lastLetter}; type that or a letter before it.` });
+    run(() => insertSheetColumn(p.sheetId, p.gid, after + 1, name.trim()));
+  }
+
   // Owner tools for a column, and row tools.
   const toolCol = tool?.kind === "col" ? p.cols[tool.c] : undefined;
   const toolIdx = tool?.kind === "row" ? tool.idx : undefined;
@@ -618,6 +659,27 @@ function Grid(p: GridProps) {
           >
             Require every column
           </button>
+        </div>
+      )}
+
+      {(p.rowLimit || (p.live && (p.addRows || p.addCols))) && (
+        <div className="mb-2 flex flex-wrap items-center gap-2 text-[13px]">
+          {p.live && p.addRows && (
+            <button type="button" className="btn btn-sm" onClick={addRows} title={p.rowTools ? "Add empty rows where you choose" : "Add empty rows after the last row"}>
+              + Add rows
+            </button>
+          )}
+          {p.live && p.addCols && (
+            <button type="button" className="btn btn-sm" onClick={addColumn} title="Add a column with a name, after the column you choose">
+              + Add column
+            </button>
+          )}
+          {p.rowLimit && (
+            <span className="text-ink-2">
+              You see only {p.rowLimit.label}.
+              {p.addRows && !p.rowLimit.byNumber && " Rows you add or type in below the sheet are yours too."}
+            </span>
+          )}
         </div>
       )}
 
@@ -907,14 +969,16 @@ function Grid(p: GridProps) {
           ) : toolIdx !== undefined ? (
             <>
               <span className="font-medium">Row {p.rowNums[toolIdx]}</span>
-              {(p.owner || toolIdx > headerIdx) && (
+              {p.addRows && (p.owner || toolIdx > headerIdx) && (
                 <button type="button" className="btn btn-sm" disabled={!p.live} onClick={() => run(() => insertSheetRow(p.sheetId, p.gid, p.rowNums[toolIdx]))}>
                   Add row above
                 </button>
               )}
-              <button type="button" className="btn btn-sm" disabled={!p.live} onClick={() => run(() => insertSheetRow(p.sheetId, p.gid, p.rowNums[toolIdx] + 1))}>
-                Add row below
-              </button>
+              {p.addRows && (
+                <button type="button" className="btn btn-sm" disabled={!p.live} onClick={() => run(() => insertSheetRow(p.sheetId, p.gid, p.rowNums[toolIdx] + 1))}>
+                  Add row below
+                </button>
+              )}
               {p.rowNums[toolIdx] !== p.headerRow && (
                 <button type="button" className="btn btn-sm" onClick={() => run(() => setSheetHeaderRow(p.sheetId, p.gid, p.rowNums[toolIdx]))}>
                   Use as header row

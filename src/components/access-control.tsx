@@ -2,8 +2,8 @@
 
 import { useOptimistic, useState, useTransition, type ReactNode } from "react";
 import { setStaffSheet, setStaffTabs } from "@/app/actions";
-import { sheetAccessLabel } from "@/lib/staff-access";
-import { STAFF_AREAS, type SheetAccess, type StaffArea } from "@/lib/types";
+import { parseRowRanges, rowLimitLabel, sheetAccessLabel } from "@/lib/staff-access";
+import { STAFF_AREAS, type RowLimit, type SheetAccess, type StaffArea } from "@/lib/types";
 import { Icon } from "./icons";
 import { StatusPill } from "./ui";
 
@@ -138,7 +138,8 @@ export function TabSwitches({ id, name, areas }: { id: string; name: string; are
   );
 }
 
-export type SheetForAccess = { id: string; label: string; cols: { key: string; label: string }[]; hidden: string[] };
+/** values: each column's different values (columns with a short list only), for "rows where … is". */
+export type SheetForAccess = { id: string; label: string; cols: { key: string; label: string }[]; hidden: string[]; values?: Record<string, string[]> };
 type Level = "none" | "see" | "some" | "all";
 const LEVELS: { value: Level; label: string; what: string }[] = [
   { value: "none", label: "No access", what: "They can't open this sheet." },
@@ -164,7 +165,9 @@ export function SheetLevels({ id, name, sheets, access }: { id: string; name: st
   };
   const pick = (s: SheetForAccess, to: Level) => {
     setChoosing((c) => ({ ...c, [s.id]: to === "some" }));
-    set(s.id, to === "none" ? null : { mode: to === "all" ? "all" : "some", cols: to === "some" ? (shown[s.id]?.cols ?? []) : [] });
+    // Changing the level keeps any row or column limit.
+    const keepLimits = { ...(shown[s.id]?.rows ? { rows: shown[s.id].rows } : {}), ...(shown[s.id]?.see?.length ? { see: shown[s.id].see } : {}) };
+    set(s.id, to === "none" ? null : { mode: to === "all" ? "all" : "some", cols: to === "some" ? (shown[s.id]?.cols ?? []) : [], ...keepLimits });
   };
   const on = sheets.filter((s) => shown[s.id]).length;
   return (
@@ -224,7 +227,11 @@ export function SheetLevels({ id, name, sheets, access }: { id: string; name: st
                       <div className="grid max-h-64 grid-cols-1 gap-x-3 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3">
                         {s.cols.map((c) => (
                           <label key={c.key} className="flex cursor-pointer items-center gap-2 rounded px-1 py-1.5 text-[13px] hover:bg-surface-2">
-                            <input type="checkbox" checked={cols.includes(c.key)} onChange={(e) => set(s.id, { mode: "some", cols: e.target.checked ? [...cols, c.key] : cols.filter((k) => k !== c.key) })} />
+                            <input
+                              type="checkbox"
+                              checked={cols.includes(c.key)}
+                              onChange={(e) => set(s.id, { ...shown[s.id], mode: "some", cols: e.target.checked ? [...cols, c.key] : cols.filter((k) => k !== c.key) })}
+                            />
                             <span className="truncate" title={c.label}>
                               {c.label}
                             </span>
@@ -235,10 +242,198 @@ export function SheetLevels({ id, name, sheets, access }: { id: string; name: st
                   )}
                 </div>
               )}
+              {now !== "none" && shown[s.id] && <SheetLimits sheet={s} name={name} access={shown[s.id]} onChange={(a) => set(s.id, a)} />}
             </li>
           );
         })}
       </ul>
+    </div>
+  );
+}
+
+type RowsKind = "all" | "value" | "numbers";
+
+/**
+ * Which rows and which columns of a sheet one person gets: every row, rows where a column
+ * has one of the chosen values (BRAND is SH), or rows by number (10–200); every column, or
+ * only the ticked ones. Saved as soon as something complete is chosen.
+ */
+function SheetLimits({ sheet, name, access, onChange }: { sheet: SheetForAccess; name: string; access: SheetAccess; onChange: (a: SheetAccess) => void }) {
+  const lim = access.rows;
+  const [kind, setKind] = useState<RowsKind>(lim?.by ?? "all");
+  const [col, setCol] = useState(lim?.by === "value" ? lim.col : "");
+  const [typed, setTyped] = useState("");
+  const [numbers, setNumbers] = useState(lim?.by === "numbers" ? lim.ranges.map((r) => (r.from === r.to ? `${r.from}` : `${r.from}-${r.to}`)).join(", ") : "");
+  const [numErr, setNumErr] = useState("");
+  const [someCols, setSomeCols] = useState(!!access.see?.length);
+  const values = lim?.by === "value" && lim.col === col ? lim.values : [];
+  const listed = col ? (sheet.values?.[col] ?? []) : [];
+  const see = access.see ?? [];
+
+  const save = (rows: RowLimit | undefined, seeCols: string[] = see) => {
+    const next: SheetAccess = { mode: access.mode, cols: access.cols };
+    if (rows) next.rows = rows;
+    if (seeCols.length) next.see = seeCols;
+    onChange(next);
+  };
+  const setValues = (vals: string[]) => save(vals.length && col ? { by: "value", col, values: vals } : undefined);
+  const pickKind = (k: RowsKind) => {
+    setKind(k);
+    // Back to every row at once; the other two are saved once they are filled in.
+    if (k === "all" && lim) save(undefined);
+  };
+
+  const radio = (k: RowsKind, label: string) => (
+    <label className="flex cursor-pointer items-center gap-1.5 text-[13px]">
+      <input type="radio" name={`rows-${sheet.id}`} checked={kind === k} onChange={() => pickKind(k)} /> {label}
+    </label>
+  );
+
+  return (
+    <div className="mt-2.5 space-y-3 rounded-xl border border-border bg-surface p-3">
+      <div>
+        <p className="pb-1.5 text-[12.5px] font-medium text-ink-2">Rows {name} gets</p>
+        <div className="flex flex-wrap gap-x-4 gap-y-1.5">
+          {radio("all", "Every row")}
+          {radio("value", "Rows where a column is…")}
+          {radio("numbers", "Rows by number")}
+        </div>
+        <p className="mt-1 text-[12px] text-ink-3">Saved now: {lim ? rowLimitLabel(lim) : "every row"}.</p>
+
+        {kind === "value" && (
+          <div className="mt-2.5 space-y-2">
+            <select
+              className="input max-w-[280px] py-1.5 text-[13px]"
+              value={col}
+              onChange={(e) => {
+                setCol(e.target.value);
+                if (lim?.by === "value") save(undefined);
+              }}
+              aria-label="Column that picks the rows"
+            >
+              <option value="">Choose a column (e.g. Brand, Assigned to)</option>
+              {sheet.cols.map((c) => (
+                <option key={c.key} value={c.key}>
+                  {c.label}
+                </option>
+              ))}
+            </select>
+            {col && (
+              <>
+                {listed.length > 0 && (
+                  <div className="grid max-h-48 grid-cols-1 gap-x-3 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3">
+                    {listed.map((v) => (
+                      <label key={v} className="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-[13px] hover:bg-surface-2">
+                        <input
+                          type="checkbox"
+                          checked={values.some((x) => x.toUpperCase() === v.toUpperCase())}
+                          onChange={(e) => setValues(e.target.checked ? [...values, v] : values.filter((x) => x.toUpperCase() !== v.toUpperCase()))}
+                        />
+                        <span className="truncate" title={v}>
+                          {v}
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                )}
+                <form
+                  className="flex flex-wrap items-center gap-2"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const v = typed.replace(/\s+/g, " ").trim();
+                    if (v && !values.some((x) => x.toUpperCase() === v.toUpperCase())) setValues([...values, v]);
+                    setTyped("");
+                  }}
+                >
+                  <input className="input max-w-[220px] py-1.5 text-[13px]" placeholder={listed.length ? "Or type another value" : "Type a value, e.g. SH"} value={typed} onChange={(e) => setTyped(e.target.value)} aria-label="Value" />
+                  <button type="submit" className="btn btn-sm">
+                    Add value
+                  </button>
+                </form>
+                {values.length > 0 && (
+                  <p className="flex flex-wrap items-center gap-1.5 text-[12.5px] text-ink-2">
+                    {name} gets {rowLimitLabel({ by: "value", col, values })}.
+                    {values
+                      .filter((v) => !listed.some((x) => x.toUpperCase() === v.toUpperCase()))
+                      .map((v) => (
+                        <button key={v} type="button" className="rounded-full border border-border px-2 py-0.5 text-[12px] hover:border-critical" onClick={() => setValues(values.filter((x) => x !== v))} title="Remove">
+                          {v} ×
+                        </button>
+                      ))}
+                  </p>
+                )}
+                {!values.length && <p className="text-[12.5px] text-ink-3">Tick or type at least one value. Until then {name} keeps every row.</p>}
+                <p className="text-[12px] text-ink-3">Rows {name} adds, or types in below the sheet, get the first value, so they stay theirs. A tab without this column shows them no rows.</p>
+              </>
+            )}
+          </div>
+        )}
+
+        {kind === "numbers" && (
+          <form
+            className="mt-2.5 space-y-1.5"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const ranges = parseRowRanges(numbers);
+              if (!ranges) return setNumErr("Type row numbers like 10-200, 305.");
+              setNumErr("");
+              save({ by: "numbers", ranges });
+            }}
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <input className="input max-w-[240px] py-1.5 text-[13px]" placeholder="e.g. 10-200, 305" value={numbers} onChange={(e) => setNumbers(e.target.value)} aria-label="Row numbers" />
+              <button type="submit" className="btn btn-sm">
+                Save rows
+              </button>
+              {lim?.by === "numbers" && <span className="text-[12.5px] text-ink-2">Now: {rowLimitLabel(lim)}</span>}
+            </div>
+            {numErr && <p className="text-[12.5px] text-critical-ink">{numErr}</p>}
+            <p className="text-[12px] text-ink-3">
+              The same row numbers on every tab, plus the header row. Row numbers don&apos;t move when rows are added above them, and {name} can&apos;t add rows; a column&apos;s value
+              (above) keeps up better.
+            </p>
+          </form>
+        )}
+      </div>
+
+      <div className="border-t border-line pt-3">
+        <p className="pb-1.5 text-[12.5px] font-medium text-ink-2">Columns {name} sees</p>
+        <div className="flex flex-wrap gap-x-4 gap-y-1.5">
+          <label className="flex cursor-pointer items-center gap-1.5 text-[13px]">
+            <input
+              type="radio"
+              name={`see-${sheet.id}`}
+              checked={!someCols}
+              onChange={() => {
+                setSomeCols(false);
+                if (see.length) save(lim, []);
+              }}
+            />{" "}
+            Every column
+          </label>
+          <label className="flex cursor-pointer items-center gap-1.5 text-[13px]">
+            <input type="radio" name={`see-${sheet.id}`} checked={someCols} onChange={() => setSomeCols(true)} /> Only the columns I tick
+          </label>
+        </div>
+        {someCols && (
+          <>
+            <div className="mt-2 grid max-h-56 grid-cols-1 gap-x-3 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3">
+              {sheet.cols.map((c) => (
+                <label key={c.key} className="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-[13px] hover:bg-surface-2">
+                  <input type="checkbox" checked={see.includes(c.key)} onChange={(e) => save(lim, e.target.checked ? [...see, c.key] : see.filter((k) => k !== c.key))} />
+                  <span className="truncate" title={c.label}>
+                    {c.label}
+                  </span>
+                </label>
+              ))}
+            </div>
+            <p className="mt-1.5 text-[12px] text-ink-3">
+              {see.length ? `${name} sees ${see.length} column${see.length === 1 ? "" : "s"}; they can change only columns they see.` : `Tick at least one column. Until then ${name} sees every column.`} With only some rows or
+              columns, formulas can&apos;t be typed.
+            </p>
+          </>
+        )}
+      </div>
     </div>
   );
 }

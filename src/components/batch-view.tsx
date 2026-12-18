@@ -3,9 +3,10 @@ import { getDb } from "@/lib/db";
 import { batchList, loadBatch } from "@/lib/live";
 import { photoMaps, skuKey } from "@/lib/photos";
 import { sheetUrl } from "@/lib/sheets/fetch";
-import { BATCH_STEPS } from "@/lib/sheets/batch";
+import { BATCH_STEPS, type StepMetal } from "@/lib/sheets/batch";
 import { num, pct } from "@/lib/format";
-import { Card, Empty, ErrorBox, PageHeader, SourceBadge, StatTile } from "./ui";
+import { Card, Empty, ErrorBox, PageHeader, SourceBadge } from "./ui";
+import { BatchStatCards, MetalByStep } from "./batch-stats";
 import { LiveSheets } from "./live-sheets";
 import { ActionButton } from "./client";
 import { SkuTable } from "./tables";
@@ -53,7 +54,8 @@ export async function BatchView({ kind, batchId, owner = false }: { kind: "silve
     );
   }
 
-  const res = await loadBatch(ref);
+  // This batch, and every batch of this metal for the "all batches" view of metal by department.
+  const [res, others] = await Promise.all([loadBatch(ref), Promise.all(list.filter((b) => b.id !== ref.id).map(async (b) => ({ b, r: await loadBatch(b) })))]);
   const picker = (
     <BatchPicker
       basePath={`/${kind}`}
@@ -80,6 +82,22 @@ export async function BatchView({ kind, batchId, owner = false }: { kind: "silve
     if (url) skuPhotos[s.key] = url;
   }
   const maxReached = Math.max(1, ...d.steps.map((s) => s.skusReached));
+  const allSteps: StepMetal[] = d.metalAt.map((m) => ({ ...m }));
+  const unread: string[] = [];
+  let allLeftOut = d.metalAtLeftOut;
+  for (const { b, r } of others) {
+    if (!r.ok) {
+      unread.push(b.name);
+      continue;
+    }
+    allLeftOut += r.data.metalAtLeftOut;
+    r.data.metalAt.forEach((m, i) => {
+      allSteps[i].skus += m.skus;
+      allSteps[i].pieces += m.pieces;
+      allSteps[i].weight += m.weight;
+      allSteps[i].noWeight += m.noWeight;
+    });
+  }
   const lossPct = d.weights.cast > 0 ? d.weights.loss / d.weights.cast : null;
 
   return (
@@ -98,22 +116,7 @@ export async function BatchView({ kind, batchId, owner = false }: { kind: "silve
         <Empty>No ordered lines (ORDER above 0) were found in this tab.</Empty>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <StatTile label="SKUs ordered" value={num(d.skus.length)} note={`${num(d.lines)} lines incl. parts`} />
-            <StatTile label="Pieces ordered" value={num(d.pieces)} />
-            <StatTile
-              label="Not started"
-              value={num(d.notStarted)}
-              note={`${pct(d.notStarted / d.skus.length)} of SKUs have no step filled`}
-              tone={d.notStarted / d.skus.length > 0.5 ? "warning" : undefined}
-            />
-            <StatTile
-              label="Shipped"
-              value={num(d.shippedSkus)}
-              note={`${pct(d.shippedSkus / d.skus.length)} of SKUs`}
-              tone={d.shippedSkus === d.skus.length ? "good" : undefined}
-            />
-          </div>
+          <BatchStatCards skus={d.skus} steps={[...BATCH_STEPS]} photos={skuPhotos} lines={d.lines} batch={ref.name} linkSkus={owner} />
 
           <div className="mt-5 grid gap-5 lg:grid-cols-[1.4fr_1fr]">
             <Card title="Step-by-step progress" subtitle="SKUs that have reached each step (anything written in that step's column)">
@@ -193,6 +196,19 @@ export async function BatchView({ kind, batchId, owner = false }: { kind: "silve
               </Card>
             </div>
           </div>
+
+          <Card
+            className="mt-5"
+            title={`${kind === "silver" ? "Silver" : "Brass"} in each department`}
+            subtitle="Grams of metal at each step right now: the casting weight of the SKUs whose furthest step it is"
+            pad={false}
+          >
+            <MetalByStep
+              metal={kind === "silver" ? "Silver" : "Brass"}
+              batch={{ name: ref.name, steps: d.metalAt, leftOut: d.metalAtLeftOut }}
+              all={list.length > 1 ? { batches: list.length - unread.length, steps: allSteps, unread, leftOut: allLeftOut } : null}
+            />
+          </Card>
 
           <Card className="mt-5" title="SKU list" subtitle={
               Object.keys(skuPhotos).length ? (

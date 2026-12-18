@@ -10,17 +10,22 @@ import { storageMode } from "@/lib/db";
 export default function OwnerLayout({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex min-h-screen flex-col md:flex-row">
-      <Suspense fallback={<NavFallback />}>
-        <SideNav />
-      </Suspense>
-      <PageParts />
-      <main className="relative min-w-0 flex-1 px-4 py-6 md:px-10 md:py-9">
-        <Suspense>
-          <AdminMenuForOwner />
+      {/* Printing shows the page alone: no menu, buttons or chat. */}
+      <div className="contents print:hidden">
+        <Suspense fallback={<NavFallback />}>
+          <SideNav />
         </Suspense>
+      </div>
+      <PageParts />
+      <main className="relative min-w-0 flex-1 px-4 py-6 md:px-10 md:py-9 print:p-0">
+        <div className="print:hidden">
+          <Suspense>
+            <AdminMenuForOwner />
+          </Suspense>
+        </div>
         <div className="rise mx-auto max-w-[1280px]">
           {storageMode() === "temporary" && (
-            <div role="status" className="mb-6 flex gap-2.5 rounded-xl border border-border bg-surface px-4 py-3 text-sm shadow-card">
+            <div role="status" className="mb-6 flex gap-2.5 rounded-xl border border-border bg-surface px-4 py-3 text-sm shadow-card print:hidden">
               <span className="mt-0.5">
                 <StatusIcon tone="warning" />
               </span>
@@ -34,16 +39,18 @@ export default function OwnerLayout({ children }: { children: React.ReactNode })
             </div>
           )}
           {children}
-          <footer className="mt-14 flex items-center justify-center gap-3 pb-2 text-[10.5px] font-medium uppercase tracking-[0.3em] text-ink-3" aria-hidden>
+          <footer className="mt-14 flex items-center justify-center gap-3 pb-2 text-[10.5px] font-medium uppercase tracking-[0.3em] text-ink-3 print:hidden" aria-hidden>
             <span className="h-px w-16 bg-[linear-gradient(90deg,transparent,var(--gold-2))] opacity-60" />
             Innov Creaton · Fine jewellery · Jaipur
             <span className="h-px w-16 bg-[linear-gradient(90deg,var(--gold-2),transparent)] opacity-60" />
           </footer>
         </div>
       </main>
-      <Suspense>
-        <AgentForOwner />
-      </Suspense>
+      <div className="contents print:hidden">
+        <Suspense>
+          <AgentForOwner />
+        </Suspense>
+      </div>
     </div>
   );
 }

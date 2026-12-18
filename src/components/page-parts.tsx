@@ -2,6 +2,7 @@
 
 import { SheetLevels } from "./access-control";
 import { AccessPicker } from "./access-picker";
+import { BatchStatCards, MetalByStep } from "./batch-stats";
 import { BatchPicker } from "./batch-picker";
 import { FormDialog } from "./client";
 import { ColumnChart } from "./column-chart";
@@ -13,7 +14,7 @@ import { SheetGrid } from "./sheet-grid";
 import { SheetWatch } from "./sheet-watch";
 import { SkuTable } from "./tables";
 
-const PARTS = [SheetLevels, AccessPicker, BatchPicker, FormDialog, ColumnChart, LineChart, PhotoGrid, CredentialDialog, SampleTable, SheetGrid, SheetWatch, SkuTable];
+const PARTS = [SheetLevels, AccessPicker, BatchStatCards, MetalByStep, BatchPicker, FormDialog, ColumnChart, LineChart, PhotoGrid, CredentialDialog, SampleTable, SheetGrid, SheetWatch, SkuTable];
 
 /**
  * Shows nothing. It makes the tables, charts and forms of every page download with the

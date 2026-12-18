@@ -4,11 +4,12 @@ import { todayIso } from "@/lib/format";
 import { departmentOf, DONE_STEPS, norm, rowTiming, STEP_COL, STEP_DATE_COL, type RowTiming } from "@/lib/tracking";
 import { departmentsOf, isMetalKey, isProductKey, readTables, settingsFor, type TabTable } from "@/lib/sheet-data";
 import { keyLabel, ownerOnlyKeys } from "@/lib/sheet-grid";
+import { colSeen, rowAllowed } from "@/lib/staff-access";
 import { requirePage } from "@/lib/viewer";
 import { Card, Empty, PageHeader, StatusPill } from "@/components/ui";
 import { LiveSheets } from "@/components/live-sheets";
 import { BrandCollectionPicker } from "@/components/brand-collection-picker";
-import type { DB, Source } from "@/lib/types";
+import type { DB, SheetAccess, Source } from "@/lib/types";
 
 /**
  * Find: one SKU, brand or collection across every linked sheet and tab, with
@@ -35,11 +36,18 @@ const hasData = (r: string[]) => r.slice(1).filter((c) => c.trim() && c !== "0" 
 type Hit = { rowNum: number; cells: string[]; timing: RowTiming | null; step: string; link: string };
 type TabHits = { source: Source; t: TabTable; cols: number[]; hits: Hit[]; total: number };
 
-/** A tab as staff may see it: owner-only columns emptied and unnamed, so they are neither searched nor shown. */
-function withoutOwnerOnly(db: DB, source: Source, t: TabTable): TabTable {
+/**
+ * A tab as staff may see it: owner-only columns (and columns they weren't given) emptied and
+ * unnamed, and rows they weren't given emptied, so they are neither searched nor shown.
+ */
+function asStaffSees(db: DB, source: Source, t: TabTable, access: SheetAccess | undefined): TabTable {
   const hidden = ownerOnlyKeys(t.keys, settingsFor(db, source.id).ownerOnly);
-  const out = t.keys.map((k) => hidden.has(k));
-  return { ...t, keys: t.keys.map((k, c) => (out[c] ? "" : k)), rows: t.rows.map((r) => r.map((cell, c) => (out[c] ? "" : cell))) };
+  const out = t.keys.map((k) => hidden.has(k) || !colSeen(access, k));
+  return {
+    ...t,
+    keys: t.keys.map((k, c) => (out[c] ? "" : k)),
+    rows: t.rows.map((r, i) => (i > t.headerIdx && !rowAllowed(access, t.keys, r, i + 1) ? [] : r.map((cell, c) => (out[c] ? "" : cell)))),
+  };
 }
 
 export default async function FindPage({ searchParams }: PageProps<"/find">) {
@@ -52,7 +60,7 @@ export default async function FindPage({ searchParams }: PageProps<"/find">) {
   const deps = departmentsOf(db);
   const today = todayIso();
   const sources = v.role === "owner" ? db.sources : db.sources.filter((s) => v.me.sheets?.[s.id]);
-  const sheets = await Promise.all(sources.map(async (source) => ({ source, tables: (await readTables(db, source).catch(() => [] as TabTable[])).map((t) => (v.role === "owner" ? t : withoutOwnerOnly(db, source, t))) })));
+  const sheets = await Promise.all(sources.map(async (source) => ({ source, tables: (await readTables(db, source).catch(() => [] as TabTable[])).map((t) => (v.role === "owner" ? t : asStaffSees(db, source, t, v.me.sheets?.[source.id]))) })));
 
   // The brand and collection picked in the dropdowns (a collection keeps its brand).
   const pickedBrand = by === "brand" ? q : typeof sp.brand === "string" ? sp.brand.trim().slice(0, 100) : "";

@@ -1,4 +1,4 @@
-import { STAFF_AREAS, type DB, type SheetAccess, type StaffArea, type StaffMember } from "./types";
+import { STAFF_AREAS, type DB, type RowLimit, type SheetAccess, type StaffArea, type StaffMember } from "./types";
 
 /**
  * What each staff member may do. The owner chooses it on Staff access. Each area
@@ -35,16 +35,100 @@ export function sheetsFrom(fd: FormData, sheetIds: string[]): Record<string, She
   return out;
 }
 
-/** A sheet access as sent by the browser, checked; null for anything else (no access). */
-export function cleanSheetAccess(raw: unknown): SheetAccess | null {
-  const a = raw as { mode?: unknown; cols?: unknown } | null | undefined;
-  if (!a || (a.mode !== "all" && a.mode !== "some")) return null;
-  const cols = Array.isArray(a.cols) ? [...new Set(a.cols.filter((c): c is string => typeof c === "string").map((c) => c.slice(0, 120)))].slice(0, 300) : [];
-  return { mode: a.mode, cols: a.mode === "all" ? [] : cols };
+const names = (raw: unknown, max: number) =>
+  Array.isArray(raw) ? [...new Set(raw.filter((c): c is string => typeof c === "string").map((c) => c.replace(/\s+/g, " ").trim().slice(0, 120)).filter(Boolean))].slice(0, max) : [];
+
+/** A row limit as sent by the browser, checked; undefined for none or anything else. */
+export function cleanRowLimit(raw: unknown): RowLimit | undefined {
+  const r = raw as { by?: unknown; col?: unknown; values?: unknown; ranges?: unknown } | null | undefined;
+  if (!r) return undefined;
+  if (r.by === "value") {
+    const col = typeof r.col === "string" ? r.col.replace(/\s+/g, " ").trim().toUpperCase().slice(0, 120) : "";
+    const values = names(r.values, 200);
+    return col && values.length ? { by: "value", col, values } : undefined;
+  }
+  if (r.by === "numbers" && Array.isArray(r.ranges)) {
+    const ranges = r.ranges
+      .map((x: { from?: unknown; to?: unknown }) => ({ from: Number(x?.from), to: Number(x?.to) }))
+      .filter((x) => Number.isInteger(x.from) && Number.isInteger(x.to) && x.from >= 1 && x.to >= x.from && x.to <= 5_000_000)
+      .slice(0, 50);
+    return ranges.length ? { by: "numbers", ranges } : undefined;
+  }
+  return undefined;
 }
 
-/** One sheet's access in a word or two: "whole table", "2 columns" or "see only". */
-export const sheetAccessLabel = (a: SheetAccess) => (a.mode === "all" ? "whole table" : !a.cols.length ? "see only" : a.cols.length === 1 ? "1 column" : `${a.cols.length} columns`);
+/** A sheet access as sent by the browser, checked; null for anything else (no access). */
+export function cleanSheetAccess(raw: unknown): SheetAccess | null {
+  const a = raw as { mode?: unknown; cols?: unknown; rows?: unknown; see?: unknown } | null | undefined;
+  if (!a || (a.mode !== "all" && a.mode !== "some")) return null;
+  const cols = names(a.cols, 300);
+  const out: SheetAccess = { mode: a.mode, cols: a.mode === "all" ? [] : cols };
+  const rows = cleanRowLimit(a.rows);
+  if (rows) out.rows = rows;
+  const see = names(a.see, 300);
+  if (see.length) out.see = see;
+  return out;
+}
+
+const normValue = (s: string | undefined) => (s ?? "").replace(/\s+/g, " ").trim().toUpperCase();
+
+/**
+ * May this person see (and, with edit access, change) this row? keys: the tab's column
+ * names; cells: the row as the sheet has it; rowNum: its number in the sheet (1 = first row).
+ * Without a row limit every row is theirs. A tab without the limit's column shows them no rows.
+ */
+export function rowAllowed(a: SheetAccess | undefined, keys: string[], cells: string[], rowNum: number) {
+  const lim = a?.rows;
+  if (!lim) return true;
+  if (lim.by === "numbers") return lim.ranges.some((r) => rowNum >= r.from && rowNum <= r.to);
+  const c = keys.indexOf(lim.col);
+  if (c < 0) return false;
+  const v = normValue(cells[c]);
+  return !!v && lim.values.some((x) => normValue(x) === v);
+}
+
+/** Is this column shown to them? Every column (besides the owner-only ones) unless they were given a list. */
+export const colSeen = (a: SheetAccess | undefined, key: string) => !a?.see?.length || a.see.includes(key);
+
+/** Limited to some rows or some columns: such staff can't type formulas, which could read the rest. */
+export const accessLimited = (a: SheetAccess | undefined) => !!a?.rows || !!a?.see?.length;
+
+/** "rows where BRAND is SH or AMA", "rows 10–200 and 305". */
+export function rowLimitLabel(lim: RowLimit) {
+  if (lim.by === "value") return `rows where ${lim.col.toLowerCase()} is ${lim.values.join(" or ")}`;
+  const r = lim.ranges.map((x) => (x.from === x.to ? `${x.from}` : `${x.from}–${x.to}`));
+  return `row${r.length === 1 && lim.ranges[0].from === lim.ranges[0].to ? "" : "s"} ${r.length > 1 ? `${r.slice(0, -1).join(", ")} and ${r[r.length - 1]}` : r[0]}`;
+}
+
+/** Row numbers typed by the owner, "10-200, 305", as ranges; null if something can't be read. */
+export function parseRowRanges(text: string): { from: number; to: number }[] | null {
+  const parts = text
+    .replace(/\s*(?:-|–|—|\bto\b)\s*/gi, "-")
+    .split(/[,;\s]+/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (!parts.length) return null;
+  const out: { from: number; to: number }[] = [];
+  for (const p of parts) {
+    const m = /^(\d+)(?:-(\d+))?$/.exec(p);
+    if (!m) return null;
+    const from = Number(m[1]);
+    const to = m[2] ? Number(m[2]) : from;
+    if (from < 1 || to < from || to > 5_000_000) return null;
+    out.push({ from, to });
+  }
+  return out.slice(0, 50);
+}
+
+/** One sheet's access in a few words: "whole table", "2 columns" or "see only", with any row or column limit. */
+export const sheetAccessLabel = (a: SheetAccess) =>
+  [
+    a.mode === "all" ? "whole table" : !a.cols.length ? "see only" : a.cols.length === 1 ? "1 column" : `${a.cols.length} columns`,
+    a.rows ? `only ${rowLimitLabel(a.rows)}` : "",
+    a.see?.length ? `sees ${a.see.length} column${a.see.length === 1 ? "" : "s"}` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
 /** "Sampling sheet (whole table)", "Silver order sheet (2 columns)". */
 export function sheetLabels(access: Record<string, SheetAccess> | undefined, names: Record<string, string>) {

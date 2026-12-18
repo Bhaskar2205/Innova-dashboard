@@ -4,6 +4,7 @@ import { fetchTabRows, tabRowsNow } from "./sheets/fetch";
 import { todayIso } from "./format";
 import { cleanCell, columnKeys, detectHeaderRow, keyLabel, ownerOnlyKeys } from "./sheet-grid";
 import { allSteps, ASSIGNED_COL, DEFAULT_DEPARTMENTS, ISSUED_COL, norm, rowTiming, STEP_COL, STEP_DATE_COL, type RowTiming } from "./tracking";
+import { colSeen, rowAllowed, rowLimitLabel } from "./staff-access";
 import { parseJobWork } from "./sheets/jobwork";
 import type { Viewer } from "./viewer";
 import type { ColumnRule, DB, SheetTab, Source } from "./types";
@@ -36,6 +37,14 @@ export type GridData = {
   editable: number[];
   /** May add and delete rows and choose the header row: the owner, and staff with Whole table access. */
   rowTools: boolean;
+  /** May add new rows (the "Add rows" button): anyone who can change cells, unless their rows are given by number. */
+  addRows: boolean;
+  /** May add new columns: the owner, and Whole table staff who see every column. */
+  addCols: boolean;
+  /** The sheet's last row with anything in it (1 = first row): typing rows for new entries start after it. */
+  lastRow: number;
+  /** For staff given only some rows: which rows, in words, and whether new rows can be typed below the sheet. */
+  rowLimit?: { label: string; byNumber: boolean };
   /** Columns hidden from staff, by name (sent to the owner only). */
   ownerOnly: string[];
   /** Read from Google just now, and edits are saved to Google. */
@@ -157,27 +166,37 @@ export async function loadGrid(db: DB, source: Source, tab: SheetTab, v: Viewer)
   const keys = columnKeys(rows[headerIdx] ?? [], width);
   const ownerOnly = ownerOnlyKeys(keys, settings.ownerOnly);
 
-  const cols = Array.from({ length: width }, (_, c) => c).filter((c) => owner || !ownerOnly.has(keys[c]));
+  // Staff see the columns not hidden from staff (only the ones they were given, if any), and
+  // the header row and their rows below it (every row, unless they were given some).
+  const access = v.role === "staff" ? v.me.sheets?.[source.id] : undefined;
+  const cols = Array.from({ length: width }, (_, c) => c).filter((c) => owner || (!ownerOnly.has(keys[c]) && colSeen(access, keys[c])));
+  const shownCol = new Set(cols);
   const first = owner ? 0 : headerIdx;
+  const keep: number[] = [];
+  for (let i = first; i < rows.length; i++) if (owner || i <= headerIdx || rowAllowed(access, keys, rows[i], i + 1)) keep.push(i);
+  const kept = new Set(keep);
   const formulas: Record<string, string> = {};
   formulasRaw.forEach((r, ri) => {
-    if (ri < first) return;
+    if (!kept.has(ri)) return;
     r.forEach((f, c) => {
-      if (f.startsWith("=") && (owner || !ownerOnly.has(keys[c]))) formulas[`${ri + 1}:${c}`] = f;
+      if (f.startsWith("=") && shownCol.has(c)) formulas[`${ri + 1}:${c}`] = f;
     });
   });
-  const shownRows = rows.slice(first).map((r) => (owner ? r : r.map((cell, c) => (ownerOnly.has(keys[c]) ? "" : cell))));
+  const shownRows = keep.map((i) => (owner ? rows[i] : rows[i].map((cell, c) => (shownCol.has(c) ? cell : ""))));
 
   let editable: number[] = [];
   let rowTools = false;
+  let addRows = false;
+  let addCols = false;
   if (live) {
     if (owner) {
       editable = Array.from({ length: width }, (_, c) => c);
-      rowTools = true;
-    } else if (v.role === "staff") {
-      const access = v.me.sheets?.[source.id];
-      if (access) editable = cols.filter((c) => access.mode === "all" || access.cols.includes(keys[c]));
-      rowTools = access?.mode === "all";
+      rowTools = addRows = addCols = true;
+    } else if (access) {
+      editable = cols.filter((c) => access.mode === "all" || access.cols.includes(keys[c]));
+      rowTools = access.mode === "all";
+      addRows = editable.length > 0 && access.rows?.by !== "numbers";
+      addCols = access.mode === "all" && !access.see?.length;
     }
   }
 
@@ -214,7 +233,7 @@ export async function loadGrid(db: DB, source: Source, tab: SheetTab, v: Viewer)
   if (stepC >= 0 && dateC >= 0) {
     const deps = departmentsOf(db);
     rows.forEach((r, i) => {
-      if (i <= headerIdx || !norm(r[stepC] ?? "")) return;
+      if (i <= headerIdx || !kept.has(i) || !norm(r[stepC] ?? "")) return;
       const t = rowTiming(deps, r[stepC] ?? "", r[dateC] ?? "", today);
       if (t && t.state !== "ok") timing[i + 1] = t;
     });
@@ -225,7 +244,7 @@ export async function loadGrid(db: DB, source: Source, tab: SheetTab, v: Viewer)
     grid: {
       tab,
       rows: shownRows,
-      rowNums: shownRows.map((_, i) => first + i + 1),
+      rowNums: keep.map((i) => i + 1),
       cols,
       keys,
       headerRow: headerIdx + 1,
@@ -233,6 +252,10 @@ export async function loadGrid(db: DB, source: Source, tab: SheetTab, v: Viewer)
       formulas,
       editable,
       rowTools,
+      addRows,
+      addCols,
+      lastRow: rows.length,
+      rowLimit: access?.rows ? { label: rowLimitLabel(access.rows), byNumber: access.rows.by === "numbers" } : undefined,
       ownerOnly: owner ? [...ownerOnly] : [],
       live,
       warning,
@@ -250,18 +273,37 @@ export async function loadGrid(db: DB, source: Source, tab: SheetTab, v: Viewer)
  * For Staff access: every linked sheet with the columns staff may be given (from all its
  * picked tabs), and the names of the owner-only ones, which staff never see.
  */
-export async function sheetChoices(db: DB): Promise<{ id: string; label: string; cols: { key: string; label: string }[]; hidden: string[] }[]> {
+/** A column with at most this many different values offers them as a list for "rows where … is". */
+const MAX_LISTED_VALUES = 80;
+
+export async function sheetChoices(
+  db: DB,
+): Promise<{ id: string; label: string; cols: { key: string; label: string }[]; hidden: string[]; values: Record<string, string[]> }[]> {
   return Promise.all(
     db.sources.map(async (source) => {
       const settings = settingsFor(db, source.id);
       const all: string[] = [];
+      // Each column's different values (as first written), for giving staff rows by a column's value.
+      const seen = new Map<string, Map<string, string>>();
       await Promise.all(
         source.tabs.map(async (tab) => {
           try {
             const rows = (await fetchTabRows(source.spreadsheetId, tab.gid)).map((r) => r.map(cleanCell));
             const chosen = settings.headerRows?.[tab.gid];
             const headerIdx = chosen ? chosen - 1 : detectHeaderRow(rows);
-            all.push(...columnKeys(rows[headerIdx] ?? [], Math.max(0, ...rows.map((r) => r.length))));
+            const keys = columnKeys(rows[headerIdx] ?? [], Math.max(0, ...rows.map((r) => r.length)));
+            all.push(...keys);
+            keys.forEach((k, c) => {
+              let m = seen.get(k);
+              if (!m) seen.set(k, (m = new Map()));
+              if (m.size > MAX_LISTED_VALUES) return;
+              for (const r of rows.slice(headerIdx + 1)) {
+                const v = r[c] ?? "";
+                if (!v || v.length > 60 || /^[-+]?[\d,.]+%?$/.test(v) || v.startsWith("#")) continue;
+                if (!m.has(norm(v))) m.set(norm(v), v);
+                if (m.size > MAX_LISTED_VALUES) break;
+              }
+            });
           } catch {
             // A tab that can't be read just adds no columns.
           }
@@ -269,9 +311,15 @@ export async function sheetChoices(db: DB): Promise<{ id: string; label: string;
       );
       const keys = [...new Set(all)];
       const hidden = ownerOnlyKeys(keys, settings.ownerOnly);
+      const values: Record<string, string[]> = {};
+      for (const k of keys) {
+        const m = seen.get(k);
+        if (!hidden.has(k) && m && m.size > 0 && m.size <= MAX_LISTED_VALUES) values[k] = [...m.values()].sort((a, b) => a.localeCompare(b));
+      }
       return {
         id: source.id,
         label: source.label,
+        values,
         cols: keys.filter((k) => !hidden.has(k) && !k.startsWith("COLUMN ")).map((key) => ({ key, label: keyLabel(key) })),
         // "RATE (2)", "RATE (3)" … are one name to a reader.
         hidden: [...new Set(keys.filter((k) => hidden.has(k)).map((k) => keyLabel(k.replace(/ \(\d+\)$/, ""))))],

@@ -439,3 +439,21 @@ dialog.modal::backdrop {
   border-color: color-mix(in srgb, var(--gold-2) 38%, var(--border));
 }
 
+
+/* printing: the page alone on white paper, with the time it was printed (components/print-stamp) */
+.print-stamp-line {
+  display: none;
+}
+@media print {
+  body {
+    background: #fff !important;
+  }
+  .print-stamp-line:not(:empty) {
+    display: block;
+    margin-top: 6mm;
+    font-size: 7.5pt;
+    color: #555;
+    text-align: right;
+    break-inside: avoid;
+  }
+}
