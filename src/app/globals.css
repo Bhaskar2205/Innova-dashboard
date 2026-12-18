@@ -538,6 +538,13 @@ dialog.modal::backdrop {
   gap: 0.8mm 5mm;
   align-content: start;
 }
+/* Longer names here (Components wt (stone + enamel)): a wider label column, wrapping onto two lines if needed. */
+.jc-fields .jc-row {
+  grid-template-columns: 27mm minmax(0, 1fr);
+}
+.jc-fields .jc-label {
+  line-height: 1.15;
+}
 .jc-weights,
 .jc-totals {
   display: grid;

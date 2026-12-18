@@ -41,7 +41,7 @@ For everyday use on the office computer, `npm run build && npm start` is faster.
 | Brass batches | Live: Google Sheets | The same, counting only rows marked BRASS |
 | Job workers | Live: Google Sheets | Totals, one tab per job worker, payment due incl. old balance, every line with photos, "Add call" |
 | Product photos | Live: Google Sheets | Photo gallery of every SKU; click a photo for its SKU code and weights (read live from the batch sheets); **Sync photos from sheets** to refresh |
-| Job cards | Live: Google Sheets + your data | Pick a batch and an SKU: a card for one A4 landscape page with the SKU's photo, design details, weights, every part line with its own photo and an empty *Step now* column to fill in by hand, and stone details. The owner types the design name, weights, rates and stones and saves; staff given Job cards see and print it without rates, amounts or values |
+| Job cards | Live: Google Sheets + your data | Pick a batch, an order date and an SKU: a card for one A4 landscape page with only that date's lines. Above the parts: the SKU's photo, SKU number, order date, brand, collection, dye no, total silver, metal finding and components (stone + enamel) weights, order qty, delivery and issue dates. Each part: photo, qty, order, wax qty, casting weight, casting qty, date and an empty column to write the step it is at. Then stone details. The owner types what the sheets don't hold and saves; staff given Job cards see and print it without rates, amounts or values |
 | Orders | Your data | Add, edit, delete, move to the next stage, filter, export |
 | Production | Your data | 10 stages with capacity and load; log weekly output |
 | Stones | Your data | Stock vs what open orders still need; stock in/out log |
@@ -60,11 +60,17 @@ clear the samples.
 
 ## Job cards
 
-A job card is one SKU of one batch tab. Its parts are the SKU's rows in that tab, in sheet
-order (rows naming it in BRAND SKU or INNOV CREATON SKU, plus part rows that leave BRAND SKU
-empty but repeat its INNOV CREATON SKU). Each part's photo is the picture in that row's IMAGE
-column, kept by the photo fetch (a part without its own picture shows an empty box). What the
-owner types is kept by SKU, so the same card opens from any batch. Worked out on the card:
+A job card is one SKU of one batch tab, for one order date. Its parts are the SKU's rows in
+that tab, in sheet order (rows naming it in BRAND SKU or INNOV CREATON SKU, plus part rows that
+leave BRAND SKU empty but repeat its INNOV CREATON SKU), ordered on the chosen date; *All dates*
+puts every line on one card. The order date is the tab's ORDER DATE column, or the DATE column
+before ORDER (the DATE after the wax step is the casting date). The sheet writes it on an SKU's
+first row; its part rows below take that date. A row with no order date takes the date in the
+batch tab's name (SH 30 NOV → 30 Nov). Delivery and issue dates come from a DELIVERY or ISSUE
+DATE column when the tab has one, else the owner types them on the card. Each part's photo is
+the picture in that row's IMAGE column, kept by the photo fetch (a part without its own picture
+shows an empty box). What the owner types is kept by SKU and order date; a date's card starts
+from the SKU's card until it is saved. Worked out on the card:
 net wt = gross − beads − less; metal amt = net wt × (1 + wastage %) × metal rate; labour amt =
 net wt × lab / gm; est value = metal + labour + stone values (wt × rate). Lines whose item names
 DIA, CZ or MOISS count as diamonds.
@@ -86,6 +92,14 @@ margin of every page; other browsers print it once, after the last line.
 - Product photos are downloaded from the sheets and kept with the data (in `data/photos/`
   on the office computer, or in the database online). Online they refresh every night, and
   during the day whenever a page with photos is opened and a sheet's photos are over 4 hours old.
+- Google lets the dashboard's Google account read sheets 60 times a minute, for everyone
+  together; past that, sheet pages used to turn read-only. Reads are now counted and kept
+  under it: sheet pages share one reading of a tab for 30 seconds, a cell save reads only the
+  header and its row (once) and puts Google's answer into that shared copy, and background
+  checks of kept copies stop at 25 reads a minute so pages being opened always have room
+  (beyond that, copies are read through the CSV download, which isn't counted). If Google is
+  still busy, a sheet page stays editable from a copy up to 10 minutes old: each save checks
+  the cell in Google first, so nothing changed meanwhile is overwritten.
 - Google Sheets are read live. Pages open at once from the last copy of each sheet, kept
   with your data (in the online database, or in `data/sheets/` on the office computer). If
   that copy is more than 2 minutes old, the open page checks Google in the background and
@@ -121,10 +135,12 @@ margin of every page; other browsers print it once, after the last line.
   the SKU's lines, plus its casting and shipped weights. Columns left empty in the sheet aren't shown.
 - Payment due is the sheet's own TOTAL row, so it includes each job worker's old balance.
 - "Still with job workers" is the net of the sheet's *Pending To Receive* column.
-- Photos come from Google's Excel export, which keeps pictures pasted into cells. Each
-  photo is matched to its row's SKU (batch tabs) or Sr number (job-work tab). The
-  sampling sheet is too big for that (over 500 MB), so its photos come from each tab's
-  web view instead.
+- Photos placed over cells come from Google's Excel export, which keeps them anchored to
+  their cell. Pictures put *in* a cell (Insert → Image → Image in cell) are not in that export,
+  so for a tab whose export has none, they come from the tab's web view, one link per row.
+  Each photo is matched to its row's SKU (batch tabs) or Sr number (job-work tab). The
+  sampling sheet is too big for the export (over 500 MB), so its photos always come from each
+  tab's web view.
 - Sampling: a sample is *delivered* when DELIVERY says DELIVERED; *cancelled*, *ignored* or
   *hidden* for CANCEL, IGNORE or HIDE; otherwise it is *ready to ship* when every step
   column (CAD … ENAMEL) says READY or NA, and *in progress* until then. A name in a step

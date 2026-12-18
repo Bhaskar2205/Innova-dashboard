@@ -1,6 +1,7 @@
 import "server-only";
-import { a1Tab, canWriteSheets, readRange, readRanges } from "./google";
+import { a1Tab, canWriteSheets, readRanges } from "./google";
 import { fetchTabRows, tabRowsNow } from "./sheets/fetch";
+import { readLiveTab } from "./sheets/live-tab";
 import { todayIso } from "./format";
 import { cleanCell, columnKeys, detectHeaderRow, keyLabel, ownerOnlyKeys } from "./sheet-grid";
 import { allSteps, ASSIGNED_COL, DEFAULT_DEPARTMENTS, ISSUED_COL, norm, rowTiming, STEP_COL, STEP_DATE_COL, type RowTiming } from "./tracking";
@@ -146,9 +147,12 @@ export async function loadGrid(db: DB, source: Source, tab: SheetTab, v: Viewer)
   let warning: string | undefined;
   try {
     if (canWriteSheets()) {
-      const range = a1Tab(tab.name);
-      [values, formulasRaw] = await Promise.all([readRange(source.spreadsheetId, range), readRange(source.spreadsheetId, range, "FORMULA")]);
-      live = true;
+      // Shared by everyone with this tab open, and kept up to date by each save (sheets/live-tab).
+      const got = await readLiveTab(source.spreadsheetId, tab);
+      values = got.data.values;
+      formulasRaw = got.data.formulas;
+      live = got.editable;
+      warning = got.warning;
     } else values = await fetchTabRows(source.spreadsheetId, tab.gid);
   } catch (e) {
     warning = e instanceof Error ? e.message : String(e);

@@ -6,7 +6,7 @@ import { cache } from "react";
 import { after } from "next/server";
 import { strFromU8, unzipSync } from "fflate";
 import { KEY_PREFIX, dataDir, getDb, redis, redisPipeline, storageMode } from "./db";
-import { googleHeaders } from "./google";
+import { googleHeaders, inBackground } from "./google";
 import { tabRowsNow } from "./sheets/fetch";
 import { PHOTO_SIZES, type PhotoSize } from "./photo-url";
 import type { DB, Source } from "./types";
@@ -19,6 +19,10 @@ import type { DB, Source } from "./types";
  * as .xlsx, takes the picture in each row's IMAGE column and files it under that
  * row's SKU (batch tabs) or Sr number (job-work tab). Pictures are shrunk to web
  * size (WebP, at most 1000 px) and stored once, named by a hash of the original.
+ *
+ * Pictures put *in* a cell (Insert → Image → Image in cell) are not in the Excel export
+ * at all. For a tab whose export has no pictures, the tab's web view is read instead, as for
+ * the sampling sheet below: it lists each in-cell picture as a link on its row.
  *
  * The sampling sheet is read differently: its Excel export is over 500 MB, but
  * Google's per-tab web view (htmlview/sheet) lists each in-cell picture as a link
@@ -70,6 +74,8 @@ export type PhotoIndex = {
 /** What one spreadsheet gave. Kept per sheet so sheets can be fetched one at a time. */
 type SheetPhotos = {
   label: string;
+  /** Which way of reading pictures fetched these (PHOTO_SYNC_VERSION). An older one is fetched again. */
+  v?: number;
   updatedAt?: string;
   triedAt: string;
   error?: string;
@@ -86,6 +92,9 @@ type SheetPhotos = {
 type PhotoStore = { sheets: Record<string, SheetPhotos> };
 /** The single index written before photos were kept per sheet. */
 const LEGACY = "earlier-sync";
+
+/** 2: pictures in cells are read too. Sheets last fetched by an earlier version are fetched again. */
+const PHOTO_SYNC_VERSION = 2;
 
 export const skuKey = (s: string) => s.replace(/\s+/g, " ").trim().toUpperCase();
 const norm = (s: string | undefined) => (s ?? "").replace(/\s+/g, " ").trim().toUpperCase();
@@ -225,7 +234,7 @@ function dueSheets(groups: SheetGroup[], store: PhotoStore, now: number, askedAt
   return groups
     .filter((g) => {
       const p = store.sheets[g.id];
-      if (!p) return true;
+      if (!p || (!p.error && (p.v ?? 1) < PHOTO_SYNC_VERSION)) return true;
       const tried = time(p.triedAt);
       return tried < askedAt || now - tried > (p.error || p.partial ? RETRY_MS : REFRESH_MS);
     })
@@ -462,11 +471,19 @@ async function syncSheet(group: SheetGroup, known: Set<string>, deadline: number
   const skus: Record<string, SkuPhoto> = {};
   const jobwork: Record<string, JobPhoto> = {};
   const parts: Record<string, PartPhotos> = {};
-  const buf = await downloadXlsx(group.id, deadline);
-
-  const xml = unzipSync(buf, { filter: (f) => f.name.endsWith(".xml") || f.name.endsWith(".rels") });
-  const anchorsBySheet = readAnchors(xml);
+  // Pictures over cells come in the Excel download; if it fails, the web view can still give the in-cell ones.
+  let buf: Uint8Array | null = null;
+  let xlsxError: unknown = null;
+  try {
+    buf = await downloadXlsx(group.id, deadline);
+  } catch (e) {
+    xlsxError = e;
+  }
+  const anchorsBySheet = buf ? readAnchors(unzipSync(buf, { filter: (f) => f.name.endsWith(".xml") || f.name.endsWith(".rels") })) : new Map<string, Anchor[]>();
   let matched = 0;
+  let webViews = 0;
+  /** Pictures (or whole tabs) left for the next run, which then comes within the hour. */
+  let left = 0;
 
   // media path -> where it goes
   type Want = { kind: "sku"; key: string } | { kind: "job"; key: string; design: string; collection: string } | { kind: "part"; key: string; n: number };
@@ -475,8 +492,16 @@ async function syncSheet(group: SheetGroup, known: Set<string>, deadline: number
 
   for (const source of group.sources) {
     for (const tab of source.tabs) {
-      const anchors = anchorsBySheet.get(tab.name) ?? [...anchorsBySheet.entries()].find(([n]) => n.trim() === tab.name.trim())?.[1];
-      if (!anchors?.length) continue;
+      let anchors = anchorsBySheet.get(tab.name) ?? [...anchorsBySheet.entries()].find(([n]) => n.trim() === tab.name.trim())?.[1];
+      if (!anchors?.length) {
+        // No pictures over cells: the tab's pictures are in cells, listed in its web view (col -1: in the row, column not known).
+        let pics: Map<number, string> | null = null;
+        if (Date.now() < deadline - 60_000) pics = await tabPictures(group.id, tab.gid).catch(() => null);
+        else left++;
+        if (pics) webViews++;
+        anchors = pics ? [...pics].map(([row, src]) => ({ row, col: -1, media: src })) : [];
+      }
+      if (!anchors.length) continue;
       const rows = await tabRowsNow(group.id, tab.gid).catch(() => null);
       if (!rows) continue;
 
@@ -488,7 +513,7 @@ async function syncSheet(group: SheetGroup, known: Set<string>, deadline: number
         const cColl = H.indexOf("COLLECTION");
         const cDesign = H.indexOf("DYE NO");
         for (const a of anchors) {
-          if (a.row <= hi || (imageCol >= 0 && a.col !== imageCol)) continue;
+          if (a.row <= hi || (imageCol >= 0 && a.col >= 0 && a.col !== imageCol)) continue;
           const r = rows[a.row];
           const sr = (r?.[0] ?? "").trim();
           if (!sr) continue;
@@ -526,7 +551,7 @@ async function syncSheet(group: SheetGroup, known: Set<string>, deadline: number
         // SKUs whose part pictures already came from an earlier tab.
         const partsDone = new Set(Object.entries(parts).filter(([, v]) => v.tab !== tab.name.trim()).map(([k]) => k));
         for (const a of anchors) {
-          if (a.row <= hi || (imageCol >= 0 && a.col !== imageCol)) continue;
+          if (a.row <= hi || (imageCol >= 0 && a.col >= 0 && a.col !== imageCol)) continue;
           const r = rows[a.row];
           if (!r) continue;
           const sku = cell(r, c.sku) || cell(r, c.innov);
@@ -555,35 +580,67 @@ async function syncSheet(group: SheetGroup, known: Set<string>, deadline: number
     }
   }
 
+  // Nothing could be read at all: report the download's problem, as before.
+  if (xlsxError && !webViews && !wanted.size) throw xlsxError;
+
   const toSave: [string, Uint8Array][] = [];
-  if (wanted.size) {
+  const named = new Set<string>();
+  const assign = (items: Want[], url: string) => {
+    for (const it of items) {
+      if (it.kind === "sku") skus[it.key].url = url;
+      else if (it.kind === "part") parts[it.key].urls[it.n] = url;
+      else jobwork[it.key] = { url, design: it.design, collection: it.collection };
+    }
+  };
+  /** Shrink a picture to web size, keep it once (named by its content) and give it to its rows. */
+  const place = async (from: string, items: Want[], bytes: Uint8Array) => {
+    const hash = createHash("sha1").update(bytes).digest("hex").slice(0, 16);
+    let file = `${hash}.webp`;
+    if (!known.has(file) && !named.has(file)) {
+      // A picture used only as a part picture is kept smaller (job cards show it small).
+      const small = await webImage(bytes, items.every((it) => it.kind === "part") ? 600 : 1000, items.every((it) => it.kind === "part") ? 82 : 90);
+      if (small) {
+        toSave.push([file, small]);
+      } else {
+        const ext = isLink(from) ? "png" : (path.posix.extname(from).slice(1) || "png").toLowerCase();
+        file = `${hash}.${ext === "jpeg" ? "jpg" : ext}`;
+        if (!known.has(file) && !named.has(file)) toSave.push([file, bytes]);
+      }
+      named.add(file);
+    }
+    assign(items, `/photos/${file}`);
+  };
+  /** The picture these rows had after the last fetch, if it is still kept. */
+  const earlier = (items: Want[]) => {
+    const it = items[0];
+    const url = it.kind === "sku" ? prev?.skus[it.key]?.url : it.kind === "part" ? prev?.parts?.[it.key]?.urls[it.n] : prev?.jobwork[it.key]?.url;
+    return url && known.has(fileOf(url)) ? url : undefined;
+  };
+
+  // Pictures over cells, from the Excel download.
+  const inZip = [...wanted.keys()].filter((m) => !isLink(m));
+  if (buf && inZip.length) {
     const media = unzipSync(buf, { filter: (f) => wanted.has(f.name) });
-    const named = new Set<string>();
-    for (const [mediaPath, items] of wanted) {
+    for (const mediaPath of inZip) {
       const bytes = media[mediaPath];
-      if (!bytes) continue;
-      const hash = createHash("sha1").update(bytes).digest("hex").slice(0, 16);
-      let file = `${hash}.webp`;
-      if (!known.has(file) && !named.has(file)) {
-        // A picture used only as a part picture is kept smaller (job cards show it small).
-        const small = await webImage(bytes, items.every((it) => it.kind === "part") ? 600 : 1000, items.every((it) => it.kind === "part") ? 82 : 90);
-        if (small) {
-          toSave.push([file, small]);
-        } else {
-          const ext = (path.posix.extname(mediaPath).slice(1) || "png").toLowerCase();
-          file = `${hash}.${ext === "jpeg" ? "jpg" : ext}`;
-          if (!known.has(file) && !named.has(file)) toSave.push([file, bytes]);
-        }
-        named.add(file);
-      }
-      const url = `/photos/${file}`;
-      for (const it of items) {
-        if (it.kind === "sku") skus[it.key].url = url;
-        else if (it.kind === "part") parts[it.key].urls[it.n] = url;
-        else jobwork[it.key] = { url, design: it.design, collection: it.collection };
-      }
+      if (bytes) await place(mediaPath, wanted.get(mediaPath)!, bytes);
     }
   }
+  // Pictures in cells, one download each. Their links change over time, so a picture already
+  // kept is downloaded again only once a week (or with Fetch photos now).
+  await eachLimit(
+    [...wanted.keys()].filter(isLink),
+    8,
+    async (src) => {
+      const items = wanted.get(src)!;
+      const old = earlier(items);
+      if (old && !full) return assign(items, old);
+      const bytes = Date.now() < deadline - 25_000 ? await fetchBytes(src, 30_000).catch(() => null) : null;
+      if (bytes) await place(src, items, bytes);
+      else if (old) assign(items, old);
+      else left++;
+    },
+  );
   await savePhotos(toSave);
 
   // Drop placeholders that never got a picture.
@@ -594,8 +651,17 @@ async function syncSheet(group: SheetGroup, known: Set<string>, deadline: number
     if (!v.urls.some(Boolean)) delete parts[k];
   }
 
-  const note = !wanted.size && !matched ? "no pictures found in the IMAGE column of the picked tabs" : undefined;
-  return { skus, jobwork, samples: {}, parts, fullAt: undefined, partial: false, saved: toSave.length, note };
+  const note = left ? "some pictures were left for the next run, within the hour" : !wanted.size && !matched ? "no pictures found in the IMAGE column of the picked tabs" : undefined;
+  const fullAt = full && !left ? new Date().toISOString() : prev?.fullAt;
+  return { skus, jobwork, samples: {}, parts, fullAt, partial: left > 0, saved: toSave.length, note };
+}
+
+const isLink = (media: string) => /^https?:\/\//.test(media);
+
+/** A tab's in-cell pictures: sheet row (0-based) → picture link, from its web view. */
+async function tabPictures(spreadsheetId: string, gid: string): Promise<Map<number, string>> {
+  const url = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(spreadsheetId)}/htmlview/sheet?headers=true&gid=${encodeURIComponent(gid)}`;
+  return rowPictures(new TextDecoder().decode(await fetchBytes(url, 90_000, { html: true })));
 }
 
 /** Sheet row (0-based, as in the CSV) -> first picture link on that row, from the tab's web view. */
@@ -710,7 +776,12 @@ export type PhotoSyncReport = {
  * starting new sheets after `budgetMs` so the request ends before Vercel's 5-minute
  * limit; the rest wait for the next run. Only one run at a time.
  */
-export async function runPhotoSync(db: DB, opts: { all?: boolean; budgetMs?: number } = {}): Promise<PhotoSyncReport> {
+export function runPhotoSync(db: DB, opts: { all?: boolean; budgetMs?: number } = {}): Promise<PhotoSyncReport> {
+  // Its sheet readings can wait: pages being opened get Google's reads first.
+  return inBackground(() => runPhotoSyncNow(db, opts));
+}
+
+async function runPhotoSyncNow(db: DB, opts: { all?: boolean; budgetMs?: number }): Promise<PhotoSyncReport> {
   const started = Date.now();
   const online = photosOnline();
   const budget = opts.budgetMs ?? (online ? 120_000 : Infinity);
@@ -736,6 +807,7 @@ export async function runPhotoSync(db: DB, opts: { all?: boolean; budgetMs?: num
         const r = await syncSheet(g, referencedFiles(store), deadline, prev, full);
         store.sheets[g.id] = {
           label: g.label,
+          v: PHOTO_SYNC_VERSION,
           updatedAt: now(),
           triedAt: now(),
           note: r.note,

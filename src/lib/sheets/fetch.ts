@@ -2,7 +2,7 @@ import "server-only";
 import { createHash } from "crypto";
 import { cache } from "react";
 import { parseCsv } from "../csv";
-import { GoogleAccessError, googleAccount, listTabs, readTab } from "../google";
+import { GoogleAccessError, googleAccount, googleHeaders, inBackground, isBusy, listTabs, readTab } from "../google";
 import type { DB, SheetTab, Source, SourceKind } from "../types";
 import { dropCopies, fromCopy, missingCopies, readCopy, readNow, type Copy } from "./copies";
 
@@ -46,7 +46,9 @@ export const tabRowsNow = async (spreadsheetId: string, gid: string) => (await r
 /**
  * Uses the dashboard's own Google account when there is one (private sheets); otherwise,
  * or if that account can't open the sheet, the link sharing way ("Anyone with the link
- * can view").
+ * can view"). The CSV download also carries the account's sign-in, so when the Sheets API
+ * is busy (its 60 reads a minute used up) a private sheet is still read this way: downloads
+ * don't count against that limit.
  */
 async function tabFromGoogle(spreadsheetId: string, gid: string): Promise<string[][]> {
   let refused: string | null = null;
@@ -57,7 +59,7 @@ async function tabFromGoogle(spreadsheetId: string, gid: string): Promise<string
     refused = noteRefusal(e);
   }
   const url = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(spreadsheetId)}/export?format=csv&gid=${encodeURIComponent(gid)}`;
-  const res = await askGoogle(url);
+  const res = await askGoogle(url, { headers: await googleHeaders() });
   const type = res.headers.get("content-type") ?? "";
   if (!res.ok || type.includes("text/html")) {
     throw new SheetAccessError(
@@ -74,7 +76,7 @@ const SHARE_HINT = 'Make sure it is shared as "Anyone with the link can view", o
 /** Why the dashboard's Google account couldn't read a sheet. Logged, and shown if link sharing is off too. */
 function noteRefusal(e: unknown): string {
   const text = e instanceof Error ? e.message : String(e);
-  if (!(e instanceof GoogleAccessError) || e.reason !== "not-shared") console.error("Private sheet access:", text);
+  if (!(e instanceof GoogleAccessError) || (e.reason !== "not-shared" && e.reason !== "busy")) console.error("Private sheet access:", text);
   return text;
 }
 
@@ -103,7 +105,11 @@ async function privacyFromGoogle(spreadsheetId: string): Promise<SheetPrivacy> {
         : ("key" as const)
       : listTabs(spreadsheetId)
           .then(() => "ok" as const)
-          .catch((e) => (e instanceof GoogleAccessError ? e.reason : ("other" as const))),
+          .catch((e) => {
+            // Busy says nothing about access: keep the last answer (the check is tried again later).
+            if (isBusy(e)) throw e;
+            return e instanceof GoogleAccessError && e.reason !== "busy" ? e.reason : ("other" as const);
+          }),
   ]);
   return { open, account };
 }
@@ -114,16 +120,16 @@ type TabList = { title: string; tabs: SheetTab[] };
 export const discoverTabs = cache((spreadsheetId: string): Promise<TabList> => fromCopy(listName(spreadsheetId), spreadsheetId, () => tabsFromGoogle(spreadsheetId)));
 
 /** The same, asked from Google now (when a sheet is being linked). */
-export const tabListNow = async (spreadsheetId: string) => (await readNow(listName(spreadsheetId), () => tabsFromGoogle(spreadsheetId))).value;
+export const tabListNow = async (spreadsheetId: string) => (await readNow(listName(spreadsheetId), () => tabsFromGoogle(spreadsheetId, true))).value;
 
 /**
  * Asks the Sheets API when the dashboard has its own Google account; otherwise reads the
  * public editor page, then the lighter htmlview page.
  */
-async function tabsFromGoogle(spreadsheetId: string): Promise<TabList> {
+async function tabsFromGoogle(spreadsheetId: string, fresh = false): Promise<TabList> {
   let refused: string | null = null;
   try {
-    const list = await listTabs(spreadsheetId);
+    const list = await listTabs(spreadsheetId, { fresh });
     if (list?.tabs.length) return list;
   } catch (e) {
     refused = noteRefusal(e);
@@ -222,7 +228,12 @@ const JUST_NOW_MS = 30_000;
  * Check copies a page is showing with Google. `shown` is what the browser has: each
  * copy's public name and version. Says whether anything is different now.
  */
-export async function checkShown(db: DB, shown: [string, string][]): Promise<{ changed: boolean; problems: string[] }> {
+export function checkShown(db: DB, shown: [string, string][]): Promise<{ changed: boolean; problems: string[] }> {
+  // Can wait: pages being opened get Google's reads first.
+  return inBackground(() => checkShownNow(db, shown));
+}
+
+async function checkShownNow(db: DB, shown: [string, string][]): Promise<{ changed: boolean; problems: string[] }> {
   const all = new Map(once(db.sources.flatMap((s) => [...tabsKept(s), ...aboutKept(s)])).map((k) => [publicName(k.name), k]));
   const results = await fewAtATime(shown, 8, async ([pub, v]): Promise<{ changed: boolean; problem?: string }> => {
     const kept = all.get(pub);
@@ -233,6 +244,8 @@ export async function checkShown(db: DB, shown: [string, string][]): Promise<{ c
       const now: Copy<unknown> = await readNow(kept.name, kept.load);
       return { changed: now.v !== v };
     } catch (e) {
+      // Google busy: the copy stays, and is checked again on the next page. Not worth a message.
+      if (isBusy(e)) return { changed: !!have && have.v !== v };
       return { changed: !!have && have.v !== v, problem: `${kept.label}: ${e instanceof Error ? e.message : String(e)}` };
     }
   });
@@ -260,7 +273,7 @@ export async function warmSheets(db: DB) {
   try {
     const list = once(db.sources.flatMap((s) => [...tabsKept(s), ...aboutKept(s)]));
     const missing = new Set(await missingCopies(list.map((k) => k.name)));
-    await fewAtATime(list.filter((k) => missing.has(k.name)), 5, (k) => readNow(k.name, k.load).catch(() => undefined));
+    await inBackground(() => fewAtATime(list.filter((k) => missing.has(k.name)), 5, (k) => readNow(k.name, k.load).catch(() => undefined)));
   } finally {
     warming = false;
   }
