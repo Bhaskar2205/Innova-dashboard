@@ -508,7 +508,22 @@ function Grid(p: GridProps) {
       const top = headH + i * bodyH;
       if (top < el.scrollTop + headH) el.scrollTop = top - headH;
       else if (top + bodyH > el.scrollTop + el.clientHeight) el.scrollTop = top + bodyH - el.clientHeight;
+      // Sideways too: with many columns the chosen cell used to slide out of view on the right,
+      // so Left and Right looked as if they did nothing. The row-number column stays on the left.
+      const left = NUM_W + c * COL_W;
+      if (left < el.scrollLeft + NUM_W) el.scrollLeft = left - NUM_W;
+      else if (left + COL_W > el.scrollLeft + el.clientWidth) el.scrollLeft = left + COL_W - el.clientWidth;
     }
+  }
+
+  /** The top-left cell in view: where the arrow keys start when no cell is chosen yet. */
+  function firstInView() {
+    const el = scroller.current;
+    if (!el || !body.length || !p.cols.length) return null;
+    return {
+      i: Math.min(body.length - 1, Math.max(0, Math.ceil(el.scrollTop / bodyH))),
+      c: Math.min(p.cols.length - 1, Math.max(0, Math.ceil(el.scrollLeft / COL_W))),
+    };
   }
 
   /** What the editor starts with: the formula, the date as YYYY-MM-DD for the calendar, or the value. */
@@ -531,7 +546,17 @@ function Grid(p: GridProps) {
   }
 
   function onKey(e: KeyboardEvent<HTMLDivElement>) {
-    if (draft !== null || !sel) return;
+    if (draft !== null) return;
+    if (!sel) {
+      // Arrived with Tab, or the keys pressed before clicking a cell: start at the top-left cell in view.
+      if (!["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "Enter"].includes(e.key)) return;
+      const start = firstInView();
+      if (start) {
+        setSel(start);
+        e.preventDefault();
+      }
+      return;
+    }
     if (e.key === "ArrowDown") move(1, 0);
     else if (e.key === "ArrowUp") move(-1, 0);
     else if (e.key === "ArrowRight" || e.key === "Tab") move(0, e.shiftKey && e.key === "Tab" ? -1 : 1);
@@ -1124,7 +1149,11 @@ function Grid(p: GridProps) {
                         key={c}
                         className={`${td} relative ${formula ? "italic text-ink-2" : ""} ${pending ? "text-accent" : ""} ${problem && !emptyRequired ? "text-critical-ink underline decoration-dotted" : ""} ${selected ? "outline outline-2 -outline-offset-2 outline-[var(--gold-2)]" : ""}`}
                         style={{ background }}
-                        onClick={() => setSel({ i, c: ci })}
+                        onClick={() => {
+                          setSel({ i, c: ci });
+                          // The keys go to the sheet even if focus was elsewhere (a filter, a photo, a message).
+                          if (draft === null) scroller.current?.focus({ preventScroll: true });
+                        }}
                         onDoubleClick={() => {
                           setSel({ i, c: ci });
                           if (editableHere) setDraft(initialDraft(idx, c));
