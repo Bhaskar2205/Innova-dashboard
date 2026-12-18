@@ -5,7 +5,7 @@ import path from "path";
 import { promisify } from "util";
 import { gunzip, gzip } from "zlib";
 import { cache } from "react";
-import { KEY_PREFIX, dataDir, redis, storageMode } from "../db";
+import { KEY_PREFIX, dataDir, redis, redisPipeline, storageMode } from "../db";
 
 /**
  * The last copy of everything read from Google Sheets, so no page waits for Google.
@@ -135,9 +135,81 @@ export function toCheck(limitMs = FRESH_MS) {
   return { old, since: Math.min(now, ...old.map((c) => c.at)), first: shown.some(([, c]) => c.first) };
 }
 
-/** After the dashboard writes to a spreadsheet: its copies count as old, so the next page has them checked. */
-export async function markEdited(spreadsheetId: string) {
-  await putText(editedKey(spreadsheetId), String(Date.now())).catch((e) => console.error("Sheet copy:", e instanceof Error ? e.message : e));
+/**
+ * After the dashboard writes to a spreadsheet: its copies count as old, so the next page has them checked.
+ * `cellsOnly`: only cell values changed, and the sheet page's own copy was brought up to date
+ * (addPatches), so it is kept. Anything else (rows or columns added or removed, a new header
+ * row) also makes that copy old: rows may have moved.
+ */
+export async function markEdited(spreadsheetId: string, { cellsOnly = false } = {}) {
+  const now = String(Date.now());
+  await Promise.all([putText(editedKey(spreadsheetId), now), ...(cellsOnly ? [] : [putText(layoutKey(spreadsheetId), now)])]).catch((e) =>
+    console.error("Sheet copy:", e instanceof Error ? e.message : e),
+  );
+}
+
+/* ---------- The sheet page's own copy, with the cells changed since ---------- */
+
+const layoutKey = (spreadsheetId: string) => `${KEY_PREFIX}:sheet-layout:${spreadsheetId}`;
+const patchKey = (name: string) => `${KEY_PREFIX}:sheet-patch:${name}`;
+const PATCH_SECONDS = 10 * 60;
+
+/** A cell changed from the dashboard after the copy was read: how it shows now (v) and its formula (f, "" if none). */
+export type Patch = { v: string; f: string; at: number };
+const localPatches = new Map<string, Map<string, Patch>>();
+
+/**
+ * The kept copy of a sheet page's tab, with the cells changed from the dashboard since
+ * ("row:col" → patch; rows count from 1, columns from 0). `layoutChanged`: rows or columns
+ * were added or removed since it was read, so its row numbers can't be trusted.
+ */
+export async function readLiveCopy<T>(name: string, spreadsheetId: string): Promise<(Copy<T> & { layoutChanged: boolean; patches: Record<string, Patch> }) | null> {
+  try {
+    let text: string | null;
+    let layout: string | null;
+    const patches: Record<string, Patch> = {};
+    if (storageMode() === "database") {
+      const [texts, hash] = await redisPipeline([["MGET", copyKey(name), layoutKey(spreadsheetId)], ["HGETALL", patchKey(name)]]);
+      [text, layout] = texts as (string | null)[];
+      // Upstash answers HGETALL with [field, value, field, value, …].
+      const flat = Array.isArray(hash) ? (hash as string[]) : Object.entries((hash ?? {}) as Record<string, string>).flat();
+      for (let i = 0; i + 1 < flat.length; i += 2) {
+        try {
+          patches[flat[i]] = JSON.parse(flat[i + 1]) as Patch;
+        } catch {
+          // A damaged patch is skipped; the next reading from Google has the cell anyway.
+        }
+      }
+    } else {
+      [text, layout] = await getTexts([copyKey(name), layoutKey(spreadsheetId)]);
+      for (const [cell, p] of localPatches.get(name) ?? []) patches[cell] = p;
+    }
+    if (!text) return null;
+    const { at, v, z } = JSON.parse(text) as { at: number; v: string; z: string };
+    const value = JSON.parse((await unzip(Buffer.from(z, "base64"))).toString("utf8")) as T;
+    return { at, v, value, layoutChanged: Number(layout ?? 0) >= at, patches };
+  } catch (e) {
+    console.error("Sheet copy:", e instanceof Error ? e.message : e);
+    return null;
+  }
+}
+
+/** Cells just changed from the dashboard, as Google now shows them, for every page showing that tab. */
+export async function addPatches(name: string, cells: { row: number; col: number; v: string; f: string }[]) {
+  if (!cells.length) return;
+  const at = Date.now();
+  if (storageMode() === "database") {
+    await redisPipeline([
+      ["HSET", patchKey(name), ...cells.flatMap((c) => [`${c.row}:${c.col}`, JSON.stringify({ v: c.v, f: c.f, at } satisfies Patch)])],
+      ["EXPIRE", patchKey(name), String(PATCH_SECONDS)],
+    ]);
+    return;
+  }
+  const m = localPatches.get(name) ?? new Map<string, Patch>();
+  for (const c of cells) m.set(`${c.row}:${c.col}`, { v: c.v, f: c.f, at });
+  // Old ones are already in any newer reading.
+  for (const [k, p] of m) if (at - p.at > PATCH_SECONDS * 1000) m.delete(k);
+  localPatches.set(name, m);
 }
 
 /** Forget copies, for example when a sheet is unlinked. */

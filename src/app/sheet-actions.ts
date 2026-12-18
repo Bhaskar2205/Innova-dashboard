@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { logActivity } from "@/lib/accounts";
 import { getDb, updateDb } from "@/lib/db";
 import { todayIso } from "@/lib/format";
-import { a1Col, a1Tab, canWriteSheets, changeLayout, growTab, MAX_COLUMNS, pastGridEdge, readRange, writeCells, writeRanges } from "@/lib/google";
+import { a1Col, a1Tab, canWriteSheets, changeLayout, growTab, MAX_COLUMNS, pastGridEdge, readRange, readRanges, writeCells, writeRanges } from "@/lib/google";
 import { addHistory, getHistory } from "@/lib/history";
 import { columnRules, departmentsOf, readTables } from "@/lib/sheet-data";
 import { accessLimited, colSeen, rowAllowed } from "@/lib/staff-access";
@@ -12,6 +12,7 @@ import { ASSIGNED_COL, cellProblem, departmentOf, norm, parseDate, sheetDate, sp
 import type { ColumnRule, HistoryEvent, ListName } from "@/lib/types";
 import { cleanCell, columnKeys, detectHeaderRow, formulaProblem, ownerOnlyKeys, keyLabel } from "@/lib/sheet-grid";
 import { markEdited } from "@/lib/sheets/copies";
+import { keepSavedCells, keptFormula } from "@/lib/sheets/live-tab";
 import { viewer } from "@/lib/viewer";
 
 /**
@@ -112,6 +113,17 @@ async function headerNow(spreadsheetId: string, tabName: string, chosen: number 
   return { headerIdx, keys: columnKeys(head, Math.max(minWidth, head.length, ...top.map((r) => r.length))) };
 }
 
+/** The header row, column names and one row, read from the sheet now in a single request. */
+async function headerAndRowNow(spreadsheetId: string, tabName: string, chosen: number | undefined, row: number, minWidth = 0) {
+  const tab = a1Tab(tabName);
+  const ranges = [`${tab}!1:15`, `${tab}!${row}:${row}`, ...(chosen && chosen > 15 ? [`${tab}!${chosen}:${chosen}`] : [])];
+  const [topRaw, rowRaw, chosenRaw] = await readRanges(spreadsheetId, ranges);
+  const top = topRaw.map((r) => r.map(cleanCell));
+  const headerIdx = chosen ? chosen - 1 : detectHeaderRow(top);
+  const head = chosen && chosen > 15 ? (chosenRaw?.[0] ?? []).map(cleanCell) : (top[headerIdx] ?? []);
+  return { headerIdx, keys: columnKeys(head, Math.max(minWidth, head.length, ...top.map((r) => r.length))), cells: (rowRaw[0] ?? []).map(cleanCell) };
+}
+
 const fail = (e: unknown) => ({ error: e instanceof Error ? e.message : String(e) });
 
 /** After a change in Google: the kept copies of that spreadsheet count as old, and open pages are read again. */
@@ -151,14 +163,13 @@ async function saveCell(ctx: Ctx, sheetId: string, gid: string, row: number, col
   const text = String(value ?? "").slice(0, 5000);
   const cell = `${a1Tab(tab.name)}!${a1Col(col)}${row}`;
   try {
-    const [{ headerIdx, keys }, rowNow, formulas] = await Promise.all([
-      headerNow(source.spreadsheetId, tab.name, settings.headerRows?.[gid], col + 1),
-      readRange(source.spreadsheetId, `${a1Tab(tab.name)}!${row}:${row}`),
-      readRange(source.spreadsheetId, cell, "FORMULA"),
+    // The header and the row now, in one read (Google allows 60 a minute for everyone together).
+    // The cell's formula comes from the page's kept copy (sheets/live-tab), which every save keeps current.
+    const [{ headerIdx, keys, cells }, formula] = await Promise.all([
+      headerAndRowNow(source.spreadsheetId, tab.name, settings.headerRows?.[gid], row, col + 1),
+      keptFormula(source.spreadsheetId, gid, row, col),
     ]);
-    const cells = (rowNow[0] ?? []).map(cleanCell);
     const now = cells[col] ?? "";
-    const formula = formulas[0]?.[0] ?? "";
     const key = keys[col] ?? "";
     let input = text;
     const today = todayIso();
@@ -198,12 +209,13 @@ async function saveCell(ctx: Ctx, sheetId: string, gid: string, row: number, col
     if (now !== cleanCell(was)) {
       return { error: `Someone changed this cell to “${now || "empty"}” just now. Your change wasn't saved; open the page again to see it.` };
     }
-    if (input === (formula.startsWith("=") ? formula : now)) return { message: "No change." };
-    const writes = [{ range: cell, value: input }];
+    // Without a kept copy the formula isn't known: then the value is written even if it looks the same.
+    if (formula !== null && input === (formula.startsWith("=") ? formula : now)) return { message: "No change." };
+    const writes = [{ range: cell, col, value: input }];
     const at = new Date().toISOString();
     const events: HistoryEvent[] = [{ at, by: whoIs(v), tab: tab.name.trim(), row, col: key, from: now, to: input }];
     if (fill) {
-      writes.push({ range: `${a1Tab(tab.name)}!${a1Col(fill.col)}${row}`, value: `'${fill.value}` });
+      writes.push({ range: `${a1Tab(tab.name)}!${a1Col(fill.col)}${row}`, col: fill.col, value: `'${fill.value}` });
       events.push({ at, by: whoIs(v), tab: tab.name.trim(), row, col: keys[fill.col], from: "", to: fill.value });
     }
     // Moving to a step in another department starts its clock: STEP DATE becomes today.
@@ -215,17 +227,24 @@ async function saveCell(ctx: Ctx, sheetId: string, gid: string, row: number, col
       const after = departmentOf(deps, input);
       if (after && before?.id !== after.id) {
         const d = sheetDate(today);
-        writes.push({ range: `${a1Tab(tab.name)}!${a1Col(dateC)}${row}`, value: d });
+        writes.push({ range: `${a1Tab(tab.name)}!${a1Col(dateC)}${row}`, col: dateC, value: d });
         events.push({ at, by: whoIs(v), tab: tab.name.trim(), row, col: STEP_DATE_COL, from: cells[dateC] ?? "", to: d });
         extra = `, step date set to today (${after.name}: ${after.days} days)`;
       }
     }
-    await writeCells(source.spreadsheetId, writes);
+    const shown = await writeCells(source.spreadsheetId, writes.map((w) => ({ range: w.range, value: w.value })));
+    // Every page with this tab open shows the saved cells without reading the tab again.
+    await keepSavedCells(
+      source.spreadsheetId,
+      gid,
+      writes.map((w, i) => ({ row, col: w.col, v: shown[i] ?? "", f: w.value.startsWith("=") ? w.value : "" })),
+    );
     await addHistory(sheetId, rowSku(keys, cells), events).catch(() => undefined);
     if (v.role === "staff") {
       await updateDb((db) => logActivity(db, { by: v.me.name, role: "staff", text: `changed ${key.toLowerCase()} in row ${row} of ${source.label} · ${tab.name.trim()} to “${text.slice(0, 60)}”` }));
     }
-    await changed(source);
+    await markEdited(source.spreadsheetId, { cellsOnly: true });
+    revalidatePath("/", "layout");
     return { message: `Saved ${a1Col(col)}${row}${extra}.` };
   } catch (e) {
     if (pastGridEdge(e)) throw e;

@@ -106,7 +106,8 @@ export default async function SheetPage({ params, searchParams }: PageProps<"/sh
           />
         </>
       )}
-      <LiveSheets />
+      {/* When the tab itself is live, the other copies here only fill dropdown lists: checking them every 2 minutes cost reads for nothing. */}
+      <LiveSheets minutes={loaded.ok && loaded.grid.live ? 10 : undefined} />
     </>
   );
 }

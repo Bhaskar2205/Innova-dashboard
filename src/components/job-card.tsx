@@ -8,10 +8,13 @@ import { smallPhoto } from "@/lib/photo-url";
 import type { JobCard, JobCardStone } from "@/lib/types";
 
 /**
- * The job card: one SKU of a batch on one A4 landscape page, laid out like the Design Master
- * form. Its main photo, the design details, the weights and (for the owner) rates and amounts,
- * every part line with its own photo and an empty STEP column that staff fill in by hand on
- * the printed card, and the stone details. The owner types the fields the sheets don't hold.
+ * The job card: one SKU of a batch, for one order date, on one A4 landscape page. Above the
+ * parts: its photo, SKU number, order date, brand, collection, dye no, total silver, metal
+ * finding and components (stone + enamel) weights, order qty, delivery and issue dates, then
+ * the design details. Then every part line ordered that day with its own photo, qty, order,
+ * wax qty, casting weight and qty, date and an empty column staff fill in by hand with the
+ * step it is at; then the stone details and (for the owner) rates and amounts. The owner
+ * types the fields the sheets don't hold.
  */
 
 const n = (s: string | undefined) => {
@@ -28,11 +31,16 @@ const EMPTY_STONE: JobCardStone = { item: "", size: "", remark: "", sizeWt: "", 
 export function JobCardPicker({
   batches,
   batch,
+  dates,
+  date,
   skus,
   sku,
 }: {
   batches: { id: string; label: string; group: string }[];
   batch: string;
+  /** The batch's order dates, newest first (empty when its tab has no order date column). */
+  dates: { key: string; label: string; skus: number }[];
+  date: string;
   skus: { code: string; label: string }[];
   sku: string;
 }) {
@@ -41,12 +49,13 @@ export function JobCardPicker({
   const [q, setQ] = useState("");
   const shown = q ? skus.filter((s) => s.label.toLowerCase().includes(q.toLowerCase())) : skus;
   const groups = [...new Set(batches.map((b) => b.group))];
-  const go = (b: string, s: string) => start(() => router.push(`/job-card?batch=${encodeURIComponent(b)}${s ? `&sku=${encodeURIComponent(s)}` : ""}`, { scroll: false }));
+  const go = (b: string, d: string, s: string) =>
+    start(() => router.push(`/job-card?batch=${encodeURIComponent(b)}${d ? `&date=${encodeURIComponent(d)}` : ""}${s ? `&sku=${encodeURIComponent(s)}` : ""}`, { scroll: false }));
   return (
     <div className="mb-5 flex flex-wrap items-center gap-3 print:hidden">
       <label className="flex items-center gap-2 text-sm">
         <span className="text-ink-2">Batch</span>
-        <select className="input min-w-[220px] font-medium" value={batch} onChange={(e) => go(e.target.value, "")}>
+        <select className="input min-w-[220px] font-medium" value={batch} onChange={(e) => go(e.target.value, "", "")}>
           {groups.map((grp) => (
             <optgroup key={grp} label={grp}>
               {batches
@@ -61,9 +70,20 @@ export function JobCardPicker({
         </select>
       </label>
       <label className="flex items-center gap-2 text-sm">
+        <span className="text-ink-2">Order date</span>
+        <select className="input min-w-[190px] font-medium" value={date} onChange={(e) => go(batch, e.target.value, sku)} aria-label="Order date" disabled={!dates.length}>
+          <option value="">{dates.length ? "All dates" : "No order dates in this tab"}</option>
+          {dates.map((d) => (
+            <option key={d.key} value={d.key}>
+              {d.label} · {d.skus} SKU{d.skus === 1 ? "" : "s"}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="flex items-center gap-2 text-sm">
         <span className="text-ink-2">SKU</span>
         <input className="input max-w-[150px]" placeholder="Search" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search SKUs" />
-        <select className="input min-w-[240px] font-medium" value={sku} onChange={(e) => e.target.value && go(batch, e.target.value)} aria-label="SKU">
+        <select className="input min-w-[240px] font-medium" value={sku} onChange={(e) => e.target.value && go(batch, date, e.target.value)} aria-label="SKU">
           <option value="">{shown.length ? `Choose an SKU (${shown.length})` : "No SKU matches"}</option>
           {shown.map((s) => (
             <option key={s.code} value={s.code}>
@@ -81,6 +101,7 @@ export function JobCardPicker({
 
 export function JobCardSheet({
   data,
+  dateKey,
   saved,
   batch,
   source,
@@ -88,6 +109,8 @@ export function JobCardSheet({
   money,
 }: {
   data: JobCardData;
+  /** The order date the card is for ("" for all dates): what the owner types is kept for that date. */
+  dateKey: string;
   saved: JobCard;
   batch: string;
   source: string;
@@ -134,7 +157,7 @@ export function JobCardSheet({
 
   const save = () =>
     start(async () => {
-      const res: { error?: string; message?: string } = await saveJobCard(data.sku, card).catch(() => ({ error: "Could not save. Check the internet and try again." }));
+      const res: { error?: string; message?: string } = await saveJobCard(data.sku, card, dateKey).catch(() => ({ error: "Could not save. Check the internet and try again." }));
       setStatus(res.error ? { ok: false, text: res.error } : { ok: true, text: res.message ?? "Saved." });
       if (!res.error) setDirty(false);
     });
@@ -153,9 +176,9 @@ export function JobCardSheet({
       <span className={`jc-val ${opts.right ? "text-right" : ""}`}>{(card[k] as string | undefined) || ""}</span>
     );
 
-  const sheetWt = (re: RegExp) => data.weights.find((w) => re.test(w.label.toUpperCase()));
-  const showStoneCols = data.lines.some((l) => l.stone || l.shape || l.size || l.stoneQty);
-  const showWeights = data.lines.some((l) => l.weights.length);
+  const grams = (v: number | null) => (v === null ? "–" : `${g3(v)} g`);
+  /** From the sheet when it has the column; otherwise typed on the card (or written by hand). */
+  const sheetOr = (fromSheet: string | null, k: keyof JobCard) => (fromSheet !== null ? <span className="jc-val">{fromSheet || "–"}</span> : field(k, { ph: "dd-mm-yyyy" }));
 
   return (
     <div>
@@ -206,47 +229,50 @@ export function JobCardSheet({
             </div>
 
             <div className="jc-fields">
-              <Row label="Item name">
-                <span className="jc-val">{data.product || "–"}</span>
+              <Row label="SKU number">
+                <span className="jc-val font-semibold">{data.sku || "–"}</span>
               </Row>
-              <Row label="Design no">
-                <span className="jc-val">{data.dye || "–"}</span>
-              </Row>
-              <Row label="Design name">{field("designName")}</Row>
-              <Row label="Collection">
-                <span className="jc-val">{data.collection || "–"}</span>
+              <Row label="Order date">
+                <span className="jc-val font-semibold">{data.orderDate || "–"}</span>
               </Row>
               <Row label="Brand">
                 <span className="jc-val">{data.brand || "–"}</span>
               </Row>
+              <Row label="Collection">
+                <span className="jc-val">{data.collection || "–"}</span>
+              </Row>
+              <Row label="Dye no">
+                <span className="jc-val">{data.dye || "–"}</span>
+              </Row>
+              <Row label="Order qty">
+                <span className="jc-val">{data.pieces ? data.pieces.toLocaleString("en-IN") : "–"}</span>
+              </Row>
+              <Row label="Total silver wt">
+                <span className="jc-val">{grams(data.silverWt)}</span>
+              </Row>
+              <Row label="Total metal finding wt">
+                <span className="jc-val">{grams(data.findingWt)}</span>
+              </Row>
+              <Row label="Components wt (stone + enamel)">
+                <span className="jc-val">{grams(data.componentsWt)}</span>
+              </Row>
+              <Row label="Delivery date">{sheetOr(data.deliveryDate, "deliveryDate")}</Row>
+              <Row label="Issue date">{sheetOr(data.issueDate, "issueDate")}</Row>
+              <Row label="Product">
+                <span className="jc-val">{data.product || "–"}</span>
+              </Row>
               <Row label="Metal">
                 <span className="jc-val">{data.metal || "–"}</span>
               </Row>
-              <Row label="Pcs ordered">
-                <span className="jc-val">{data.pieces ? data.pieces.toLocaleString("en-IN") : "–"}</span>
-              </Row>
-              <Row label="Parts">
-                <span className="jc-val">{data.lines.length}</span>
-              </Row>
+              <Row label="Design name">{field("designName")}</Row>
               <Row label="Stamp">{field("stamp")}</Row>
               <Row label="Size">{field("size")}</Row>
               <Row label="Reference">{field("reference")}</Row>
-              <Row label="Date">{field("date", { ph: "dd-mm-yyyy" })}</Row>
-              {data.weights.length > 0 && (
-                <div className="jc-sheetwt">
-                  From the sheet:{" "}
-                  {data.weights.map((w) => (
-                    <span key={w.label}>
-                      {w.label} <b>{g3(w.value)} g</b>
-                    </span>
-                  ))}
-                </div>
-              )}
             </div>
 
             <div className="jc-weights">
               <Row label="Gross wt" unit="g">
-                {field("grossWt", { right: true, ph: sheetWt(/TOTAL (SKU|SILVER) WT/) ? g3(sheetWt(/TOTAL (SKU|SILVER) WT/)!.value) : "" })}
+                {field("grossWt", { right: true, ph: data.silverWt ? g3(data.silverWt) : "" })}
               </Row>
               <Row label="Beads wt" unit="g">
                 {field("beadsWt", { right: true })}
@@ -274,15 +300,15 @@ export function JobCardSheet({
               <thead>
                 <tr>
                   <th style={{ width: "7mm" }}>#</th>
-                  <th style={{ width: "17mm" }}>Photo</th>
+                  <th style={{ width: "15mm" }}>Photo</th>
                   <th>Part</th>
-                  <th style={{ width: "15mm" }}>Qty / pc</th>
-                  <th style={{ width: "15mm" }}>Order</th>
+                  <th style={{ width: "13mm" }}>Qty</th>
+                  <th style={{ width: "14mm" }}>Order</th>
                   <th style={{ width: "15mm" }}>Wax qty</th>
-                  {showStoneCols && <th>Stone</th>}
-                  {showWeights && <th>Weights (g)</th>}
-                  <th style={{ width: "62mm" }}>Step now (write)</th>
-                  <th style={{ width: "30mm" }}>Date / sign</th>
+                  <th style={{ width: "19mm" }}>Casting wt (g)</th>
+                  <th style={{ width: "16mm" }}>Casting qty</th>
+                  <th style={{ width: "22mm" }}>Date</th>
+                  <th style={{ width: "72mm" }}>Step it is at (write)</th>
                 </tr>
               </thead>
               <tbody>
@@ -304,9 +330,9 @@ export function JobCardSheet({
                     <td className="jc-r">{l.perPc}</td>
                     <td className="jc-r">{l.order ?? ""}</td>
                     <td className="jc-r">{l.waxQty}</td>
-                    {showStoneCols && <td>{[l.stone, l.shape, l.size, l.stoneQty && `× ${l.stoneQty}`].filter(Boolean).join(" ")}</td>}
-                    {showWeights && <td>{l.weights.map((w) => `${w.label} ${g3(w.value)}`).join(" · ")}</td>}
-                    <td className="jc-write" />
+                    <td className="jc-r">{l.castWt}</td>
+                    <td className="jc-r">{l.castQty}</td>
+                    <td>{l.date}</td>
                     <td className="jc-write" />
                   </tr>
                 ))}

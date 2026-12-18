@@ -300,7 +300,8 @@ export type AdminAccount = {
 export type JobCardStone = { item: string; size: string; remark: string; sizeWt: string; pc: string; wt: string; rate: string; unit: string };
 
 /**
- * What the owner typed on an SKU's job card, kept by SKU (upper case). Everything is kept as
+ * What the owner typed on an SKU's job card, kept by SKU (upper case), or by SKU and order
+ * date ("AE01139@2026-12-08") for a card printed for one date. Everything is kept as
  * typed; net weight, labour, metal amount and value are worked out from it on the card.
  */
 export type JobCard = {
@@ -309,6 +310,9 @@ export type JobCard = {
   reference?: string;
   size?: string;
   date?: string;
+  /** Typed on the card when the sheet has no such column. */
+  deliveryDate?: string;
+  issueDate?: string;
   grossWt?: string;
   beadsWt?: string;
   lessWt?: string;
