@@ -60,6 +60,7 @@ export type SamplePhoto = { url: string; sku: string; tab: string };
 /**
  * The pictures on an SKU's part lines (its rows in a batch tab, in sheet order), from the
  * first tab where it has any: urls[0] is the first line's picture, "" where a line has none.
+ * Also kept for each tab, under partsKey(sku, tab), as the same SKU's rows differ between tabs.
  */
 export type PartPhotos = { tab: string; urls: string[] };
 export type PhotoIndex = {
@@ -67,9 +68,12 @@ export type PhotoIndex = {
   skus: Record<string, SkuPhoto>;
   jobwork: Record<string, JobPhoto>;
   samples: Record<string, SamplePhoto>;
-  /** By SKU (skuKey). */
+  /** By SKU (skuKey), and by SKU and tab (partsKey). */
   parts: Record<string, PartPhotos>;
 };
+
+/** Where an SKU's part pictures in one tab are kept in PhotoIndex.parts. */
+export const partsKey = (sku: string, tab: string) => `${skuKey(sku)}@${norm(tab)}`;
 
 /** What one spreadsheet gave. Kept per sheet so sheets can be fetched one at a time. */
 type SheetPhotos = {
@@ -93,8 +97,8 @@ type PhotoStore = { sheets: Record<string, SheetPhotos> };
 /** The single index written before photos were kept per sheet. */
 const LEGACY = "earlier-sync";
 
-/** 2: pictures in cells are read too. Sheets last fetched by an earlier version are fetched again. */
-const PHOTO_SYNC_VERSION = 2;
+/** 2: pictures in cells are read too. 3: part pictures kept per tab. Sheets last fetched by an earlier version are fetched again. */
+const PHOTO_SYNC_VERSION = 3;
 
 export const skuKey = (s: string) => s.replace(/\s+/g, " ").trim().toUpperCase();
 const norm = (s: string | undefined) => (s ?? "").replace(/\s+/g, " ").trim().toUpperCase();
@@ -224,7 +228,8 @@ type SheetGroup = { id: string; label: string; sources: Source[] };
 function photoSheets(db: DB): SheetGroup[] {
   const bySheet = new Map<string, Source[]>();
   for (const s of db.sources) {
-    if (!s.tabs.length) continue;
+    // Expense sheets hold no product pictures.
+    if (!s.tabs.length || s.kind === "expenses") continue;
     bySheet.set(s.spreadsheetId, [...(bySheet.get(s.spreadsheetId) ?? []), s]);
   }
   return [...bySheet].map(([id, sources]) => ({ id, label: sources[0].label, sources }));
@@ -558,11 +563,14 @@ async function syncSheet(group: SheetGroup, known: Set<string>, deadline: number
           if (!sku) continue;
           const key = skuKey(sku);
           const n = partOf.get(a.row);
-          if (n !== undefined && !partsDone.has(key)) {
-            const pp = (parts[key] ??= { tab: tab.name.trim(), urls: [] });
-            if (pp.urls[n] === undefined) {
-              pp.urls[n] = "";
-              want(a.media, { kind: "part", key, n });
+          if (n !== undefined) {
+            // This tab's own part pictures (a job card of this tab uses these), and the first tab's for every other use.
+            for (const k of [partsKey(sku, tab.name), ...(partsDone.has(key) ? [] : [key])]) {
+              const pp = (parts[k] ??= { tab: tab.name.trim(), urls: [] });
+              if (pp.urls[n] === undefined) {
+                pp.urls[n] = "";
+                want(a.media, { kind: "part", key: k, n });
+              }
             }
           }
           const metal = norm(cell(r, c.metal)) || (source.kind === "brass" ? "BRASS" : "SILVER");
@@ -612,9 +620,11 @@ async function syncSheet(group: SheetGroup, known: Set<string>, deadline: number
   };
   /** The picture these rows had after the last fetch, if it is still kept. */
   const earlier = (items: Want[]) => {
-    const it = items[0];
-    const url = it.kind === "sku" ? prev?.skus[it.key]?.url : it.kind === "part" ? prev?.parts?.[it.key]?.urls[it.n] : prev?.jobwork[it.key]?.url;
-    return url && known.has(fileOf(url)) ? url : undefined;
+    for (const it of items) {
+      const url = it.kind === "sku" ? prev?.skus[it.key]?.url : it.kind === "part" ? prev?.parts?.[it.key]?.urls[it.n] : prev?.jobwork[it.key]?.url;
+      if (url && known.has(fileOf(url))) return url;
+    }
+    return undefined;
   };
 
   // Pictures over cells, from the Excel download.

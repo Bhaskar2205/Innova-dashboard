@@ -24,6 +24,7 @@ import {
   ORDER_STATUSES,
   REQUEST_STATUSES,
   SAMPLE_COLLECTIONS,
+  SHIPMENT_STATUSES,
   STAFF_AREAS,
   TASK_STATUSES,
   type RequestStatus,
@@ -35,6 +36,7 @@ import {
   type SampleCollection,
   type SourceKind,
   type SheetAccess,
+  type ShipmentStatus,
   type StaffArea,
   type StaffMember,
   type Task,
@@ -82,7 +84,7 @@ function noteStaff(db: DB, who: Editor, text: string) {
 
 /** Read sheets from Google now: all of them, or the ones a page shows. */
 export async function refreshSheets(scope?: SheetScope): Promise<Result> {
-  await requireEditor("overview", "find", "sampling", "silver", "brass", "jobwork");
+  await requireEditor("overview", "find", "sampling", "silver", "brass", "jobwork", "expenses");
   const problems = await rereadSheets(await getDb(), scope);
   done();
   if (!problems.length) return { message: "Up to date with Google Sheets." };
@@ -483,7 +485,7 @@ export async function addSource(fd: FormData): Promise<Result> {
   const spreadsheetId = spreadsheetIdFromUrl(str(fd, "url", 300));
   const kind = str(fd, "kind") as SourceKind;
   if (!spreadsheetId) return { error: "Paste a Google Sheets link (https://docs.google.com/spreadsheets/d/...)." };
-  if (!["silver", "brass", "jobwork", "sampling"].includes(kind)) return { error: "Choose what the sheet is for." };
+  if (!["silver", "brass", "jobwork", "sampling", "expenses"].includes(kind)) return { error: "Choose what the sheet is for." };
   let title = "";
   let found: { gid: string; name: string }[] = [];
   try {
@@ -503,7 +505,7 @@ export async function addSource(fd: FormData): Promise<Result> {
       label: str(fd, "label", 100) || title || "Google Sheet",
       kind,
       spreadsheetId,
-      tabs: kind === "jobwork" ? [{ gid: "0", name: "First tab" }] : kind === "sampling" ? found : [],
+      tabs: kind === "jobwork" ? [{ gid: "0", name: "First tab" }] : kind === "sampling" || kind === "expenses" ? found : [],
       metalFilter: kind === "brass" ? "BRASS" : undefined,
     });
     return false;
@@ -511,7 +513,13 @@ export async function addSource(fd: FormData): Promise<Result> {
   if (exists) return { error: "That sheet is already linked for this purpose." };
   await readNewTabs();
   done();
-  const next = { jobwork: "Pick the job-work tab below.", sampling: "Every tab is shown on Sampling; untick any you don't need.", silver: "Now tick the batch tabs to show.", brass: "Now tick the batch tabs to show." }[kind];
+  const next = {
+    jobwork: "Pick the job-work tab below.",
+    sampling: "Every tab is shown on Sampling; untick any you don't need.",
+    silver: "Now tick the batch tabs to show.",
+    brass: "Now tick the batch tabs to show.",
+    expenses: "Every tab is read for the Expenses page; untick any that aren't expenses.",
+  }[kind];
   return { message: `Linked. ${next}` };
 }
 
@@ -1077,4 +1085,61 @@ export async function requestToOrder(id: string): Promise<Result> {
   });
   done();
   return res;
+}
+
+/* ---------------- Shipments (Trackon) ---------------- */
+
+/** A parcel booked with the courier: staff given Shipments may add one. */
+export async function addShipment(fd: FormData): Promise<Result> {
+  const who = await requireEditor("shipments");
+  const awb = str(fd, "awb", 40).replace(/\s+/g, "").toUpperCase();
+  if (!/^[A-Z0-9-]{4,40}$/.test(awb)) return { error: "Type the AWB (tracking) number from the Trackon receipt." };
+  const day = str(fd, "date", 10) || todayIso();
+  if (!isDate(day)) return { error: "Choose the date it was booked." };
+  const status = str(fd, "status", 20) as ShipmentStatus;
+  const dup = await updateDb((db) => {
+    db.shipments ??= [];
+    if (db.shipments.some((x) => x.awb === awb)) return true;
+    db.shipments.unshift({
+      id: newId("shp"),
+      date: day,
+      courier: str(fd, "courier", 40) || "Trackon",
+      awb,
+      to: str(fd, "to", 100),
+      city: str(fd, "city", 60),
+      contents: str(fd, "contents", 300),
+      pcs: str(fd, "pcs", 20),
+      status: SHIPMENT_STATUSES.includes(status) ? status : "Booked",
+      note: str(fd, "note", 300),
+      by: who.by,
+      createdAt: new Date().toISOString(),
+    });
+    noteStaff(db, who, `added shipment ${awb}${str(fd, "to", 100) ? ` to ${str(fd, "to", 100)}` : ""}`);
+    return false;
+  });
+  if (dup) return { error: `${awb} is already in the list.` };
+  done();
+  return { message: `Added ${awb}.` };
+}
+
+export async function setShipmentStatus(id: string, status: ShipmentStatus): Promise<Result> {
+  const who = await requireEditor("shipments");
+  if (!SHIPMENT_STATUSES.includes(status)) return { error: "Unknown status." };
+  await updateDb((db) => {
+    const x = db.shipments?.find((s) => s.id === id);
+    if (!x) return;
+    x.status = status;
+    x.updatedAt = new Date().toISOString();
+    noteStaff(db, who, `marked shipment ${x.awb} ${status.toLowerCase()}`);
+  });
+  done();
+}
+
+/** Removing one is the owner's only, as with other records. */
+export async function deleteShipment(id: string): Promise<Result> {
+  await requireSignIn();
+  await updateDb((db) => {
+    db.shipments = (db.shipments ?? []).filter((s) => s.id !== id);
+  });
+  done();
 }

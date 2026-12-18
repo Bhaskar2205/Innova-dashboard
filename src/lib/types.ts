@@ -88,7 +88,7 @@ export type OpenItem = {
 
 export type SheetTab = { gid: string; name: string };
 
-export type SourceKind = "jobwork" | "silver" | "brass" | "sampling";
+export type SourceKind = "jobwork" | "silver" | "brass" | "sampling" | "expenses";
 
 export type Source = {
   id: string;
@@ -153,12 +153,14 @@ export const STAFF_AREAS = [
   { key: "jobwork", label: "Job workers", hi: "जॉब वर्कर", href: "/job-workers" },
   { key: "photos", label: "Product photos", hi: "प्रोडक्ट फ़ोटो", href: "/product-photos" },
   { key: "jobcard", label: "Job cards", hi: "जॉब कार्ड", href: "/job-card" },
+  { key: "expenses", label: "Expenses", hi: "खर्चे", href: "/expenses" },
   { key: "orders", label: "Orders", hi: "ऑर्डर", href: "/orders" },
   { key: "stock", label: "Inventory", hi: "स्टॉक", href: "/inventory" },
   { key: "production", label: "Production", hi: "उत्पादन", href: "/production" },
   { key: "stones", label: "Stones", hi: "स्टोन", href: "/stones" },
   { key: "qc", label: "Quality", hi: "रिजेक्शन", href: "/quality" },
   { key: "tasks", label: "Follow-up calls", hi: "फ़ॉलो-अप कॉल", href: "/tasks" },
+  { key: "shipments", label: "Shipments", hi: "शिपमेंट", href: "/shipments" },
   { key: "clients", label: "Client requests", hi: "क्लाइंट रिक्वेस्ट", href: "/clients" },
 ] as const;
 export type StaffArea = (typeof STAFF_AREAS)[number]["key"];
@@ -329,6 +331,31 @@ export type JobCard = {
   by?: string;
 };
 
+/* ---------- Shipments ---------- */
+
+export const SHIPMENT_STATUSES = ["Booked", "In transit", "Delivered", "Returned"] as const;
+export type ShipmentStatus = (typeof SHIPMENT_STATUSES)[number];
+
+/** A parcel sent by courier: its AWB (tracking) number opens the courier's tracking. */
+export type Shipment = {
+  id: string;
+  /** YYYY-MM-DD, the day it was booked. */
+  date: string;
+  courier: string;
+  awb: string;
+  /** Who it went to: a client, brand or job worker. */
+  to: string;
+  city: string;
+  /** What is in it: SKUs, samples, pieces. */
+  contents: string;
+  pcs: string;
+  status: ShipmentStatus;
+  note: string;
+  by: string;
+  createdAt: string;
+  updatedAt?: string;
+};
+
 export type DB = {
   orders: Order[];
   stages: Stage[];
@@ -355,6 +382,8 @@ export type DB = {
   departments?: Department[];
   /** Names added from a dropdown's + button. collections are keyed by brand (upper case), "" for no brand. */
   lists?: { brands?: string[]; collections?: Record<string, string[]>; issuedTo?: string[]; products?: string[]; metals?: string[]; statuses?: string[]; platings?: string[] };
+  /** Parcels sent by courier (Trackon), newest first. */
+  shipments?: Shipment[];
   /** Job cards: what the owner typed for each SKU (by SKU, upper case). */
   jobCards?: Record<string, JobCard>;
   /** The morning check of due and late SKUs: when it last ran and what it did. */

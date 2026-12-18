@@ -2,7 +2,7 @@ import "server-only";
 import { toNumber } from "./csv";
 import { date as showDate, todayIso } from "./format";
 import type { BatchRef } from "./live";
-import { readPhotoIndex, skuKey } from "./photos";
+import { partsKey, readPhotoIndex, skuKey } from "./photos";
 import { batchHeaderRow, isWeightHeader } from "./sheets/batch";
 import { fetchTabRows } from "./sheets/fetch";
 import { parseDate } from "./tracking";
@@ -252,6 +252,18 @@ export async function loadJobCard(ref: BatchRef, code: string, dateKey = ""): Pr
 
   const idx = await readPhotoIndex().catch(() => null);
   const first = picked[0].r;
+  const skuPhoto = (photoKey: string) => idx?.skus[photoKey]?.url || idx?.samples[photoKey]?.url || "";
+  const firstSku = skuKey(cell(first, c.sku) || cell(first, c.innov));
+  const mainPhoto = skuPhoto(firstSku) || skuPhoto(K);
+  /**
+   * A part line's picture: its own row's picture in this tab; else (the sheet puts one picture
+   * on an SKU's first row) the SKU's picture, so every line shows what it belongs to.
+   */
+  const partPhoto = (photoKey: string, n: number) => {
+    const own = idx?.parts[partsKey(photoKey, ref.name)]?.urls[n];
+    const firstTab = idx?.parts[photoKey];
+    return own || (firstTab && norm(firstTab.tab) === norm(ref.name) ? firstTab.urls[n] : "") || skuPhoto(photoKey) || mainPhoto || undefined;
+  };
   const lines: JobCardLine[] = picked.map(({ r, i, photoKey, n }, k) => ({
     n: k + 1,
     rowNum: i + 1,
@@ -270,7 +282,7 @@ export async function loadJobCard(ref: BatchRef, code: string, dateKey = ""): Pr
       const v = toNumber(cell(r, col));
       return v ? [{ label: label(col), value: v }] : [];
     }),
-    photo: idx?.parts[photoKey]?.urls[n] || undefined,
+    photo: partPhoto(photoKey, n),
   }));
 
   const weights: JobCardData["weights"] = [];
@@ -312,7 +324,7 @@ export async function loadJobCard(ref: BatchRef, code: string, dateKey = ""): Pr
       componentsWt: c.componentsWt >= 0 ? total(c.componentsWt) : total(c.stoneWt, c.enamelWt),
       deliveryDate: firstOf(c.delivery),
       issueDate: firstOf(c.issue),
-      photo: idx?.skus[keyOf]?.url || idx?.skus[K]?.url || idx?.samples[keyOf]?.url || lines.find((l) => l.photo)?.photo,
+      photo: mainPhoto || idx?.skus[keyOf]?.url || idx?.samples[keyOf]?.url || lines.find((l) => l.photo)?.photo,
       lines,
       weights,
       stones,
