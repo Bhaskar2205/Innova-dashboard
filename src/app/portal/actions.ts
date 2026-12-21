@@ -6,6 +6,7 @@ import { currentClient, endSession, hashSecret, logActivity, startSession, verif
 import { getDb, newId, updateDb } from "@/lib/db";
 import { todayIso } from "@/lib/format";
 import { clearTries, takeTry } from "@/lib/limits";
+import { robotProblem } from "@/lib/recaptcha";
 import { REQUEST_KINDS, type ClientRequest, type RequestKind } from "@/lib/types";
 
 /**
@@ -22,6 +23,8 @@ export async function clientLogin(_prev: { error?: string; loginId?: string } | 
   const loginId = str(fd, "loginId", 40).toLowerCase();
   const password = str(fd, "password", 100);
   if (!loginId || !password) return { error: "Enter your login ID and password.", loginId };
+  const robot = await robotProblem(fd);
+  if (robot) return { error: robot, loginId };
   const lockKey = `client:${loginId}`;
   const until = await takeTry(lockKey);
   if (until) return { error: `Too many wrong tries. Please try again after ${until}.`, loginId };

@@ -4,7 +4,8 @@ import { revalidatePath } from "next/cache";
 import { after } from "next/server";
 import { getDb, newId, updateDb } from "@/lib/db";
 import { askPhotoRefresh, photosOnline, photoSyncAvailable, runPhotoSync } from "@/lib/photos";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
+import { emailTest, hideEmail, notifyAddresses } from "@/lib/notify";
 import { ownerSignedIn } from "@/lib/admins";
 import { AUTH_COOKIE } from "@/lib/auth";
 import { nextOrderId } from "@/lib/derive";
@@ -345,6 +346,16 @@ export async function saveDepartments(fd: FormData): Promise<Result> {
 }
 
 /** Run the morning check now (owner): call tasks for due and late SKUs, and Bolna calls if set up. */
+/** Data & setup: send one "task done" style email, to check the email settings. */
+export async function sendTestEmail(): Promise<Result> {
+  await requireSignIn();
+  const h = await headers();
+  const host = h.get("x-forwarded-host") ?? h.get("host") ?? "";
+  const proto = h.get("x-forwarded-proto") ?? (/^(localhost|127\.)/.test(host) ? "http" : "https");
+  const r = await emailTest(host ? `${proto}://${host}/` : "");
+  return r.ok ? { message: `Sent to ${notifyAddresses().map(hideEmail).join(", ")}. Check the inbox (and Spam).` } : { error: r.error };
+}
+
 export async function runAlertsNow(): Promise<Result> {
   await requireSignIn();
   const r = await runAlerts(await getDb(), "owner");

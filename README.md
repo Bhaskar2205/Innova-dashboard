@@ -317,6 +317,17 @@ More people can use the full dashboard, each with their own username and passwor
   once; **Turn on** lets them sign in again. Each of these goes in the "who did what"
   feed on Staff & entries, with any wrong super admin password typed.
 
+## Google check on sign-in
+
+Google reCAPTCHA puts an "I'm not a robot" tick box on the owner, staff and client sign-in
+pages, so programs can't guess passwords and PINs. It is off until `RECAPTCHA_SITE_KEY` and
+`RECAPTCHA_SECRET_KEY` (a *Challenge (v2)* tick box key) are set in Vercel and the site is
+redeployed; **Data & setup → Google check on sign-in** has the steps. Google doesn't say when
+a key is wrong, so the check only becomes strict after Google has confirmed one real tick with
+those keys; until then nobody is locked out. The try limits stay on. If Google can't be
+reached, sign-in goes on with the password and try limits alone. To turn the check off,
+delete both keys and redeploy.
+
 ## Innov Creaton Agent (the chat button)
 
 The gold button at the bottom right of the owner's dashboard (never shown to staff or
@@ -333,6 +344,32 @@ add it to Vercel's environment variables as `ANTHROPIC_API_KEY` and redeploy. Wi
 the button says the Claude connection is not linked. It uses Claude Opus 5.5, billed per
 message by Anthropic (roughly ₹2–6 a question); what it reads for an answer is sent to
 Claude. If Claude declines a request, it is retried on another Claude model automatically.
+
+It covers every page: orders, stock, stones, quality, production, follow-up calls,
+shipments, job cards, clients and requests, staff and their access, linked sheets (cells,
+rows, columns, column rules, columns hidden from staff, which tabs are read), departments,
+the morning check, demo data, and admins while Super admin is open. Only uploading a file,
+looking at photos, printing, downloading a backup and typing the super admin password need
+the page itself.
+
+**Talking to it.** In Chrome or Safari, tap **Talk**: it greets you, listens, does the
+task, says what it did, and listens again (say "stop", "bas" or "thank you" to end, or tap
+**End talk**). The microphone next to Send speaks a single message. **EN / हिं** sets the
+language it listens in; Hindi replies are read in a Hindi voice. **Speak** turns reading
+replies aloud on or off, and **Alerts** shows a Mac notification when a task finishes while
+the tab is in the background (a green dot on the button says so too). "Brief me" tells you
+what is waiting (follow-up calls, late orders, requests, staff asking for access) and what
+was done today, by the agent and by staff. Changes that delete or remove something still
+need a tap on **Yes, do it**, also in Talk. The browser turns speech into text (Chrome uses
+Google, Safari uses Apple); nothing else is needed.
+
+**Task-done emails.** After each task the agent finishes, it can email what was asked and
+what was done (never PINs or passwords). Sign up at resend.com with the address that should
+get the emails, create an API key (API Keys → Create API Key → Sending access), and add
+`RESEND_API_KEY` and `NOTIFY_EMAIL` in Vercel, then redeploy. Data & setup → **Agent** shows
+whether it is on and has **Send a test email**. Without your own domain added in Resend, it
+can only email the address the Resend account was made with; free up to 100 emails a day.
+The agent also keeps its own work log, so you can ask "what did you do yesterday?".
 
 ## Staff and client portals
 

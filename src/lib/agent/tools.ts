@@ -1,7 +1,28 @@
 import "server-only";
 import type Anthropic from "@anthropic-ai/sdk";
 import * as act from "@/app/actions";
-import { deleteSheetRow, insertSheetRow, saveSheetCell } from "@/app/sheet-actions";
+import { saveJobCard } from "@/app/job-card-actions";
+import {
+  addListValue,
+  addTrackingColumns,
+  deleteSheetColumn,
+  deleteSheetRow,
+  getSkuHistory,
+  insertSheetColumn,
+  insertSheetRow,
+  previewSplit,
+  runSplit,
+  saveSheetCell,
+  setAllRequired,
+  setColumnRule,
+  setSheetHeaderRow,
+  setSheetOwnerOnly,
+} from "@/app/sheet-actions";
+import { skuWeights } from "@/app/sku-actions";
+import { addAdmin, deleteAdmin, resetAdminPassword, setAdminActive } from "@/app/super-admin-actions";
+import { superUnlocked } from "@/lib/admins";
+import { jobCardKey } from "@/lib/job-card";
+import { discoverTabs } from "@/lib/sheets/fetch";
 import { loginIdFor, newPassword, newPin } from "@/lib/accounts";
 import { nextOrderId, isOverdue, stageName, stoneNeeds } from "@/lib/derive";
 import { todayIso } from "@/lib/format";
@@ -17,10 +38,18 @@ import {
   INVENTORY_UNITS,
   ORDER_STATUSES,
   REQUEST_STATUSES,
+  SAMPLE_COLLECTIONS,
+  SHIPMENT_STATUSES,
   STAFF_AREAS,
   TASK_STATUSES,
+  type ColumnRule,
   type DB,
+  type JobCard,
+  type ListName,
+  type SampleCollection,
   type SheetAccess,
+  type ShipmentStatus,
+  type Source,
   type StaffArea,
 } from "@/lib/types";
 
@@ -132,6 +161,10 @@ function details(i: Input, db: DB) {
 const says = (title: string) => (i: Input, db: DB) => [title, details(i, db)].filter(Boolean).join(" — ");
 
 const TAB_KEYS = STAFF_AREAS.map((a) => a.key);
+
+/** The India day (YYYY-MM-DD) and time ("4:05 pm") of a saved moment. */
+const dayIn = (iso: string) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date(iso));
+const timeIn = (iso: string) => new Date(iso).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit" });
 
 /* ---------------- looking things up ---------------- */
 
@@ -256,6 +289,127 @@ const lookups: AgentTool[] = [
     description: "The 'who did what' feed: recent changes by the owner, staff and clients, newest first.",
     fields: { limit: int("How many, default 30.") },
     run: async (i, { db }) => json([...db.activity].reverse().slice(0, Math.min(100, Number(i.limit) || 30))),
+  },
+  {
+    name: "daily_brief",
+    description:
+      "Everything for a spoken brief in one call: tasks waiting (follow-up calls not done, late orders, orders due in the next 3 days, new client requests, staff waiting for access, open items, low stock) and what was done today (tasks you did for the owner, changes by staff, admins and clients). Use it when the owner asks what is pending, what is assigned, what was done, or for a brief.",
+    fields: {},
+    run: async (_i, { db }) => {
+      const today = todayIso();
+      const soon = new Date(`${today}T00:00:00Z`);
+      soon.setUTCDate(soon.getUTCDate() + 3);
+      const until = soon.toISOString().slice(0, 10);
+      const open = db.orders.filter((o) => o.status !== "Dispatched");
+      const order = (o: (typeof open)[number]) => ({ id: o.id, client: o.client, product: o.product, qty: o.qty, due: o.dueDate, stage: stageName(db.stages, o.stageNo), status: o.status });
+      const isToday = (iso: string) => !!iso && dayIn(iso) === today;
+      return json({
+        today,
+        waiting: {
+          followUpCalls: db.tasks.filter((t) => t.status !== "Done").slice(0, 40).map((t) => ({ id: t.id, person: t.name, task: t.task, deadline: t.deadline, status: t.status, lastUpdate: t.lastUpdate })),
+          lateOrders: open.filter((o) => isOverdue(o, today)).slice(0, 30).map(order),
+          ordersDueNext3Days: open.filter((o) => !isOverdue(o, today) && o.dueDate >= today && o.dueDate <= until).slice(0, 30).map(order),
+          newClientRequests: db.requests.filter((r) => r.status === "New").slice(0, 20).map((r) => ({ client: r.clientName, title: r.title, qty: r.qty, wantedBy: r.targetDate })),
+          staffWaitingForAccess: waitingRequests(db).map((r) => `${r.person.name}: ${r.target.label}`),
+          openItems: db.openItems.filter((x) => !x.done).slice(0, 20).map((x) => x.text),
+          lowStock: stockRows(db).filter((r) => r.low).map((r) => `${r.item.name}: ${r.stock} ${r.item.unit}`),
+        },
+        doneToday: {
+          byYouForTheOwner: (db.agentLog ?? []).filter((w) => isToday(w.at)).map((w) => ({ time: timeIn(w.at), askedBy: w.by, asked: w.ask, did: w.did })),
+          byStaffAdminsAndClients: db.activity.filter((a) => isToday(a.at)).slice(-60).map((a) => `${timeIn(a.at)} ${a.by}: ${a.text}`),
+        },
+      });
+    },
+  },
+  {
+    name: "assistant_work_log",
+    description: "Tasks the owner (or an admin) gave you in this chat on earlier days too, and what you changed for each, newest first. Use it for “what did you do yesterday / this week?”.",
+    fields: { from: str(`Only tasks on or after this day. ${DATE}`), limit: int("How many, default 30.") },
+    run: async (i, { db }) =>
+      json(
+        [...(db.agentLog ?? [])]
+          .reverse()
+          .filter((w) => !has(i, "from") || dayIn(w.at) >= s(i.from))
+          .slice(0, Math.min(150, Number(i.limit) || 30))
+          .map((w) => ({ day: dayIn(w.at), time: timeIn(w.at), askedBy: w.by, asked: w.ask, did: w.did })),
+      ),
+  },
+  {
+    name: "list_shipments",
+    description: "Parcels sent by courier (Shipments page): date, courier, AWB (tracking number), to whom, city, contents, pieces, status, note. Newest first.",
+    fields: { status: str("Only this status.", { enum: SHIPMENT_STATUSES }), contains: str("Only shipments mentioning this (AWB, name, city or contents).") },
+    run: async (i, { db }) => {
+      const q = s(i.contains).toLowerCase();
+      return json((db.shipments ?? []).filter((x) => (!has(i, "status") || x.status === s(i.status)) && (!q || [x.awb, x.to, x.city, x.contents, x.note].join(" ").toLowerCase().includes(q))).slice(0, 100));
+    },
+  },
+  {
+    name: "get_job_card",
+    description: "What the owner typed on an SKU's job card (Job cards page): design name, stamp, size, dates, weights, rates, stones, notes. date: the order date when the card was printed for one date.",
+    fields: { sku: str("The SKU, e.g. AE01139."), date: str("Order date the card is for (as on the Job cards page), if any.") },
+    required: ["sku"],
+    run: async (i, { db }) => {
+      const key = jobCardKey(s(i.sku), s(i.date));
+      const cards = Object.entries(db.jobCards ?? {}).filter(([k]) => k === key || k.startsWith(`${jobCardKey(s(i.sku))}@`));
+      return cards.length ? json(Object.fromEntries(cards)) : "Nothing typed on this SKU's job card yet. The rest of the card comes from the batch sheets.";
+    },
+  },
+  {
+    name: "sku_history",
+    description: "An SKU's history of changes made from the dashboard's sheet pages (who changed which cell, from what to what, when), newest first.",
+    fields: { sheet_id: str("Linked sheet id."), sku: str("The SKU.") },
+    required: ["sheet_id", "sku"],
+    run: async (i, { db }) => {
+      const r = await getSkuHistory(find(db.sources, i.sheet_id, "linked sheet").id, s(i.sku));
+      if (r.error) throw new ToolProblem(r.error);
+      return json((r.events ?? []).slice(0, 80));
+    },
+  },
+  {
+    name: "sku_weights",
+    description: "An SKU's weights from every silver and brass batch it is in (the sheet's weight columns, cast and shipped weights), newest batch first.",
+    fields: { sku: str("The SKU.") },
+    required: ["sku"],
+    run: async (i) => {
+      const r = await skuWeights(s(i.sku));
+      if (r.error) throw new ToolProblem(r.error);
+      return json(r);
+    },
+  },
+  {
+    name: "sheet_tabs",
+    description: "Every tab of a linked Google Sheet, linked to the dashboard or not, with its gid; plus the sheet page's settings: column rules (type, dropdown choices, required), columns hidden from staff, chosen header rows.",
+    fields: { sheet_id: str("Linked sheet id.") },
+    required: ["sheet_id"],
+    run: async (i, { db }) => {
+      const source = find(db.sources, i.sheet_id, "linked sheet");
+      const linked = new Set(source.tabs.map((t) => t.gid));
+      let all: { gid: string; name: string }[] = source.tabs;
+      try {
+        all = (await discoverTabs(source.spreadsheetId)).tabs;
+      } catch {}
+      return json({ sheet: source.label, kind: source.kind, brassOnly: source.kind === "brass" ? source.metalFilter === "BRASS" : undefined, tabs: all.map((t) => ({ tab_gid: t.gid, name: t.name.trim(), linked: linked.has(t.gid) })), settings: db.sheetSettings?.[source.id] ?? {} });
+    },
+  },
+  {
+    name: "preview_split_columns",
+    description: "Before split_step_columns: which step columns in a tab hold a name and a date in one cell (e.g. “RAMPAL 10/12/2026”) and how many cells would move.",
+    fields: { sheet_id: str("Linked sheet id."), tab_gid: str("Tab gid.") },
+    required: ["sheet_id", "tab_gid"],
+    run: async (i, { db }) => {
+      const r = await previewSplit(find(db.sources, i.sheet_id, "linked sheet").id, s(i.tab_gid));
+      if (r.error) throw new ToolProblem(r.error);
+      return json(r.columns ?? []);
+    },
+  },
+  {
+    name: "list_admins",
+    description: "Admins (people with their own username and password for the full dashboard). Only while Super admin is open (⋮ menu → Super admin, with the super admin password).",
+    fields: {},
+    run: async (_i, { db }) => {
+      if (!(await superUnlocked())) throw new ToolProblem("Super admin is locked. Ask the owner to open ⋮ (top right) → Super admin and type the super admin password, then ask again.");
+      return json((db.admins ?? []).map((a) => ({ admin_id: a.id, name: a.name, username: a.username, active: a.active, since: a.createdAt.slice(0, 10) })));
+    },
   },
   {
     name: "sampling_samples",
@@ -688,9 +842,9 @@ const changes: AgentTool[] = [
   { name: "run_morning_check", description: "Run the morning check now: makes follow-up calls for SKUs that are due or late in their department, and places phone calls if Bolna is set up.", change: true, ask: true, fields: {}, describe: () => "Run the morning check now (may place phone calls)", run: async () => answer(await act.runAlertsNow(), "Done.") },
   {
     name: "link_sheet",
-    description: "Link a Google Sheet to the dashboard. kind: what it is for (silver batches, brass batches, job work or sampling).",
+    description: "Link a Google Sheet to the dashboard. kind: what it is for (silver batches, brass batches, job work, sampling or expenses).",
     change: true,
-    fields: { url: str("The Google Sheets link."), kind: str("What it is for.", { enum: ["silver", "brass", "jobwork", "sampling"] }), label: str("Name to show.") },
+    fields: { url: str("The Google Sheets link."), kind: str("What it is for.", { enum: ["silver", "brass", "jobwork", "sampling", "expenses"] }), label: str("Name to show.") },
     required: ["url", "kind"],
     describe: (i) => `Link a ${s(i.kind)} sheet${has(i, "label") ? ` named ${s(i.label)}` : ""}`,
     run: async (i) => answer(await act.addSource(form({ url: i.url, kind: i.kind, label: i.label })), "Linked."),
@@ -749,6 +903,276 @@ const changes: AgentTool[] = [
       const cells = ((await readRange(source.spreadsheetId, `${a1Tab(tab.name)}!${row}:${row}`))[0] ?? []).map(cleanCell);
       return answer(await deleteSheetRow(source.id, tab.gid, row, cells.join("|")), "Deleted.");
     },
+  },  {
+    name: "choose_sheet_tabs",
+    description: "Choose which tabs of a linked sheet the dashboard reads (see sheet_tabs). Give every tab to keep, not only new ones. A job work sheet reads one tab. For a brass sheet, brass_only keeps only rows whose metal is brass.",
+    change: true,
+    fields: { sheet_id: str("Linked sheet id."), tab_gids: list("The gids of all tabs to read."), brass_only: bool("Brass sheets only: true to keep only brass rows.") },
+    required: ["sheet_id", "tab_gids"],
+    describe: (i, db) => `Read these tabs of ${nameOf(db, s(i.sheet_id))}: ${((i.tab_gids as string[]) ?? []).length} tab(s)`,
+    run: async (i, { db }) => {
+      const source = find(db.sources, i.sheet_id, "linked sheet");
+      let all: { gid: string; name: string }[] = source.tabs;
+      try {
+        all = (await discoverTabs(source.spreadsheetId)).tabs;
+      } catch {}
+      const gids = ((i.tab_gids as string[]) ?? []).map(String);
+      const unknown = gids.filter((g) => !all.some((t) => t.gid === g));
+      if (unknown.length) throw new ToolProblem(`No tab with gid ${unknown.join(", ")} in this sheet. Use sheet_tabs.`);
+      const fields: Record<string, unknown> = { tab: gids, brassOnly: (has(i, "brass_only") ? i.brass_only === true : source.metalFilter === "BRASS") ? "on" : undefined };
+      for (const g of gids) fields[`name-${g}`] = all.find((t) => t.gid === g)!.name;
+      return answer(await act.setSourceTabs(source.id, form(fields)), "Saved. The dashboard now reads these tabs.");
+    },
+  },
+  {
+    name: "set_column_rule",
+    description: "Set what a column of a linked sheet holds on its dashboard page (applies to every tab): type text, number, date, choice (a dropdown with options), person, brand or collection; and whether it must be filled in.",
+    change: true,
+    fields: {
+      sheet_id: str("Linked sheet id."),
+      column: str("Column name as in the sheet's header (see read_sheet_rows)."),
+      type: str("What it holds.", { enum: ["text", "number", "date", "choice", "person", "brand", "collection"] }),
+      options: list("For choice: the dropdown's options."),
+      required: bool("true: it must be filled in."),
+    },
+    required: ["sheet_id", "column"],
+    describe: (i, db) => `Set column “${s(i.column)}” of ${nameOf(db, s(i.sheet_id))}${has(i, "type") ? ` to ${s(i.type)}` : ""}${i.required === true ? ", required" : i.required === false ? ", not required" : ""}`,
+    run: async (i, { db }) => {
+      const source = find(db.sources, i.sheet_id, "linked sheet");
+      const key = await columnKey(db, source, s(i.column));
+      const was = db.sheetSettings?.[source.id]?.columns?.[key] ?? {};
+      const rule: ColumnRule = { type: (has(i, "type") ? s(i.type) : (was.type ?? "text")) as ColumnRule["type"], options: has(i, "options") ? (i.options as string[]) : was.options, required: has(i, "required") ? i.required === true : !!was.required };
+      return answer(await setColumnRule(source.id, key, rule), "Saved.");
+    },
+  },
+  {
+    name: "set_all_columns_required",
+    description: "Make every column of a linked sheet's page required, or none of them.",
+    change: true,
+    fields: { sheet_id: str("Linked sheet id."), required: bool("true: all required; false: none.") },
+    required: ["sheet_id", "required"],
+    describe: (i, db) => `${i.required ? "Make every column required" : "Make no column required"} in ${nameOf(db, s(i.sheet_id))}`,
+    run: async (i, { db }) => {
+      const source = find(db.sources, i.sheet_id, "linked sheet");
+      const keys = [...new Set((await readTables(db, source)).flatMap((t) => t.keys).filter(Boolean))];
+      return answer(await setAllRequired(source.id, keys, i.required === true), "Saved.");
+    },
+  },
+  {
+    name: "hide_column_from_staff",
+    description: "Hide a column of a linked sheet from staff (only the owner and admins see it), or show it to staff again.",
+    change: true,
+    fields: { sheet_id: str("Linked sheet id."), column: str("Column name."), hidden: bool("true hides it from staff, false shows it.") },
+    required: ["sheet_id", "column", "hidden"],
+    describe: (i, db) => `${i.hidden ? "Hide" : "Show"} column “${s(i.column)}” of ${nameOf(db, s(i.sheet_id))} ${i.hidden ? "from" : "to"} staff`,
+    run: async (i, { db }) => {
+      const source = find(db.sources, i.sheet_id, "linked sheet");
+      const key = await columnKey(db, source, s(i.column));
+      return answer(await setSheetOwnerOnly(source.id, key, i.hidden === true, db.sheetSettings?.[source.id]?.ownerOnly ?? []), "Saved.");
+    },
+  },
+  {
+    name: "set_header_row",
+    description: "Choose which row of a tab holds the column names (1 = first row), or 0 to let the dashboard find it again.",
+    change: true,
+    fields: { sheet_id: str("Linked sheet id."), tab_gid: str("Tab gid."), row: int("Header row number, or 0.") },
+    required: ["sheet_id", "tab_gid", "row"],
+    describe: says("Set the header row"),
+    run: async (i, { db }) => answer(await setSheetHeaderRow(find(db.sources, i.sheet_id, "linked sheet").id, s(i.tab_gid), Number(i.row)), "Saved."),
+  },
+  {
+    name: "add_sheet_column",
+    description: "Add a column to a tab of a linked Google Sheet, so it becomes column `at` (a letter like D), with a name in the header row.",
+    change: true,
+    fields: { sheet_id: str("Linked sheet id."), tab_gid: str("Tab gid."), at: str("Column letter it becomes, e.g. D."), name: str("Column name for the header.") },
+    required: ["sheet_id", "tab_gid", "at"],
+    describe: says("Add a sheet column"),
+    run: async (i, { db }) => {
+      const { source, tab, col } = await sheetCell(db, { ...i, column: s(i.at) });
+      return answer(await insertSheetColumn(source.id, tab.gid, col, s(i.name)), "Added.");
+    },
+  },
+  {
+    name: "delete_sheet_column",
+    description: "Delete a whole column from a tab of a linked Google Sheet. Tell the owner the column's name first.",
+    change: true,
+    danger: true,
+    fields: { sheet_id: str("Linked sheet id."), tab_gid: str("Tab gid."), column: str("Column letter or name.") },
+    required: ["sheet_id", "tab_gid", "column"],
+    describe: says("Delete sheet column"),
+    run: async (i, { db }) => {
+      const { source, tab, col } = await sheetCell(db, i);
+      const t = (await readTables(db, source, { now: true })).find((x) => x.tab.gid === tab.gid);
+      return answer(await deleteSheetColumn(source.id, tab.gid, col, t?.keys[col] ?? ""), "Deleted.");
+    },
+  },
+  {
+    name: "add_tracking_columns",
+    description: "Add STEP, ASSIGNED TO and STEP DATE columns right after the SKU column, in one tab or in every tab of the sheet that lacks them.",
+    change: true,
+    fields: { sheet_id: str("Linked sheet id."), tab_gid: str("Tab gid."), every_tab: bool("true: every tab of the sheet.") },
+    required: ["sheet_id", "tab_gid"],
+    describe: says("Add tracking columns"),
+    run: async (i, { db }) => answer(await addTrackingColumns(find(db.sources, i.sheet_id, "linked sheet").id, s(i.tab_gid), i.every_tab === true), "Done."),
+  },
+  {
+    name: "split_step_columns",
+    description: "In one tab, split step cells holding a name and a date (“RAMPAL 10/12/2026”) into a BY column (the name) and a new DATE column right after it. Run preview_split_columns first and tell the owner what will move.",
+    change: true,
+    ask: true,
+    fields: { sheet_id: str("Linked sheet id."), tab_gid: str("Tab gid.") },
+    required: ["sheet_id", "tab_gid"],
+    describe: says("Split step cells into name and date columns"),
+    run: async (i, { db }) => answer(await runSplit(find(db.sources, i.sheet_id, "linked sheet").id, s(i.tab_gid)), "Done."),
+  },
+  {
+    name: "add_dropdown_value",
+    description: "Add a name to a dropdown list used on the sheet pages: brands, collections (under a brand), people work is issued to, products, metals, statuses or platings.",
+    change: true,
+    fields: { sheet_id: str("Linked sheet id the dropdown is on."), tab_gid: str("Tab gid."), list: str("Which list.", { enum: ["brands", "collections", "issuedTo", "products", "metals", "statuses", "platings"] }), value: str("The name to add."), brand: str("For collections: the brand.") },
+    required: ["sheet_id", "tab_gid", "list", "value"],
+    describe: (i) => `Add “${s(i.value)}” to the ${s(i.list)} list${s(i.brand) ? ` of ${s(i.brand)}` : ""}`,
+    run: async (i, { db }) => answer(await addListValue(find(db.sources, i.sheet_id, "linked sheet").id, s(i.tab_gid), s(i.list) as ListName, s(i.value), s(i.brand)), "Added."),
+  },
+  {
+    name: "save_job_card",
+    description: "Fill in or change what is typed on an SKU's job card (only the fields you give change; the rest stay). date: the order date when the card is for one date. Weights in grams as typed, money in rupees.",
+    change: true,
+    fields: {
+      sku: str("The SKU."),
+      date: str("Order date the card is for, if any."),
+      design_name: str("Design name."),
+      stamp: str("Stamp."),
+      reference: str("Reference."),
+      size: str("Size."),
+      card_date: str("Date on the card."),
+      delivery_date: str("Delivery date."),
+      issue_date: str("Issue date."),
+      gross_wt: str("Gross weight."),
+      beads_wt: str("Beads weight."),
+      less_wt: str("Less weight."),
+      other_wt: str("Other weight."),
+      other_pc: str("Other pieces."),
+      wax_wt: str("Wax weight."),
+      labour_per_gm: str("Labour per gram (₹)."),
+      wastage_pct: str("Wastage %."),
+      metal_rate: str("Metal rate (₹)."),
+      notes: str("Notes."),
+      stones: { type: "array", description: "Stones on the card (replaces the list): item, size, remark, sizeWt, pc, wt, rate, unit.", items: { type: "object", properties: { item: str("Stone."), size: str("Size."), remark: str("Remark."), sizeWt: str("Weight of one."), pc: str("Pieces."), wt: str("Weight."), rate: str("Rate."), unit: str("Rate per: pc or ct.") } } },
+    },
+    required: ["sku"],
+    describe: says("Save job card"),
+    run: async (i, { db }) => {
+      const was = db.jobCards?.[jobCardKey(s(i.sku), s(i.date))] ?? {};
+      const map: Record<string, keyof JobCard> = { design_name: "designName", stamp: "stamp", reference: "reference", size: "size", card_date: "date", delivery_date: "deliveryDate", issue_date: "issueDate", gross_wt: "grossWt", beads_wt: "beadsWt", less_wt: "lessWt", other_wt: "otherWt", other_pc: "otherPc", wax_wt: "waxWt", labour_per_gm: "labPerGm", wastage_pct: "wastagePct", metal_rate: "metalRate", notes: "notes" };
+      const card: JobCard = { ...was };
+      for (const [k, f] of Object.entries(map)) if (has(i, k)) (card as Record<string, unknown>)[f] = s(i[k]);
+      if (has(i, "stones")) card.stones = i.stones as JobCard["stones"];
+      delete card.updatedAt;
+      delete card.by;
+      return answer(await saveJobCard(s(i.sku), card, s(i.date)), "Saved.");
+    },
+  },
+  {
+    name: "add_shipment",
+    description: "Add a parcel sent by courier to the Shipments page. awb: the tracking number from the receipt.",
+    change: true,
+    fields: { awb: str("AWB (tracking) number."), date: str(`Day it was booked. ${DATE} Default today.`), courier: str("Courier, default Trackon."), to: str("Who it went to."), city: str("City."), contents: str("What is in it: SKUs, samples."), pcs: str("Pieces."), status: str("Status, default Booked.", { enum: SHIPMENT_STATUSES }), note: str("Note.") },
+    required: ["awb"],
+    describe: says("Add shipment"),
+    run: async (i) => answer(await act.addShipment(form({ awb: i.awb, date: i.date, courier: i.courier, to: i.to, city: i.city, contents: i.contents, pcs: i.pcs, status: i.status ?? "Booked", note: i.note })), "Added."),
+  },
+  {
+    name: "set_shipment_status",
+    description: "Mark a shipment Booked, In transit, Delivered or Returned.",
+    change: true,
+    fields: { shipment_id: str("Shipment id from list_shipments."), status: str("New status.", { enum: SHIPMENT_STATUSES }) },
+    required: ["shipment_id", "status"],
+    describe: (i, db) => `Mark shipment ${(db.shipments ?? []).find((x) => x.id === s(i.shipment_id))?.awb ?? s(i.shipment_id)} ${s(i.status)}`,
+    run: async (i, { db }) => answer(await act.setShipmentStatus(find(db.shipments ?? [], i.shipment_id, "shipment").id, s(i.status) as ShipmentStatus), "Marked."),
+  },
+  {
+    name: "delete_shipment",
+    description: "Delete a shipment from the list.",
+    change: true,
+    danger: true,
+    fields: { shipment_id: str("Shipment id.") },
+    required: ["shipment_id"],
+    describe: (i, db) => `Delete shipment ${(db.shipments ?? []).find((x) => x.id === s(i.shipment_id))?.awb ?? s(i.shipment_id)}`,
+    run: async (i, { db }) => answer(await act.deleteShipment(find(db.shipments ?? [], i.shipment_id, "shipment").id), "Deleted."),
+  },
+  { name: "mark_client_request_seen", description: "Mark a client's new request as seen.", change: true, fields: { request_id: str("Request id.") }, required: ["request_id"], describe: says("Mark seen"), run: async (i, { db }) => answer(await act.markRequestSeen(find(db.requests, i.request_id, "client request").id), "Marked seen.") },
+  { name: "add_starter_inventory_items", description: "Add the usual starter items to Inventory (silver, brass, findings, packing…); items already there are skipped.", change: true, fields: {}, describe: () => "Add the starter inventory items", run: async () => answer(await act.addStarterItems(), "Done.") },
+  {
+    name: "clear_sample_data",
+    description: "Clear the demo (sample) entries of one list, to start with real data: orders, weekly output, stones, QC or follow-up calls.",
+    change: true,
+    danger: true,
+    fields: { list: str("Which list.", { enum: SAMPLE_COLLECTIONS }) },
+    required: ["list"],
+    describe: (i) => `Clear everything in ${s(i.list)} (the demo entries)`,
+    run: async (i) => answer(await act.clearSample(s(i.list) as SampleCollection), "Cleared."),
+  },
+  {
+    name: "restore_demo_data",
+    description: "Put the demo data back in every list (replaces orders, stock, staff, clients and the rest; linked sheets and open items stay). Only if the owner clearly asks.",
+    change: true,
+    danger: true,
+    fields: {},
+    describe: () => "Replace all dashboard data with the demo data (linked sheets and open items stay)",
+    run: async () => answer(await act.restoreDemo(), "Done."),
+  },
+  {
+    name: "add_admin",
+    description: "Add an admin: their own username and password for the full dashboard. Needs Super admin open. A password is made unless the owner gave one; the owner sees it on screen (you never do).",
+    change: true,
+    fields: { name: str("Their name."), username: str("Username: 3–30 small letters or digits, no spaces."), password: str("Password (8+ letters), only if the owner gave one.") },
+    required: ["name", "username"],
+    describe: (i) => `Add admin ${s(i.name)} (username ${s(i.username)})`,
+    run: async (i, { host, secure }) => {
+      if (!(await superUnlocked())) throw new ToolProblem("Super admin is locked. Ask the owner to open ⋮ (top right) → Super admin and type the super admin password, then ask again.");
+      const password = s(i.password).length >= 8 ? s(i.password) : newPassword();
+      return answer(await addAdmin(form({ name: i.name, username: i.username, password, address: `${secure ? "https" : "http"}://${host}/login` })), "Added. The username, password and address are on the owner's screen to send them.");
+    },
+  },
+  {
+    name: "new_admin_password",
+    description: "Give an admin a new password (signs them out). Needs Super admin open. One is made unless the owner gave one; the owner sees it on screen.",
+    change: true,
+    fields: { admin_id: str("Admin id from list_admins."), password: str("Password, only if the owner gave one.") },
+    required: ["admin_id"],
+    describe: (i, db) => `New password for admin ${(db.admins ?? []).find((a) => a.id === s(i.admin_id))?.name ?? s(i.admin_id)}`,
+    run: async (i, { host, secure }) => {
+      if (!(await superUnlocked())) throw new ToolProblem("Super admin is locked. Ask the owner to open ⋮ → Super admin first.");
+      const password = s(i.password).length >= 8 ? s(i.password) : newPassword();
+      return answer(await resetAdminPassword(s(i.admin_id), form({ password, address: `${secure ? "https" : "http"}://${host}/login` })), "Changed. The new password is on the owner's screen.");
+    },
+  },
+  {
+    name: "set_admin_active",
+    description: "Turn an admin's sign-in off (signs them out) or on again. Needs Super admin open.",
+    change: true,
+    danger: true,
+    fields: { admin_id: str("Admin id."), active: bool("true: on, false: off.") },
+    required: ["admin_id", "active"],
+    describe: (i, db) => `Turn ${i.active ? "on" : "off"} admin ${(db.admins ?? []).find((a) => a.id === s(i.admin_id))?.name ?? s(i.admin_id)}`,
+    run: async (i) => {
+      if (!(await superUnlocked())) throw new ToolProblem("Super admin is locked. Ask the owner to open ⋮ → Super admin first.");
+      return answer(await setAdminActive(s(i.admin_id), i.active === true), "Done.");
+    },
+  },
+  {
+    name: "delete_admin",
+    description: "Delete an admin for good. Needs Super admin open.",
+    change: true,
+    danger: true,
+    fields: { admin_id: str("Admin id.") },
+    required: ["admin_id"],
+    describe: (i, db) => `Delete admin ${(db.admins ?? []).find((a) => a.id === s(i.admin_id))?.name ?? s(i.admin_id)}`,
+    run: async (i) => {
+      if (!(await superUnlocked())) throw new ToolProblem("Super admin is locked. Ask the owner to open ⋮ → Super admin first.");
+      return answer(await deleteAdmin(s(i.admin_id)), "Deleted.");
+    },
   },
 ];
 
@@ -779,6 +1203,15 @@ async function sheetCell(db: DB, i: Input) {
     if (col < 0) throw new ToolProblem(`No column called “${c}”. Use read_sheet_rows to see the columns.`);
   }
   return { source, tab, col };
+}
+
+/** A column's name as the sheet page keys it, from a name the owner said (any tab, any case). */
+async function columnKey(db: DB, source: Source, name: string) {
+  const want = name.replace(/\s+/g, " ").trim().toLowerCase();
+  const keys = (await readTables(db, source)).flatMap((t) => t.keys).filter(Boolean);
+  const key = keys.find((k) => k.toLowerCase() === want) ?? keys.find((k) => k.toLowerCase().replace(/[^a-z0-9]/g, "") === want.replace(/[^a-z0-9]/g, ""));
+  if (!key) throw new ToolProblem(`No column called “${name}” in ${source.label}. Use read_sheet_rows to see the columns.`);
+  return key;
 }
 
 export const AGENT_TOOLS: AgentTool[] = [...lookups, ...changes];

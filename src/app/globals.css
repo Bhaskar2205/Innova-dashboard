@@ -777,3 +777,195 @@ dialog.modal::backdrop {
     color: transparent;
   }
 }
+
+/* ---------- the sign-in page (app/login) ---------- */
+.login-bg {
+  background:
+    radial-gradient(55% 65% at 30% 38%, rgba(216, 174, 99, 0.16), transparent 62%),
+    radial-gradient(45% 55% at 92% 8%, rgba(216, 174, 99, 0.12), transparent 60%),
+    radial-gradient(50% 60% at 8% 96%, rgba(163, 118, 42, 0.14), transparent 60%),
+    radial-gradient(130% 130% at 50% 40%, #1c1712 0%, #100d0a 72%);
+}
+.login-card {
+  background: linear-gradient(180deg, rgba(255, 248, 235, 0.075), rgba(255, 248, 235, 0.025));
+  border: 1px solid rgba(216, 174, 99, 0.26);
+  box-shadow:
+    0 40px 90px -40px rgba(0, 0, 0, 0.85),
+    0 0 0 1px rgba(0, 0, 0, 0.25),
+    inset 0 1px 0 rgba(255, 248, 235, 0.09);
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+}
+.login-field {
+  background: rgba(255, 248, 235, 0.045);
+  border: 1px solid rgba(216, 174, 99, 0.26);
+  color: #f7e8c4;
+  transition: border-color 0.2s, box-shadow 0.2s, background 0.2s;
+}
+.login-field::placeholder {
+  color: rgba(247, 232, 196, 0.34);
+}
+.login-field:hover {
+  border-color: rgba(216, 174, 99, 0.42);
+}
+.login-field:focus {
+  outline: none;
+  border-color: #d8ae63;
+  background: rgba(255, 248, 235, 0.07);
+  box-shadow: 0 0 0 4px rgba(216, 174, 99, 0.14), 0 8px 24px -12px rgba(216, 174, 99, 0.5);
+}
+.login-field[aria-invalid="true"] {
+  border-color: rgba(240, 164, 154, 0.6);
+}
+.login-shine {
+  position: relative;
+  overflow: hidden;
+}
+.login-shine::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(110deg, transparent 30%, rgba(255, 255, 255, 0.55) 50%, transparent 70%);
+  transform: translateX(-120%);
+  transition: transform 0.9s ease;
+  pointer-events: none;
+}
+.login-shine:hover::after,
+.login-shine:focus-visible::after {
+  transform: translateX(120%);
+}
+.login-draw {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: login-draw 2.6s cubic-bezier(0.6, 0.05, 0.2, 1) forwards;
+}
+@keyframes login-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+.login-fade {
+  opacity: 0;
+  animation: login-fade 1.6s ease forwards;
+}
+@keyframes login-fade {
+  to {
+    opacity: 1;
+  }
+}
+.login-twinkle {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: login-twinkle 3.4s ease-in-out infinite;
+}
+@keyframes login-twinkle {
+  0%,
+  100% {
+    opacity: 0.1;
+    transform: scale(0.5) rotate(0deg);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1) rotate(45deg);
+  }
+}
+.login-spin {
+  transform-origin: 200px 210px;
+  animation: login-spin 80s linear infinite;
+}
+.login-spin-back {
+  transform-origin: 200px 210px;
+  animation: login-spin 120s linear infinite reverse;
+}
+@keyframes login-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.login-sheen {
+  animation: login-sheen 7s ease-in-out 2.6s infinite;
+  transform: translateX(-340px);
+}
+@keyframes login-sheen {
+  0% {
+    transform: translateX(-340px);
+  }
+  40%,
+  100% {
+    transform: translateX(340px);
+  }
+}
+.login-float {
+  animation: login-float 8s ease-in-out infinite;
+}
+@keyframes login-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-12px);
+  }
+}
+.login-dust {
+  opacity: 0;
+  animation: login-dust linear infinite;
+}
+@keyframes login-dust {
+  0% {
+    transform: translateY(0);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.9;
+  }
+  80% {
+    opacity: 0.5;
+  }
+  100% {
+    transform: translateY(-140px);
+    opacity: 0;
+  }
+}
+.login-up {
+  opacity: 0;
+  animation: login-up 0.9s cubic-bezier(0.2, 0.7, 0.2, 1) forwards;
+}
+@keyframes login-up {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .login-draw {
+    animation: none;
+    stroke-dashoffset: 0;
+  }
+  .login-fade,
+  .login-up {
+    animation: none;
+    opacity: 1;
+  }
+  .login-twinkle,
+  .login-spin,
+  .login-spin-back,
+  .login-sheen,
+  .login-float {
+    animation: none;
+  }
+  .login-sheen {
+    opacity: 0;
+  }
+  .login-dust {
+    animation: none;
+    opacity: 0.4;
+  }
+  .login-shine::after {
+    display: none;
+  }
+}

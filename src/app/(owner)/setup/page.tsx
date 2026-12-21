@@ -1,11 +1,17 @@
+import { headers } from "next/headers";
 import Link from "next/link";
 import { getDb } from "@/lib/db";
 import { photoStatus, photoSyncAvailable, type SheetPhotoStatus } from "@/lib/photos";
 import { SheetPhotoLine } from "@/components/photo-status";
 import { SheetPrivacyCard } from "@/components/sheet-privacy";
+import { RobotCheckCard } from "@/components/robot-check-card";
+import { AgentNotifyCard } from "@/components/agent-notify-card";
+import { agentReady } from "@/lib/agent/run";
+import { emailStatus, hideEmail, notifyAddresses } from "@/lib/notify";
 import { discoverTabs, sheetPrivacy, sheetUrl } from "@/lib/sheets/fetch";
 import { num } from "@/lib/format";
 import { canWriteSheets, googleAccount, serviceEmail } from "@/lib/google";
+import { robotCheckStatus } from "@/lib/recaptcha";
 import { staffCan } from "@/lib/staff-access";
 import { bolnaReady } from "@/lib/alerts";
 import { departmentsOf } from "@/lib/sheet-data";
@@ -63,6 +69,9 @@ export default async function SetupPage() {
   const distinct = [...new Map(db.sources.map((s) => [s.spreadsheetId, s])).values()];
   const privacy = await Promise.all(distinct.map(async (source) => ({ source, privacy: await sheetPrivacy(source.spreadsheetId) })));
 
+  // Every address people sign in on, as reCAPTCHA wants them (no https://, no port).
+  const addresses = [...new Set([(await headers()).get("host")?.split(":")[0], process.env.STAFF_DOMAIN, process.env.CLIENT_DOMAIN].flatMap((a) => a?.trim() || []))];
+
   return (
     <>
       <PageHeader
@@ -105,6 +114,10 @@ export default async function SetupPage() {
       </Card>
 
       <SheetPrivacyCard sheets={privacy} account={googleAccount()} />
+
+      <RobotCheckCard status={robotCheckStatus(db)} addresses={addresses} />
+
+      <AgentNotifyCard claude={agentReady()} email={emailStatus()} sendingTo={notifyAddresses().map(hideEmail)} />
 
       <SamplingUpdatesCard db={db} />
 

@@ -49,7 +49,7 @@ export const SAVED_ANSWERS: SavedAnswer[] = [
  * otherwise the words go into the box for the owner to finish.
  */
 export const STARTERS: { label: string; icon: string; text: string; send: boolean }[] = [
-  { label: "What needs my attention today?", icon: "overview", text: "What needs my attention today?", send: true },
+  { label: "Brief me: what's waiting, what's done", icon: "overview", text: "Brief me: what tasks are waiting and what was done today?", send: true },
   { label: "Which samples are late?", icon: "sampling", text: "Which samples are late or urgent?", send: true },
   { label: "What is running low in stock?", icon: "box", text: "What is running low in stock?", send: true },
   { label: "Add a new order…", icon: "orders", text: "Add an order for ", send: false },

@@ -279,6 +279,18 @@ export type Activity = {
   text: string;
 };
 
+/** One task the owner gave the agent (components/agent-chat) and what it changed. */
+export type AgentWork = {
+  id: string;
+  at: string;
+  /** Who asked: "Owner" or the admin's name. */
+  by: string;
+  /** The owner's words, or "Confirmed on screen" when they tapped Yes. */
+  ask: string;
+  /** What was changed, one line each (no PINs or passwords). */
+  did: string[];
+};
+
 /** Collections that started as demo data and can be cleared or replaced by CSV import. */
 export const SAMPLE_COLLECTIONS = ["orders", "weekly", "stones", "qc", "tasks"] as const;
 export type SampleCollection = (typeof SAMPLE_COLLECTIONS)[number];
@@ -376,6 +388,8 @@ export type DB = {
   /** Admins: full dashboard, each with their own username and password (Super admin page). */
   admins?: AdminAccount[];
   activity: Activity[];
+  /** Tasks the owner gave the agent and what it did, oldest first (the newest 300 are kept). */
+  agentLog?: AgentWork[];
   /** Per linked sheet (Source id): owner-only columns and header rows for its sheet page. */
   sheetSettings?: Record<string, SheetSettings>;
   /** Departments with day limits and the person called (missing: DEFAULT_DEPARTMENTS). */
@@ -395,5 +409,7 @@ export type DB = {
     removedSources?: string[];
     /** Signs staff and client sessions when SESSION_SECRET is not set. */
     secret?: string;
+    /** Fingerprint of the reCAPTCHA keys Google has confirmed a tick with (lib/recaptcha). */
+    robotCheck?: string;
   };
 };

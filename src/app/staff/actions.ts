@@ -12,6 +12,7 @@ import { a1Col, a1Tab, asText, canWriteSheets, readRange, writeCells } from "@/l
 import { applyStockMove, describeMove, qty } from "@/lib/inventory";
 import { clearTries, takeTry } from "@/lib/limits";
 import { loadSamplingTracker } from "@/lib/live";
+import { robotProblem } from "@/lib/recaptcha";
 import { markEdited } from "@/lib/sheets/copies";
 import { tabRowsNow } from "@/lib/sheets/fetch";
 import { accessTarget, hasAccess, staffCan } from "@/lib/staff-access";
@@ -50,6 +51,8 @@ export async function staffLogin(_prev: { error?: string; name?: string } | unde
   const name = str(fd, "name", 40);
   const pin = str(fd, "pin", 12).replace(/\s/g, "");
   if (!name || !/^\d{6}$/.test(pin)) return { error: "Enter your name and your 6-digit PIN.", name };
+  const robot = await robotProblem(fd);
+  if (robot) return { error: robot, name };
   const lockKey = `staff:${name.toLowerCase()}`;
   const until = await takeTry(lockKey);
   if (until) return { error: `Too many wrong tries. Please try again after ${until}.`, name };
