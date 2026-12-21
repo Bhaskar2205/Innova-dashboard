@@ -13,7 +13,7 @@ import { hideAmounts, num, todayIso } from "@/lib/format";
 import { createSeed } from "@/lib/seed";
 import { hashSecret, logActivity, sameName } from "@/lib/accounts";
 import { runAlerts } from "@/lib/alerts";
-import { accessTarget, areaLabels, areasFrom, cleanSheetAccess, hasAccess, sheetLabels, sheetsFrom, staffAreas } from "@/lib/staff-access";
+import { accessTarget, areaLabels, areasFrom, cleanSheetAccess, hasAccess, sheetLabels, sheetsFrom, staffAreas, staffCan } from "@/lib/staff-access";
 import { viewer } from "@/lib/viewer";
 import { applyStockMove, describeMove, STARTER_ITEMS } from "@/lib/inventory";
 import { clearTries } from "@/lib/limits";
@@ -495,19 +495,27 @@ export async function addSource(fd: FormData): Promise<Result> {
   }
   const exists = await updateDb((db) => {
     if (db.sources.some((s) => s.spreadsheetId === spreadsheetId && s.kind === kind)) return true;
+    const id = newId("src");
     if (kind === "jobwork" || kind === "sampling") {
       const replaced = db.sources.filter((s) => s.kind === kind).map((s) => s.id);
       db.sources = db.sources.filter((s) => s.kind !== kind);
       db.meta.removedSources = [...new Set([...(db.meta.removedSources ?? []), ...replaced])];
+      // Staff keep what they had on the sheet this one replaces.
+      for (const st of db.staff) {
+        const had = replaced.map((r) => st.sheets?.[r]).find(Boolean);
+        if (had) st.sheets = { ...st.sheets, [id]: had };
+      }
     }
     db.sources.push({
-      id: newId("src"),
+      id,
       label: str(fd, "label", 100) || title || "Google Sheet",
       kind,
       spreadsheetId,
       tabs: kind === "jobwork" ? [{ gid: "0", name: "First tab" }] : kind === "sampling" || kind === "expenses" ? found : [],
       metalFilter: kind === "brass" ? "BRASS" : undefined,
     });
+    // Staff who handle sampling change the new sampling sheet from the dashboard.
+    if (kind === "sampling") for (const st of db.staff) if (st.active && staffCan(st, "sampling")) giveSamplingSheet(db, st);
     return false;
   });
   if (exists) return { error: "That sheet is already linked for this purpose." };
@@ -875,14 +883,26 @@ async function changeAccess(id: string, change: (db: DB, s: StaffMember) => void
 /** Turn dashboard tabs on or off for a staff member. */
 export async function setStaffTabs(id: string, keys: StaffArea[], on: boolean): Promise<Result> {
   const wanted = new Set<string>(Array.isArray(keys) ? keys : []);
-  return changeAccess(id, (_db, s) => {
+  return changeAccess(id, (db, s) => {
     const have = new Set<string>(s.access);
     for (const k of wanted) {
       if (on) have.add(k);
       else have.delete(k);
     }
     s.access = STAFF_AREAS.map((a) => a.key).filter((k) => have.has(k));
+    // Sampling comes with changing the whole sampling sheet here, unless already set for that sheet.
+    if (on && wanted.has("sampling")) giveSamplingSheet(db, s);
   });
+}
+
+/**
+ * Staff who handle sampling change the sampling sheet from the dashboard: they get Edit
+ * everything on it, unless the owner already chose something for them on that sheet.
+ */
+function giveSamplingSheet(db: DB, s: StaffMember) {
+  for (const src of db.sources.filter((x) => x.kind === "sampling")) {
+    if (!s.sheets?.[src.id]) s.sheets = { ...s.sheets, [src.id]: { mode: "all", cols: [] } };
+  }
 }
 
 /** Set what a staff member can do with one linked sheet; null = they can't open it. */

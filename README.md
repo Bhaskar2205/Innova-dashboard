@@ -37,7 +37,7 @@ For everyday use on the office computer, `npm run build && npm start` is faster.
 | --- | --- | --- |
 | Overview | Mixed | Headline figures, weekly output, job workers, stage load, late orders, open items |
 | Sampling | Live: Google Sheets | Samples in progress per brand and step, ready to ship, delivered each month, stones needed, and the sheet's other tabs |
-| Silver batches | Live: Google Sheets | Pick a batch tab: progress through the 13 steps, weights and loss, findings needed, SKU list with photos. Click SKUs ordered, Pieces ordered, Not started or Shipped for those SKUs one by one; **Silver in each department** shows the grams at each step, for the batch or all batches |
+| Silver batches | Live: Google Sheets | Pick a batch tab: progress through the 13 steps, weights and loss, findings needed, SKU list with photos. Click SKUs ordered, Pieces ordered, Not started, Pending (not shipped yet) or Shipped for those SKUs one by one; **Silver in each department** shows the grams at each step, for the batch or all batches |
 | Brass batches | Live: Google Sheets | The same, counting only rows marked BRASS |
 | Job workers | Live: Google Sheets | Totals, one tab per job worker, payment due incl. old balance, every line with photos, "Add call" |
 | Product photos | Live: Google Sheets | Photo gallery of every SKU; click a photo for its SKU code and weights (read live from the batch sheets); **Sync photos from sheets** to refresh |
@@ -378,7 +378,12 @@ sample's step on (done, being worked on by someone, not needed), mark it deliver
 cancelled or hidden, and write the note in the UPDATES column.
 
 - Give it per person: switch **Sampling** on under Staff access. They then see a
-  **Sampling** tile.
+  **Sampling** tile, and **Edit sheet** on the Sampling page: the whole sampling sheet as a
+  sheet page, where they change any cell and add or delete rows (Edit everything on that
+  sheet, given with Sampling unless you already chose something else for them there; change
+  it under Staff access → Google Sheets). Staff don't get the Google link, so every change
+  is made in the dashboard and shows in "Who did what". Linking a sampling sheet on Data &
+  setup gives it to everyone who already has Sampling.
 - Each save writes only the cells that changed, straight into the tracker tab, and shows
   in the activity feed with their name. Before writing, the row is read again and must
   still hold the same SKU, so a row added or moved meanwhile is never overwritten.

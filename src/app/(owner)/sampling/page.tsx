@@ -57,9 +57,17 @@ export default async function SamplingPage({ searchParams }: PageProps<"/samplin
         subtitle="New designs being sampled for each brand: which step each sample is at, what is ready to ship, and what has been delivered."
         actions={
           <>
-            <a className="btn btn-sm" href={sheetUrl(source.spreadsheetId, active?.gid)} target="_blank" rel="noreferrer">
-              Open sheet ↗
-            </a>
+            {/* Changes are made here, in the dashboard's own copy of the sheet grid, which writes straight into Google. */}
+            {(v.role === "owner" || v.me.sheets?.[source.id]) && (
+              <Link className="btn btn-sm btn-primary" href={`/sheets/${source.id}${active?.gid ? `?tab=${active.gid}` : ""}`}>
+                {v.role === "owner" || v.me.sheets?.[source.id]?.mode === "all" || v.me.sheets?.[source.id]?.cols.length ? "Edit sheet" : "See sheet"}
+              </Link>
+            )}
+            {v.role === "owner" && (
+              <a className="btn btn-sm" href={sheetUrl(source.spreadsheetId, active?.gid)} target="_blank" rel="noreferrer">
+                Open in Google ↗
+              </a>
+            )}
             <ActionButton action={refreshSheets.bind(null, { kinds: ["sampling"] })}>Refresh</ActionButton>
           </>
         }
