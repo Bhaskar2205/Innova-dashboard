@@ -13,7 +13,7 @@ import { Lightbox, Thumb } from "./photo-grid";
  * shipped). Each opens the SKUs behind its number, one row per SKU.
  */
 
-type Which = "ordered" | "pieces" | "notStarted" | "shipped";
+type Which = "ordered" | "pieces" | "notStarted" | "pending" | "shipped";
 
 const tileCls =
   "relative block w-full overflow-hidden rounded-2xl border border-border bg-surface px-4 pb-4 pt-4 text-left shadow-card transition-[box-shadow,transform,border-color] duration-200 hover:-translate-y-0.5 hover:border-gold/50 hover:shadow-lift focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] sm:px-5";
@@ -58,17 +58,21 @@ export function BatchStatCards({
   const pieces = skus.reduce((a, s) => a + s.pieces, 0);
   const notStarted = skus.filter((s) => s.furthest < 0);
   const shipped = skus.filter((s) => s.furthest === last);
+  // Pending: not shipped yet, whether started or not.
+  const pending = skus.filter((s) => s.furthest !== last);
+  const pendingPcs = pending.reduce((a, s) => a + s.pieces, 0);
 
   const lists: Record<Which, { title: string; skus: BatchSku[] }> = {
     ordered: { title: "SKUs ordered", skus },
     pieces: { title: "Pieces ordered", skus: [...skus].sort((a, b) => b.pieces - a.pieces) },
     notStarted: { title: "Not started", skus: notStarted },
+    pending: { title: "Pending", skus: pending },
     shipped: { title: "Shipped", skus: shipped },
   };
 
   return (
     <>
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
         <Tile label="SKUs ordered" value={num(skus.length)} note={`${num(lines)} lines incl. parts`} onClick={() => setOpen("ordered")} />
         <Tile label="Pieces ordered" value={num(pieces)} note="Pieces per SKU" onClick={() => setOpen("pieces")} />
         <Tile
@@ -77,6 +81,13 @@ export function BatchStatCards({
           note={`${pct(skus.length ? notStarted.length / skus.length : 0)} of SKUs have no step filled`}
           tone={skus.length && notStarted.length / skus.length > 0.5 ? "warning" : undefined}
           onClick={() => setOpen("notStarted")}
+        />
+        <Tile
+          label="Pending"
+          value={num(pending.length)}
+          note={`${num(pendingPcs)} pcs not shipped yet`}
+          tone={pending.length === 0 && skus.length > 0 ? "good" : undefined}
+          onClick={() => setOpen("pending")}
         />
         <Tile
           label="Shipped"
@@ -162,6 +173,8 @@ function SkuListDialog({
                 ? "Pieces ordered for each SKU, most first."
                 : which === "notStarted"
                   ? "SKUs with nothing written in any step column yet."
+                  : which === "pending"
+                    ? "SKUs not shipped yet (nothing in SHIPPED), with the step each has reached."
                   : which === "shipped"
                     ? "SKUs with an entry in SHIPPED, with the quantity and weight shipped."
                     : "Every ordered SKU, in the sheet's order."}
