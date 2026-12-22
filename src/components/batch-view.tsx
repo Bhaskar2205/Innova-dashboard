@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import Link from "next/link";
 import { getDb } from "@/lib/db";
 import { batchList, loadBatch } from "@/lib/live";
@@ -152,20 +153,45 @@ export async function BatchView({ kind, batchId, owner = false }: { kind: "silve
             <div className="space-y-5">
               <Card title="Weights" subtitle="Grams, summed over ordered lines">
                 <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 text-sm">
-                  <dt className="text-ink-2">Casting weight</dt>
-                  <dd className="tnum text-right">{num(d.weights.cast, 2)} g</dd>
-                  <dt className="text-ink-2">Shipped weight</dt>
-                  <dd className="tnum text-right">{num(d.weights.shipped, 2)} g</dd>
-                  <dt className="text-ink-2">Runner</dt>
-                  <dd className="tnum text-right">{num(d.weights.runner, 2)} g</dd>
-                  <dt className="text-ink-2">Dust</dt>
-                  <dd className="tnum text-right">{num(d.weights.dust, 2)} g</dd>
-                  <dt className="font-medium">Loss</dt>
-                  <dd className="tnum text-right font-medium">
-                    {num(d.weights.loss, 2)} g{lossPct !== null && <span className="text-ink-2"> · {pct(lossPct, 1)}</span>}
-                  </dd>
+                  {(
+                    [
+                      ["cast", "Casting weight"],
+                      ["shipped", "Shipped weight"],
+                      ["runner", "Runner"],
+                      ["dust", "Dust"],
+                      ["loss", "Loss"],
+                    ] as const
+                  ).map(([k, name]) => {
+                    const strong = k === "loss";
+                    const found = d.weightColumns[k];
+                    return (
+                      <Fragment key={k}>
+                        <dt className={strong ? "font-medium" : "text-ink-2"} title={found ? `Read from the ${found} column` : undefined}>
+                          {name}
+                        </dt>
+                        <dd className={`tnum text-right ${strong ? "font-medium" : ""}`}>
+                          {found ? (
+                            <>
+                              {num(d.weights[k], 2)} g
+                              {strong && lossPct !== null && <span className="text-ink-2"> · {pct(lossPct, 1)}</span>}
+                            </>
+                          ) : (
+                            <span className="text-xs font-normal text-ink-3">not in this tab</span>
+                          )}
+                        </dd>
+                      </Fragment>
+                    );
+                  })}
                 </dl>
-                {d.weights.cast === 0 && <p className="mt-3 text-xs text-ink-3">No casting weights entered in this tab yet.</p>}
+                {d.weightColumns.cast && d.weights.cast === 0 && <p className="mt-3 text-xs text-ink-3">No casting weights entered in this tab yet.</p>}
+                {Object.values(d.weightColumns).some((c) => c) && (
+                  <p className="mt-3 text-xs text-ink-3">
+                    Read from:{" "}
+                    {Object.values(d.weightColumns)
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </p>
+                )}
               </Card>
 
               <Card title="Findings needed" subtitle="From the totals row at the top of the tab" pad={false}>

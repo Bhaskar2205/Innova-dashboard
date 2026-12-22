@@ -70,6 +70,8 @@ export type BatchData = {
   refErrors: number;
   excludedOtherMetal: number;
   weights: { cast: number; shipped: number; runner: number; dust: number; loss: number };
+  /** The tab's column each weight was read from, or null when the tab has no such column. */
+  weightColumns: { cast: string | null; shipped: string | null; runner: string | null; dust: string | null; loss: string | null };
   findings: Finding[];
   /** Metal at each of the 13 steps right now (see StepMetal). */
   metalAt: StepMetal[];
@@ -112,6 +114,36 @@ export function stepStart(H: string[]) {
   return { wax, anchor: wax >= 0 ? wax : order };
 }
 
+const WT = /\b(WT|WEIGHT|WGT|GM|GMS|GRAM|GRAMS|G)\b/;
+const QTY = /\b(QTY|PCS|PIECES|QUANTITY|NOS)\b/;
+const PCT = /%|PERCENT|PER CENT/;
+
+/** A number of grams (or pieces) as typed: "12.5", "12.5 g", "12.5gm", "1,204.30 GMS". */
+function grams(v: string): number {
+  return toNumber(v.replace(/\s*(g|gm|gms|gram|grams|gr|pcs|pc|nos)\.?\s*$/i, "")) ?? 0;
+}
+
+/**
+ * Each column's heading, made plain for matching (upper case, punctuation as spaces).
+ * Where a heading is merged over two or more columns, the sheet names only the first
+ * cell; the others get that name plus the unit written under them (CASTING | "" over
+ * QTY | WT reads CASTING QTY, CASTING WT).
+ */
+function columnLabels(rows: string[][], hi: number): string[] {
+  const plain = (c: string | undefined) => norm(c).replace(/[^A-Z0-9%]+/g, " ").trim();
+  const under = (rows[hi + 1] ?? []).map(plain);
+  const isUnit = (u: string) => /^(WT|WEIGHT|WGT|GM|GMS|GRAM|GRAMS|QTY|PCS|PIECES)$/.test(u);
+  let group = "";
+  return rows[hi].map(plain).map((h, i) => {
+    const u = under[i] ?? "";
+    if (h) {
+      group = h;
+      return isUnit(u) && !h.includes(u) ? `${h} ${u}` : h;
+    }
+    return group && isUnit(u) ? `${group} ${u}` : "";
+  });
+}
+
 /** A weight column of the SKU's own details (before ORDER): its header names WT or WEIGHT, not QTY. */
 export const isWeightHeader = (h: string) => /\bWT\b|WEIGHT/.test(h) && !h.includes("QTY");
 
@@ -135,11 +167,22 @@ export function parseBatch(rows: string[][], opts: { metalFilter?: string } = {}
 
   const castingHdr = after((h) => h === "CASTING");
   const castQty = after((h) => h === "CASTING QTY") >= 0 ? after((h) => h === "CASTING QTY") : castingHdr >= 0 ? find((h) => h === "QTY", castingHdr) : -1;
-  const castWt =
-    after((h) => h === "CASTING WEIGHT") >= 0 ? after((h) => h === "CASTING WEIGHT") : castingHdr >= 0 ? find((h) => h === "WEIGHT", castingHdr) : -1;
+  /*
+   * Weight columns are spelled many ways (CASTING WT., CAST WEIGHT (GM), SHIPPED WEIGHT,
+   * DISPATCH WT, LOSS GMS...), and some tabs put a merged heading (CASTING) over a second
+   * row of QTY | WT. The usual spelling is looked for first, then a looser match (see looseCol).
+   */
+  const L = columnLabels(rows, hi);
+  const loose = (re: RegExp, also?: RegExp) => (anchor >= 0 ? L.findIndex((h, i) => i >= anchor && re.test(h) && (!also || also.test(h)) && !PCT.test(h)) : -1);
+  const pick = (...cols: number[]) => cols.find((c) => c >= 0) ?? -1;
+  const castWt = pick(
+    after((h) => h === "CASTING WEIGHT"),
+    castingHdr >= 0 ? find((h) => h === "WEIGHT", castingHdr) : -1,
+    loose(/\bCAST(ING)?\b/, WT),
+  );
   const castDate = after((h) => h === "DATE");
-  const shippedWt = after((h) => h === "SHIPPED WT" || h === "SHIPPED GM");
-  const shippedQty = after((h) => h === "SHIPPED QTY" || h === "SHIPPED PCS");
+  const shippedWt = pick(after((h) => h === "SHIPPED WT" || h === "SHIPPED GM"), loose(/SHIP|DISPATCH/, WT));
+  const shippedQty = pick(after((h) => h === "SHIPPED QTY" || h === "SHIPPED PCS"), loose(/SHIP|DISPATCH/, QTY));
 
   const stepCols: number[][] = [
     [wax],
@@ -161,9 +204,11 @@ export function parseBatch(rows: string[][], opts: { metalFilter?: string } = {}
   const attrCols = H.map((h, i) => i).filter((i) => i !== col.dye && i < (col.order >= 0 ? col.order : wax >= 0 ? wax : H.length) && isWeightHeader(H[i]));
   const attrLabel = (i: number) => (rows[hi][i] ?? "").replace(/\s+/g, " ").trim();
 
-  const runner = after((h) => h === "RUNNER");
-  const dust = after((h) => h === "DUST");
-  const loss = after((h) => h === "LOSS");
+  const runner = pick(after((h) => h === "RUNNER"), loose(/RUNNER/));
+  const dust = pick(after((h) => h === "DUST"), loose(/\bDUST\b/));
+  const loss = pick(after((h) => h === "LOSS"), loose(/^LOSS\b/), loose(/\bLOSS\b/));
+  const shown = (i: number) => (i >= 0 ? L[i] : null);
+  const weightColumns = { cast: shown(castWt), shipped: shown(shippedWt), runner: shown(runner), dust: shown(dust), loss: shown(loss) };
   // Newer tabs add summary columns after LOSS (CASTING PENDING, TOTAL METAL WT. RECEIVED,
   // METAL LOSS, LOSS %): they are not findings, so the findings start after the last of them.
   const stepsEnd = Math.max(
@@ -264,16 +309,16 @@ export function parseBatch(rows: string[][], opts: { metalFilter?: string } = {}
       }
     });
 
-    const cw = toNumber(cell(r, castWt)) ?? 0;
-    const sw = toNumber(cell(r, shippedWt)) ?? 0;
+    const cw = grams(cell(r, castWt));
+    const sw = grams(cell(r, shippedWt));
     s.castWt += cw;
     s.shippedWt += sw;
-    s.shippedQty += toNumber(cell(r, shippedQty)) ?? 0;
+    s.shippedQty += grams(cell(r, shippedQty));
     weights.cast += cw;
     weights.shipped += sw;
-    weights.runner += toNumber(cell(r, runner)) ?? 0;
-    weights.dust += toNumber(cell(r, dust)) ?? 0;
-    weights.loss += toNumber(cell(r, loss)) ?? 0;
+    weights.runner += grams(cell(r, runner));
+    weights.dust += grams(cell(r, dust));
+    weights.loss += grams(cell(r, loss));
   }
 
   const list = [...skus.values()];
@@ -315,6 +360,7 @@ export function parseBatch(rows: string[][], opts: { metalFilter?: string } = {}
     refErrors,
     excludedOtherMetal,
     weights,
+    weightColumns,
     findings: parseFindings(rows, hi, H, stepsEnd),
   };
 }
