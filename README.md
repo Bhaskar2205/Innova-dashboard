@@ -328,6 +328,12 @@ those keys; until then nobody is locked out. The try limits stay on. If Google c
 reached, sign-in goes on with the password and try limits alone. To turn the check off,
 delete both keys and redeploy.
 
+If the box says **"ERROR for site owner: Invalid key type"**, the keys are the score type
+(v3), which Google's form picks unless you change it. A key's type can't be changed: make a
+new key with **Challenge (v2) → "I'm not a robot" Checkbox**, replace both keys in Vercel and
+redeploy. "Invalid domain for site key" means the site's address is missing from the key's
+domain list in Google's reCAPTCHA admin.
+
 ## Innov Creaton Agent (the chat button)
 
 The gold button at the bottom right of the owner's dashboard (never shown to staff or
