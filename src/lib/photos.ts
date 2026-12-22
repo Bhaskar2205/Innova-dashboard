@@ -487,6 +487,8 @@ async function syncSheet(group: SheetGroup, known: Set<string>, deadline: number
   const anchorsBySheet = buf ? readAnchors(unzipSync(buf, { filter: (f) => f.name.endsWith(".xml") || f.name.endsWith(".rels") })) : new Map<string, Anchor[]>();
   let matched = 0;
   let webViews = 0;
+  /** Part of the sheet could not be read this time (download failed, a tab unreadable): earlier pictures stay. */
+  let incomplete = !!xlsxError;
   /** Pictures (or whole tabs) left for the next run, which then comes within the hour. */
   let left = 0;
 
@@ -501,14 +503,19 @@ async function syncSheet(group: SheetGroup, known: Set<string>, deadline: number
       if (!anchors?.length) {
         // No pictures over cells: the tab's pictures are in cells, listed in its web view (col -1: in the row, column not known).
         let pics: Map<number, string> | null = null;
-        if (Date.now() < deadline - 60_000) pics = await tabPictures(group.id, tab.gid).catch(() => null);
-        else left++;
+        if (Date.now() < deadline - 60_000) {
+          pics = await tabPictures(group.id, tab.gid).catch(() => null);
+          if (!pics) incomplete = true;
+        } else left++;
         if (pics) webViews++;
         anchors = pics ? [...pics].map(([row, src]) => ({ row, col: -1, media: src })) : [];
       }
       if (!anchors.length) continue;
       const rows = await tabRowsNow(group.id, tab.gid).catch(() => null);
-      if (!rows) continue;
+      if (!rows) {
+        incomplete = true;
+        continue;
+      }
 
       if (source.kind === "jobwork") {
         const hi = findHeader(rows, (h) => h.includes("COLLECTION") && h.includes("RATE"));
@@ -661,12 +668,42 @@ async function syncSheet(group: SheetGroup, known: Set<string>, deadline: number
     if (!v.urls.some(Boolean)) delete parts[k];
   }
 
-  const note = left ? "some pictures were left for the next run, within the hour" : !wanted.size && !matched ? "no pictures found in the IMAGE column of the picked tabs" : undefined;
-  const fullAt = full && !left ? new Date().toISOString() : prev?.fullAt;
-  return { skus, jobwork, samples: {}, parts, fullAt, partial: left > 0, saved: toSave.length, note };
+  // A run that couldn't read everything must not wipe pictures it never got to see: keep
+  // every earlier one this run didn't replace, and try again within the hour.
+  if (incomplete || left) keepEarlier(prev, known, { skus, jobwork, parts });
+
+  const note = xlsxError
+    ? `the Excel download failed (${errText(xlsxError)}); earlier pictures kept, trying again within the hour`
+    : incomplete
+      ? "some tabs could not be read; earlier pictures kept, trying again within the hour"
+      : left
+        ? "some pictures were left for the next run, within the hour"
+        : !wanted.size && !matched
+          ? "no pictures found in the IMAGE column of the picked tabs"
+          : undefined;
+  const fullAt = full && !left && !incomplete ? new Date().toISOString() : prev?.fullAt;
+  return { skus, jobwork, samples: {}, parts, fullAt, partial: left > 0 || incomplete, saved: toSave.length, note };
 }
 
 const isLink = (media: string) => /^https?:\/\//.test(media);
+
+/** Put back each earlier picture this run didn't give again, if its file is still kept. */
+function keepEarlier(
+  prev: SheetPhotos | undefined,
+  known: Set<string>,
+  now: { skus?: Record<string, SkuPhoto>; jobwork?: Record<string, JobPhoto>; parts?: Record<string, PartPhotos>; samples?: Record<string, SamplePhoto> },
+) {
+  if (!prev) return;
+  const kept = (url: string | undefined) => !!url && known.has(fileOf(url));
+  const carry = <T extends { url: string }>(from: Record<string, T> | undefined, to: Record<string, T> | undefined) => {
+    if (!from || !to) return;
+    for (const [k, v] of Object.entries(from)) if (!to[k] && kept(v.url)) to[k] = v;
+  };
+  carry(prev.skus, now.skus);
+  carry(prev.jobwork, now.jobwork);
+  carry(prev.samples, now.samples);
+  if (now.parts) for (const [k, v] of Object.entries(prev.parts ?? {})) if (!now.parts[k] && v.urls.some(kept)) now.parts[k] = v;
+}
 
 /** A tab's in-cell pictures: sheet row (0-based) → picture link, from its web view. */
 async function tabPictures(spreadsheetId: string, gid: string): Promise<Map<number, string>> {
@@ -700,6 +737,7 @@ async function syncSamplingSheet(group: SheetGroup, known: Set<string>, deadline
   const samples: Record<string, SamplePhoto> = {};
   const wanted = new Map<string, string[]>(); // picture link -> SKU keys
   let pages = 0;
+  let incomplete = false;
 
   for (const source of group.sources) {
     for (const tab of source.tabs) {
@@ -709,7 +747,10 @@ async function syncSamplingSheet(group: SheetGroup, known: Set<string>, deadline
       const pics = rowPictures(html);
       if (!pics.size) continue;
       const rows = await tabRowsNow(group.id, tab.gid).catch(() => null);
-      if (!rows) continue;
+      if (!rows) {
+        incomplete = true;
+        continue;
+      }
       const hi = findHeader(rows, (h) => h.includes("SKU"));
       if (hi < 0) continue;
       const cSku = rows[hi].map(norm).indexOf("SKU");
@@ -752,10 +793,17 @@ async function syncSamplingSheet(group: SheetGroup, known: Set<string>, deadline
   });
   await savePhotos(toSave);
   for (const [k, v] of Object.entries(samples)) if (!v.url) delete samples[k];
+  if (incomplete || left) keepEarlier(prev, known, { samples });
 
-  const note = !wanted.size ? "no pictures found next to a SKU" : left ? `${left} pictures left for the next run` : undefined;
-  const fullAt = full && !left ? new Date().toISOString() : prev?.fullAt;
-  return { skus: {}, jobwork: {}, samples, fullAt, partial: left > 0, saved: toSave.length, note };
+  const note = incomplete
+    ? "some tabs could not be read; earlier pictures kept, trying again within the hour"
+    : !wanted.size
+      ? "no pictures found next to a SKU"
+      : left
+        ? `${left} pictures left for the next run`
+        : undefined;
+  const fullAt = full && !left && !incomplete ? new Date().toISOString() : prev?.fullAt;
+  return { skus: {}, jobwork: {}, samples, fullAt, partial: left > 0 || incomplete, saved: toSave.length, note };
 }
 
 let localLock = false;
