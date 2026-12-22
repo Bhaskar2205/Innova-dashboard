@@ -109,7 +109,8 @@ margin of every page; other browsers print it once, after the last line.
 - Google Sheets are read live. Pages open at once from the last copy of each sheet, kept
   with your data (in the online database, or in `data/sheets/` on the office computer). If
   that copy is more than 2 minutes old, the open page checks Google in the background and
-  shows the new figures by itself. **Refresh** checks straight away. Only a sheet that was
+  shows the new figures by itself. A page left open checks again every 2 minutes while it is
+  on screen (never while someone is typing in a box). **Refresh** checks straight away. Only a sheet that was
   never opened before has to be waited for. Sheets change only when someone edits them here: on the
   [sheet pages](#sheet-pages-synced-with-google), or staff you allow updating the sampling
   sheet (see [Staff updates to the sampling sheet](#staff-updates-to-the-sampling-sheet)).

@@ -79,22 +79,37 @@ export type BatchData = {
 
 const norm = (s: string | undefined) => (s ?? "").replace(/\s+/g, " ").trim().toUpperCase();
 const EMPTY = new Set(["", "0", "-", "--", "FALSE", "N/A", "NA"]);
+/** A real entry at a step: not blank, not a sheet error, and not a formula's 0 / 0.00. */
 const isEntry = (v: string | undefined) => {
   const t = (v ?? "").trim();
-  return !EMPTY.has(t.toUpperCase()) && !t.startsWith("#");
+  return !EMPTY.has(t.toUpperCase()) && !t.startsWith("#") && toNumber(t) !== 0;
 };
 
 /**
- * The header row: one of the first 15 rows naming ORDER, a WAX step and DYE NO. Some tabs
- * keep an older header row above the real one (SH 30 NOV has SKU… on row 4 and BRAND SKU…
- * on row 5), so the last such row counts: it sits right above the data.
+ * The header row: one of the first 15 rows naming ORDER, a WAX or INJECTING step and DYE NO.
+ * Some tabs keep an older header row above the real one (SH 30 NOV has SKU… on row 4 and
+ * BRAND SKU… on row 5), so the last such row counts: it sits right above the data.
  */
 export function batchHeaderRow(rows: string[][]) {
   let hi = -1;
   rows.slice(0, 15).forEach((r, i) => {
-    if (r.some((c) => norm(c) === "ORDER") && r.some((c) => norm(c).includes("WAX")) && r.some((c) => norm(c).includes("DYE"))) hi = i;
+    const has = (pred: (h: string) => boolean) => r.some((c) => pred(norm(c)));
+    if (has((h) => h === "ORDER") && has((h) => h.includes("WAX") || h.includes("INJECT")) && has((h) => h.includes("DYE"))) hi = i;
   });
   return hi;
+}
+
+/**
+ * Where the production steps start. Older tabs name the first step "WAX - INJECTING"; newer
+ * ones (SH 7TH JULY) call it "TOTAL INJECTING". When neither is there, the steps still come
+ * after ORDER, so ORDER is the anchor. Returns the wax step's column (-1 when none) and the anchor.
+ */
+export function stepStart(H: string[]) {
+  const order = H.indexOf("ORDER");
+  const from = Math.max(order, 0);
+  let wax = H.findIndex((h, i) => i >= from && (h.startsWith("WAX - INJECT") || h.startsWith("WAX INJECT") || h === "WAX-INJECTING"));
+  if (wax < 0) wax = H.findIndex((h, i) => i >= from && h.includes("INJECT") && !h.includes("QTY"));
+  return { wax, anchor: wax >= 0 ? wax : order };
 }
 
 /** A weight column of the SKU's own details (before ORDER): its header names WT or WEIGHT, not QTY. */
@@ -102,9 +117,10 @@ export const isWeightHeader = (h: string) => /\bWT\b|WEIGHT/.test(h) && !h.inclu
 
 export function parseBatch(rows: string[][], opts: { metalFilter?: string } = {}): BatchData {
   const hi = batchHeaderRow(rows);
-  if (hi < 0) throw new Error("Could not find the header row (ORDER, DYE NO, WAX - INJECTING) in this tab.");
+  if (hi < 0) throw new Error("Could not find the header row (ORDER, DYE NO, WAX - INJECTING or TOTAL INJECTING) in this tab.");
   const H = rows[hi].map(norm);
   const find = (pred: (h: string) => boolean, from = 0) => H.findIndex((h, i) => i >= from && pred(h));
+  const { wax, anchor } = stepStart(H);
 
   const col = {
     sku: find((h) => h === "BRAND SKU" || h === "SKU"),
@@ -115,8 +131,7 @@ export function parseBatch(rows: string[][], opts: { metalFilter?: string } = {}
     dye: find((h) => h === "DYE NO"),
     order: find((h) => h === "ORDER"),
   };
-  const wax = find((h) => h.startsWith("WAX - INJECT") || h.startsWith("WAX INJECT") || h === "WAX-INJECTING");
-  const after = (pred: (h: string) => boolean) => (wax >= 0 ? find(pred, wax) : -1);
+  const after = (pred: (h: string) => boolean) => (anchor >= 0 ? find(pred, anchor) : -1);
 
   const castingHdr = after((h) => h === "CASTING");
   const castQty = after((h) => h === "CASTING QTY") >= 0 ? after((h) => h === "CASTING QTY") : castingHdr >= 0 ? find((h) => h === "QTY", castingHdr) : -1;
@@ -128,7 +143,7 @@ export function parseBatch(rows: string[][], opts: { metalFilter?: string } = {}
 
   const stepCols: number[][] = [
     [wax],
-    [after((h) => h.includes("CLEANING") || h.includes("TREE"))],
+    [after((h) => h.includes("CLEANING")), after((h) => h.includes("TREE"))],
     [castQty, castWt, castingHdr, castDate],
     [after((h) => h.includes("HANDOVER 1") || h === "H1")],
     [after((h) => h.includes("FILLING") || h.includes("FILING"))],
@@ -149,6 +164,18 @@ export function parseBatch(rows: string[][], opts: { metalFilter?: string } = {}
   const runner = after((h) => h === "RUNNER");
   const dust = after((h) => h === "DUST");
   const loss = after((h) => h === "LOSS");
+  // Newer tabs add summary columns after LOSS (CASTING PENDING, TOTAL METAL WT. RECEIVED,
+  // METAL LOSS, LOSS %): they are not findings, so the findings start after the last of them.
+  const stepsEnd = Math.max(
+    loss,
+    shippedQty,
+    shippedWt,
+    dust,
+    after((h) => h.startsWith("CASTING PENDING")),
+    after((h) => h.startsWith("TOTAL METAL WT") || h.startsWith("TOTAL METAL WEIGHT")),
+    after((h) => h === "METAL LOSS"),
+    after((h) => h.startsWith("LOSS %") || h === "LOSS%"),
+  );
 
   const skus = new Map<string, BatchSku>();
   let lines = 0;
@@ -288,15 +315,33 @@ export function parseBatch(rows: string[][], opts: { metalFilter?: string } = {}
     refErrors,
     excludedOtherMetal,
     weights,
-    findings: parseFindings(rows, hi, H, Math.max(loss, shippedQty, shippedWt, dust)),
+    findings: parseFindings(rows, hi, H, stepsEnd),
   };
 }
 
-/** Findings (locks, push backs, chains, balls...) needed, from the totals row at the top of the tab. */
+/**
+ * Findings (locks, push backs, chains, balls...) needed, from the totals row at the top of the
+ * tab. A tab with no totals row gets each column summed over its lines instead.
+ */
 function parseFindings(rows: string[][], hi: number, H: string[], lastStepCol: number): Finding[] {
   if (lastStepCol < 0) return [];
   const unitRow = (rows[hi + 1] ?? []).map(norm);
-  const totals = rows.slice(0, hi).find((r) => r.slice(lastStepCol + 1).some((c) => toNumber(c) !== null)) ?? [];
+  const hasTotals = (r: string[]) => r.slice(lastStepCol + 1).some((c) => toNumber(c) !== null);
+  let totals: (string | number)[] = rows.slice(0, hi).find(hasTotals) ?? [];
+  if (!totals.length) {
+    const sums: number[] = [];
+    for (const r of rows.slice(hi + 1)) {
+      for (let i = lastStepCol + 1; i < H.length; i++) {
+        const n = toNumber(r[i]);
+        if (n) sums[i] = (sums[i] ?? 0) + n;
+      }
+    }
+    totals = sums;
+  }
+  const total = (i: number) => {
+    const v = totals[i];
+    return typeof v === "number" ? Math.round(v * 1000) / 1000 : toNumber(v);
+  };
   const out: Finding[] = [];
   const isWt = (i: number) => (H[i].includes("WT") && !H[i].includes("QTY")) || unitRow[i] === "WT";
   for (let i = lastStepCol + 1; i < H.length; i++) {
@@ -313,8 +358,8 @@ function parseFindings(rows: string[][], hi: number, H: string[], lastStepCol: n
     const name = (H[wCol].includes("WT") ? H[wCol] : H[qCol >= 0 ? qCol : wCol])
       .replace(/\s*\b(WT|QTY)\b\.?\s*$/i, "")
       .trim();
-    const weight = toNumber(totals[wCol]);
-    const qty = qCol >= 0 ? toNumber(totals[qCol]) : null;
+    const weight = total(wCol);
+    const qty = qCol >= 0 ? total(qCol) : null;
     if (!weight && !qty) continue;
     out.push({ name: titleCase(name), qty, weight });
   }

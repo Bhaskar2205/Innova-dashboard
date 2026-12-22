@@ -3,7 +3,7 @@ import { toNumber } from "./csv";
 import { date as showDate, todayIso } from "./format";
 import type { BatchRef } from "./live";
 import { partsKey, readPhotoIndex, skuKey } from "./photos";
-import { batchHeaderRow, isWeightHeader } from "./sheets/batch";
+import { batchHeaderRow, isWeightHeader, stepStart } from "./sheets/batch";
 import { fetchTabRows } from "./sheets/fetch";
 import { parseDate } from "./tracking";
 import type { JobCard, JobCardStone } from "./types";
@@ -81,10 +81,10 @@ function findColumns(H: string[]) {
   const find = (pred: (h: string) => boolean, from = 0, to = H.length) => H.findIndex((h, i) => i >= from && i < to && pred(h));
   const pick = (...cols: number[]) => cols.find((c) => c >= 0) ?? -1;
   const order = find((h) => h === "ORDER");
-  const wax = find((h) => h.startsWith("WAX - INJECT") || h.startsWith("WAX INJECT") || h === "WAX-INJECTING");
+  const { wax, anchor } = stepStart(H);
   // The SKU's own details come before ORDER; the steps after the wax column.
   const details = order >= 0 ? order : wax >= 0 ? wax : H.length;
-  const after = (pred: (h: string) => boolean) => (wax >= 0 ? find(pred, wax) : -1);
+  const after = (pred: (h: string) => boolean) => (anchor >= 0 ? find(pred, anchor) : -1);
   const castingHdr = after((h) => h === "CASTING");
   return {
     sku: find((h) => h === "BRAND SKU" || h === "SKU"),
@@ -220,7 +220,7 @@ export async function loadJobCard(ref: BatchRef, code: string, dateKey = ""): Pr
     return { ok: false, error: e instanceof Error ? e.message : String(e) };
   }
   const hi = batchHeaderRow(rows);
-  if (hi < 0) return { ok: false, error: "Could not find the header row (ORDER, DYE NO, WAX - INJECTING) in this tab." };
+  if (hi < 0) return { ok: false, error: "Could not find the header row (ORDER, DYE NO, WAX - INJECTING or TOTAL INJECTING) in this tab." };
   const H = rows[hi].map(norm);
   const c = findColumns(H);
   const weightCols = H.map((_, i) => i).filter((i) => i !== c.dye && i < c.details && isWeightHeader(H[i]));
