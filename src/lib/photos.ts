@@ -97,8 +97,8 @@ type PhotoStore = { sheets: Record<string, SheetPhotos> };
 /** The single index written before photos were kept per sheet. */
 const LEGACY = "earlier-sync";
 
-/** 2: pictures in cells are read too. 3: part pictures kept per tab. Sheets last fetched by an earlier version are fetched again. */
-const PHOTO_SYNC_VERSION = 3;
+/** 2: pictures in cells are read too. 3: part pictures kept per tab. 4: in-cell pictures also in tabs that have some over cells. Sheets last fetched by an earlier version are fetched again. */
+const PHOTO_SYNC_VERSION = 4;
 
 export const skuKey = (s: string) => s.replace(/\s+/g, " ").trim().toUpperCase();
 const norm = (s: string | undefined) => (s ?? "").replace(/\s+/g, " ").trim().toUpperCase();
@@ -499,16 +499,21 @@ async function syncSheet(group: SheetGroup, known: Set<string>, deadline: number
 
   for (const source of group.sources) {
     for (const tab of source.tabs) {
-      let anchors = anchorsBySheet.get(tab.name) ?? [...anchorsBySheet.entries()].find(([n]) => n.trim() === tab.name.trim())?.[1];
-      if (!anchors?.length) {
-        // No pictures over cells: the tab's pictures are in cells, listed in its web view (col -1: in the row, column not known).
-        let pics: Map<number, string> | null = null;
-        if (Date.now() < deadline - 60_000) {
-          pics = await tabPictures(group.id, tab.gid).catch(() => null);
-          if (!pics) incomplete = true;
-        } else left++;
-        if (pics) webViews++;
-        anchors = pics ? [...pics].map(([row, src]) => ({ row, col: -1, media: src })) : [];
+      // Pictures over cells come from the Excel download. Pictures in cells are only in the
+      // tab's web view (col -1: in the row, column not known). One tab often has both (a few
+      // pasted over cells, the rest in cells), so the web view is always read too, and gives
+      // each row that has no picture over its cells.
+      const over = anchorsBySheet.get(tab.name) ?? [...anchorsBySheet.entries()].find(([n]) => n.trim() === tab.name.trim())?.[1] ?? [];
+      const anchors: Anchor[] = [...over];
+      let pics: Map<number, string> | null = null;
+      if (Date.now() < deadline - 60_000) {
+        pics = await tabPictures(group.id, tab.gid).catch(() => null);
+        if (!pics) incomplete = true;
+      } else left++;
+      if (pics) {
+        webViews++;
+        const covered = new Set(over.map((a) => a.row));
+        for (const [row, src] of pics) if (!covered.has(row)) anchors.push({ row, col: -1, media: src });
       }
       if (!anchors.length) continue;
       const rows = await tabRowsNow(group.id, tab.gid).catch(() => null);
