@@ -26,8 +26,11 @@ export type Copy<T> = {
   value: T;
 };
 
-/** A copy older than this is checked with Google when someone opens a page that shows it. */
-const FRESH_MS = 2 * 60_000;
+/**
+ * A copy older than this is checked with Google when someone opens a page that shows it,
+ * and an open page has its copies checked again this often (components/sheet-watch).
+ */
+export const FRESH_MS = 2 * 60_000;
 const KEEP_SECONDS = 30 * 24 * 3600;
 
 const zip = promisify(gzip);
@@ -132,7 +135,8 @@ export function toCheck(limitMs = FRESH_MS) {
   const now = Date.now();
   const shown = [...shownHere()];
   const old = shown.filter(([, c]) => !c.first && (c.edited || now - c.at > limitMs)).map(([name, c]) => ({ name, v: c.v, at: c.at }));
-  return { old, since: Math.min(now, ...old.map((c) => c.at)), first: shown.some(([, c]) => c.first) };
+  const all = shown.map(([name, c]) => ({ name, v: c.v }));
+  return { old, all, since: Math.min(now, ...old.map((c) => c.at)), first: shown.some(([, c]) => c.first) };
 }
 
 /**

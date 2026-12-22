@@ -227,19 +227,21 @@ const JUST_NOW_MS = 30_000;
 /**
  * Check copies a page is showing with Google. `shown` is what the browser has: each
  * copy's public name and version. Says whether anything is different now.
+ * `freshMs`: a copy read from Google this recently is taken as it is (an open page checking
+ * again every few minutes: however many pages are open, Google is asked once in that time).
  */
-export function checkShown(db: DB, shown: [string, string][]): Promise<{ changed: boolean; problems: string[] }> {
+export function checkShown(db: DB, shown: [string, string][], freshMs = JUST_NOW_MS): Promise<{ changed: boolean; problems: string[] }> {
   // Can wait: pages being opened get Google's reads first.
-  return inBackground(() => checkShownNow(db, shown));
+  return inBackground(() => checkShownNow(db, shown, freshMs));
 }
 
-async function checkShownNow(db: DB, shown: [string, string][]): Promise<{ changed: boolean; problems: string[] }> {
+async function checkShownNow(db: DB, shown: [string, string][], freshMs: number): Promise<{ changed: boolean; problems: string[] }> {
   const all = new Map(once(db.sources.flatMap((s) => [...tabsKept(s), ...aboutKept(s)])).map((k) => [publicName(k.name), k]));
   const results = await fewAtATime(shown, 8, async ([pub, v]): Promise<{ changed: boolean; problem?: string }> => {
     const kept = all.get(pub);
     if (!kept) return { changed: false };
     const have = await readCopy(kept.name, kept.spreadsheetId);
-    if (have && !have.edited && Date.now() - have.at < JUST_NOW_MS) return { changed: have.v !== v };
+    if (have && !have.edited && Date.now() - have.at < freshMs) return { changed: have.v !== v };
     try {
       const now: Copy<unknown> = await readNow(kept.name, kept.load);
       return { changed: now.v !== v };

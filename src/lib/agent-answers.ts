@@ -9,7 +9,7 @@ export const SAVED_ANSWERS: SavedAnswer[] = [
   {
     q: "How fresh are my figures?",
     icon: "overview",
-    a: ["A change in your Google Sheets shows here within about 2 minutes.", "To see it straight away, press Refresh on the page."],
+    a: ["A change in your Google Sheets shows here within about 2 minutes, even on a page you keep open.", "To see it straight away, press Refresh on the page."],
     link: { href: "/", label: "Overview" },
   },
   {

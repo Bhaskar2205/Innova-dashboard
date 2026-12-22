@@ -109,7 +109,8 @@ margin of every page; other browsers print it once, after the last line.
 - Google Sheets are read live. Pages open at once from the last copy of each sheet, kept
   with your data (in the online database, or in `data/sheets/` on the office computer). If
   that copy is more than 2 minutes old, the open page checks Google in the background and
-  shows the new figures by itself. **Refresh** checks straight away. Only a sheet that was
+  shows the new figures by itself. A page left open checks again every 2 minutes while it is
+  on screen (never while someone is typing in a box). **Refresh** checks straight away. Only a sheet that was
   never opened before has to be waited for. Sheets change only when someone edits them here: on the
   [sheet pages](#sheet-pages-synced-with-google), or staff you allow updating the sampling
   sheet (see [Staff updates to the sampling sheet](#staff-updates-to-the-sampling-sheet)).
@@ -327,6 +328,12 @@ a key is wrong, so the check only becomes strict after Google has confirmed one 
 those keys; until then nobody is locked out. The try limits stay on. If Google can't be
 reached, sign-in goes on with the password and try limits alone. To turn the check off,
 delete both keys and redeploy.
+
+If the box says **"ERROR for site owner: Invalid key type"**, the keys are the score type
+(v3), which Google's form picks unless you change it. A key's type can't be changed: make a
+new key with **Challenge (v2) → "I'm not a robot" Checkbox**, replace both keys in Vercel and
+redeploy. "Invalid domain for site key" means the site's address is missing from the key's
+domain list in Google's reCAPTCHA admin.
 
 ## Innov Creaton Agent (the chat button)
 
