@@ -58,7 +58,7 @@ export default async function SheetPage({ params, searchParams }: PageProps<"/sh
   }
 
   const loaded = await loadGrid(db, source, tab, v);
-  const photos = loaded.ok ? await gridPhotos(loaded.grid, source) : {};
+  const photos = loaded.ok ? await gridPhotos(loaded.grid, source) : { rows: {}, cells: {} };
   return (
     <>
       {header}
@@ -101,7 +101,8 @@ export default async function SheetPage({ params, searchParams }: PageProps<"/sh
             today={loaded.grid.today}
             departments={departmentsOf(db).map((d) => ({ name: d.name, steps: d.steps }))}
             initialQuery={typeof q === "string" ? q.slice(0, 100) : undefined}
-            photos={photos}
+            photos={photos.rows}
+            cellPhotos={photos.cells}
             byBrand={loaded.grid.byBrand}
           />
         </>
