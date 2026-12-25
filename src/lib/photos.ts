@@ -70,12 +70,14 @@ export type PhotoIndex = {
   samples: Record<string, SamplePhoto>;
   /** By SKU (skuKey), and by SKU and tab (partsKey). */
   parts: Record<string, PartPhotos>;
-  /** Every picture where it sits in the sheet: rowsKey(spreadsheet, tab) → sheet row (0 = row 1) → url. */
+  /** Every picture where it sits in the sheet: rowsKey(spreadsheet, tab) → cellKey(row, col) → url. */
   rows: Record<string, Record<string, string>>;
 };
 
 /** Where one tab's pictures by row are kept in PhotoIndex.rows. */
 export const rowsKey = (spreadsheetId: string, gid: string) => `${spreadsheetId}:${gid}`;
+/** A picture's place in a tab in PhotoIndex.rows: "row:col" (0-based; col -1 when not known). */
+export const cellKey = (row: number, col: number) => `${row}:${col}`;
 
 /** Where an SKU's part pictures in one tab are kept in PhotoIndex.parts. */
 export const partsKey = (sku: string, tab: string) => `${skuKey(sku)}@${norm(tab)}`;
@@ -103,8 +105,8 @@ type PhotoStore = { sheets: Record<string, SheetPhotos> };
 /** The single index written before photos were kept per sheet. */
 const LEGACY = "earlier-sync";
 
-/** 2: pictures in cells are read too. 3: part pictures kept per tab. 4: in-cell pictures also in tabs that have some over cells. 5: every picture by its sheet row. Sheets last fetched by an earlier version are fetched again. */
-const PHOTO_SYNC_VERSION = 5;
+/** 2: pictures in cells are read too. 3: part pictures kept per tab. 4: in-cell pictures also in tabs that have some over cells. 5: every picture by its sheet row. 6: by row and column (PART pictures). Sheets last fetched by an earlier version are fetched again. */
+const PHOTO_SYNC_VERSION = 6;
 
 export const skuKey = (s: string) => s.replace(/\s+/g, " ").trim().toUpperCase();
 const norm = (s: string | undefined) => (s ?? "").replace(/\s+/g, " ").trim().toUpperCase();
@@ -352,7 +354,8 @@ export async function photoStatus(db: DB): Promise<Record<string, SheetPhotoStat
 
 /* ---------- Fetching ---------- */
 
-type Anchor = { row: number; col: number; media: string };
+/** web: from the web view, whose column is checked against the header before it is trusted. */
+type Anchor = { row: number; col: number; media: string; web?: boolean };
 
 function attr(xml: string, re: RegExp) {
   return [...xml.matchAll(re)];
@@ -506,7 +509,7 @@ async function syncSheet(group: SheetGroup, known: Set<string>, deadline: number
     | { kind: "sku"; key: string }
     | { kind: "job"; key: string; design: string; collection: string }
     | { kind: "part"; key: string; n: number }
-    | { kind: "row"; key: string; row: number };
+    | { kind: "row"; key: string; row: string };
   const wanted = new Map<string, Want[]>();
   const want = (media: string, item: Want) => wanted.set(media, [...(wanted.get(media) ?? []), item]);
 
@@ -518,29 +521,45 @@ async function syncSheet(group: SheetGroup, known: Set<string>, deadline: number
       // each row that has no picture over its cells.
       const over = anchorsBySheet.get(tab.name) ?? [...anchorsBySheet.entries()].find(([n]) => n.trim() === tab.name.trim())?.[1] ?? [];
       const anchors: Anchor[] = [...over];
-      let pics: Map<number, string> | null = null;
+      let view: WebView | null = null;
       if (Date.now() < deadline - 60_000) {
-        pics = await tabPictures(group.id, tab.gid).catch(() => null);
-        if (!pics) incomplete = true;
+        view = await tabPictures(group.id, tab.gid).catch(() => null);
+        if (!view) incomplete = true;
       } else left++;
-      if (pics) {
+      if (view) {
         webViews++;
-        const covered = new Set(over.map((a) => a.row));
-        for (const [row, src] of pics) if (!covered.has(row)) anchors.push({ row, col: -1, media: src });
+        const overCell = new Set(over.map((a) => `${a.row}:${a.col}`));
+        for (const p of view.pictures) if (!overCell.has(`${p.row}:${p.col}`)) anchors.push({ row: p.row, col: p.col, media: p.src, web: true });
       }
+      /** Once the header row is known: web-view columns that don't line up with it are not trusted (column unknown). */
+      const checkColumns = (header: string[], hi: number) => {
+        if (!view || columnsMatch(view, header, hi)) return;
+        // Unknown columns: as before, one picture per row (its first), with no column.
+        const seenRow = new Set<number>();
+        const keep = anchors.filter((a) => {
+          if (!a.web) return true;
+          if (seenRow.has(a.row)) return false;
+          seenRow.add(a.row);
+          a.col = -1;
+          return true;
+        });
+        anchors.splice(0, anchors.length, ...keep);
+      };
       if (!anchors.length) continue;
       const rows = await tabRowsNow(group.id, tab.gid).catch(() => null);
       if (!rows) {
         incomplete = true;
         continue;
       }
-      // Every picture by the row it sits on, so the sheet page shows each one where the sheet does (part rows too).
+      // Every picture by the cell it sits in (row:col, col -1 when not known), so the sheet
+      // page shows each one where the sheet does: part rows and the PART column too.
       const tabRows = rowsKey(group.id, tab.gid);
-      const keepRow = (a: Anchor) => {
+      const keepCell = (a: Anchor) => {
         const t = (byRow[tabRows] ??= {});
-        if (t[a.row] !== undefined) return;
-        t[a.row] = "";
-        want(a.media, { kind: "row", key: tabRows, row: a.row });
+        const at = cellKey(a.row, a.col);
+        if (t[at] !== undefined) return;
+        t[at] = "";
+        want(a.media, { kind: "row", key: tabRows, row: at });
       };
 
       if (source.kind === "jobwork") {
@@ -550,10 +569,12 @@ async function syncSheet(group: SheetGroup, known: Set<string>, deadline: number
         const imageCol = H.findIndex((h) => h === "IMAGE");
         const cColl = H.indexOf("COLLECTION");
         const cDesign = H.indexOf("DYE NO");
+        checkColumns(rows[hi], hi);
         for (const a of anchors) {
-          if (a.row <= hi || (imageCol >= 0 && a.col >= 0 && a.col !== imageCol)) continue;
+          if (a.row <= hi) continue;
+          keepCell(a);
+          if (imageCol >= 0 && a.col >= 0 && a.col !== imageCol) continue;
           const r = rows[a.row];
-          keepRow(a);
           const sr = (r?.[0] ?? "").trim();
           if (!sr) continue;
           matched++;
@@ -576,6 +597,11 @@ async function syncSheet(group: SheetGroup, known: Set<string>, deadline: number
           metal: H.indexOf("METAL"),
         };
         const cell = (r: string[], i: number) => (i >= 0 ? (r[i] ?? "").trim() : "");
+        checkColumns(rows[hi], hi);
+        // Parts have their own pictures in a PART column in some tabs (7th July): a part line's
+        // picture is the one there; without one, the picture in IMAGE as before.
+        const partCol = H.findIndex((h) => h === "PART" || h === "PARTS" || h === "PART IMAGE" || h === "PART PHOTO");
+        const partPicRows = new Set(anchors.filter((a) => partCol >= 0 && a.col === partCol).map((a) => a.row));
         // Each row's place among its SKU's rows in this tab (its part line), for part pictures.
         const partOf = new Map<number, number>();
         const seen = new Map<string, number>();
@@ -597,15 +623,18 @@ async function syncSheet(group: SheetGroup, known: Set<string>, deadline: number
         // SKUs whose part pictures already came from an earlier tab.
         const partsDone = new Set(Object.entries(parts).filter(([, v]) => v.tab !== tab.name.trim()).map(([k]) => k));
         for (const a of anchors) {
-          if (a.row <= hi || (imageCol >= 0 && a.col >= 0 && a.col !== imageCol)) continue;
-          keepRow(a);
+          if (a.row <= hi) continue;
+          keepCell(a);
+          const inImage = !(imageCol >= 0 && a.col >= 0 && a.col !== imageCol);
+          const inPart = partCol >= 0 && a.col === partCol;
+          if (!inImage && !inPart) continue;
           const r = rows[a.row];
           if (!r) continue;
           const sku = ownerOf.get(a.row);
           if (!sku) continue;
           const key = skuKey(sku);
           const n = partOf.get(a.row);
-          if (n !== undefined) {
+          if (n !== undefined && (inPart || !partPicRows.has(a.row))) {
             // This tab's own part pictures (a job card of this tab uses these), and the first tab's for every other use.
             for (const k of [partsKey(sku, tab.name), ...(partsDone.has(key) ? [] : [key])]) {
               const pp = (parts[k] ??= { tab: tab.name.trim(), urls: [] });
@@ -615,6 +644,7 @@ async function syncSheet(group: SheetGroup, known: Set<string>, deadline: number
               }
             }
           }
+          if (!inImage) continue; // a part's picture is not the SKU's photo
           const metal = norm(cell(r, c.metal)) || (source.kind === "brass" ? "BRASS" : "SILVER");
           matched++;
           const existing = skus[key];
@@ -767,10 +797,75 @@ function keepEarlier(
   }
 }
 
-/** A tab's in-cell pictures: sheet row (0-based) → picture link, from its web view. */
-async function tabPictures(spreadsheetId: string, gid: string): Promise<Map<number, string>> {
+type WebView = { pictures: WebPicture[]; texts: Map<number, Map<number, string>> };
+
+/** A tab's in-cell pictures, each with its row and column, from its web view. */
+async function tabPictures(spreadsheetId: string, gid: string): Promise<WebView> {
   const url = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(spreadsheetId)}/htmlview/sheet?headers=true&gid=${encodeURIComponent(gid)}`;
-  return rowPictures(new TextDecoder().decode(await fetchBytes(url, 90_000, { html: true })));
+  return cellPictures(new TextDecoder().decode(await fetchBytes(url, 90_000, { html: true })));
+}
+
+/** One in-cell picture: sheet row and column (0-based; col -1 when the column isn't known). */
+export type WebPicture = { row: number; col: number; src: string };
+
+const PICTURE_RE = /<img\b[^>]*\bsrc="(https:\/\/docs\.google\.com\/sheets-images-rt\/[^"]+)"/g;
+
+/**
+ * Every in-cell picture of a tab's web view, with the cell it is in. Columns are counted
+ * cell by cell along each row (merged cells take their width, cells covered by a merge from
+ * the row above are skipped, the frozen-pane divider is not a column). The text of the first
+ * rows comes back too, so the caller can check these columns against the sheet's own header.
+ */
+export function cellPictures(html: string): WebView {
+  const pictures: WebPicture[] = [];
+  const texts = new Map<number, Map<number, string>>();
+  /** Columns still covered by a merged cell from a row above: column → rows left. */
+  const covered = new Map<number, number>();
+  for (const m of html.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/g)) {
+    const rowM = /<th\b[^>]*\bid="\d+R(\d+)"/.exec(m[1]);
+    if (!rowM) continue;
+    const row = Number(rowM[1]);
+    let col = 0;
+    const skipCovered = () => {
+      while ((covered.get(col) ?? 0) > 0) {
+        covered.set(col, covered.get(col)! - 1);
+        col++;
+      }
+    };
+    for (const td of m[1].matchAll(/<td\b([^>]*)>([\s\S]*?)<\/td>/g)) {
+      const attrs = td[1];
+      if (/class="[^"]*freezebar/.test(attrs)) continue;
+      skipCovered();
+      const span = Number(/\bcolspan="(\d+)"/.exec(attrs)?.[1] ?? 1) || 1;
+      const down = Number(/\browspan="(\d+)"/.exec(attrs)?.[1] ?? 1) || 1;
+      if (down > 1) for (let k = 0; k < span; k++) covered.set(col + k, down - 1);
+      for (const img of td[2].matchAll(PICTURE_RE)) pictures.push({ row, col, src: decodeXml(img[1]) });
+      if (row < 20) {
+        const text = decodeXml(td[2].replace(/<[^>]+>/g, "")).replace(/\s+/g, " ").trim();
+        if (text) (texts.get(row) ?? texts.set(row, new Map()).get(row)!).set(col, text);
+      }
+      col += span;
+    }
+    skipCovered();
+  }
+  // A row with pictures whose cells couldn't be counted (no <td>) still gives them, column unknown.
+  if (!pictures.length) for (const p of rowPictures(html)) pictures.push({ row: p[0], col: -1, src: p[1] });
+  return { pictures, texts };
+}
+
+/** Whether the web view's columns line up with the sheet: most named header cells match. */
+function columnsMatch(view: WebView, header: string[], hi: number) {
+  const seen = view.texts.get(hi);
+  if (!seen) return false;
+  let named = 0;
+  let same = 0;
+  header.forEach((h, c) => {
+    const want = norm(h);
+    if (!want) return;
+    named++;
+    if (norm(seen.get(c)) === want) same++;
+  });
+  return named > 0 && same / named >= 0.8;
 }
 
 /** Sheet row (0-based, as in the CSV) -> first picture link on that row, from the tab's web view. */

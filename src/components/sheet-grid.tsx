@@ -74,6 +74,8 @@ export type SheetGridProps = {
   initialQuery?: string;
   /** Saved photo for a sheet row (by row number), shown in the IMAGE column. */
   photos?: Record<number, string>;
+  /** Pictures in other columns (a part's picture in PART…), by "row number:sheet column". */
+  cellPhotos?: Record<string, string>;
   /** Each brand's collections (brand in upper case), for collection dropdowns. */
   byBrand?: Record<string, string[]>;
 };
@@ -82,6 +84,7 @@ const ROW_H = 30;
 /** Body rows are taller when the tab shows photos. */
 const PHOTO_ROW_H = 58;
 const NO_PHOTOS: Record<number, string> = {};
+const NO_CELL_PHOTOS: Record<string, string> = {};
 const COL_W = 136;
 const NUM_W = 54;
 const OVERSCAN = 12;
@@ -395,10 +398,21 @@ function Grid(p: GridProps) {
 
   // Photos go in the IMAGE column (or, without one, next to the SKU).
   const photos = p.photos ?? NO_PHOTOS;
+  const cellPhotos = p.cellPhotos ?? NO_CELL_PHOTOS;
   const imageKey = p.cols.find((c) => (p.keys[c] ?? "").startsWith("IMAGE"));
   const photoCol = Object.keys(photos).length ? (imageKey ?? (p.cols.includes(p.skuCol) ? p.skuCol : -1)) : -1;
-  const bodyH = photoCol >= 0 ? PHOTO_ROW_H : ROW_H;
-  const photoRows = useMemo(() => (photoCol >= 0 ? body.filter((idx) => photos[p.rowNums[idx]]) : []), [photoCol, body, photos, p.rowNums]);
+  /** The picture in a cell: a picture of its own (PART…), else the row's photo in the IMAGE column. */
+  const photoAt = useCallback(
+    (idx: number, c: number) => cellPhotos[`${p.rowNums[idx]}:${c}`] ?? (c === photoCol ? photos[p.rowNums[idx]] : undefined),
+    [cellPhotos, photos, photoCol, p.rowNums],
+  );
+  const anyPhotos = photoCol >= 0 || Object.keys(cellPhotos).length > 0;
+  const bodyH = anyPhotos ? PHOTO_ROW_H : ROW_H;
+  /** Every picture shown, in reading order, for the enlarged view's next and back. */
+  const photoCells = useMemo(
+    () => (anyPhotos ? body.flatMap((idx) => p.cols.filter((c) => photoAt(idx, c)).map((c) => ({ idx, c, url: photoAt(idx, c)! }))) : []),
+    [anyPhotos, body, p.cols, photoAt],
+  );
   const photoTitle = (idx: number) => (p.skuCol >= 0 ? (p.rows[idx]?.[p.skuCol] ?? "").trim() : "") || `Row ${p.rowNums[idx]}`;
 
   const headH = (frozen.length + 1) * ROW_H;
@@ -1239,20 +1253,20 @@ function Grid(p: GridProps) {
                               }}
                             />
                           )
-                        ) : c === photoCol && photos[p.rowNums[idx]] ? (
+                        ) : photoAt(idx, c) ? (
                           <span className="flex h-full items-center gap-2">
                             <button
                               type="button"
                               className="h-[50px] w-[50px] shrink-0 cursor-zoom-in overflow-hidden rounded-md border border-border bg-white hover:border-gold"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                setBigPhoto(photoRows.indexOf(idx));
+                                setBigPhoto(photoCells.findIndex((x) => x.idx === idx && x.c === c));
                               }}
                               aria-label={`Enlarge photo of ${photoTitle(idx)}`}
                               title="Click to enlarge"
                             >
                               {/* eslint-disable-next-line @next/next/no-img-element */}
-                              <img src={smallPhoto(photos[p.rowNums[idx]], 160)} alt={photoTitle(idx)} loading="lazy" decoding="async" className="h-full w-full object-contain p-0.5" />
+                              <img src={smallPhoto(photoAt(idx, c)!, 160)} alt={photoTitle(idx)} loading="lazy" decoding="async" className="h-full w-full object-contain p-0.5" />
                             </button>
                             {value && <span className="min-w-0 truncate">{value}</span>}
                           </span>
@@ -1275,7 +1289,7 @@ function Grid(p: GridProps) {
       </div>
       {bigPhoto !== null && bigPhoto >= 0 && (
         <Lightbox
-          items={photoRows.map((idx) => ({ url: photos[p.rowNums[idx]], title: photoTitle(idx), lines: [`Row ${p.rowNums[idx]}`], href: p.owner && p.skuCol >= 0 && (p.rows[idx]?.[p.skuCol] ?? "").trim() ? `/sku/${encodeURIComponent((p.rows[idx]?.[p.skuCol] ?? "").trim())}` : undefined }))}
+          items={photoCells.map(({ idx, c, url }) => ({ url, title: photoTitle(idx), lines: [c === photoCol ? `Row ${p.rowNums[idx]}` : `Row ${p.rowNums[idx]} · ${p.keys[c] || "picture"}`], href: p.owner && p.skuCol >= 0 && (p.rows[idx]?.[p.skuCol] ?? "").trim() ? `/sku/${encodeURIComponent((p.rows[idx]?.[p.skuCol] ?? "").trim())}` : undefined }))}
           index={bigPhoto}
           onIndex={setBigPhoto}
           onClose={() => setBigPhoto(null)}
