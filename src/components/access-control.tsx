@@ -30,7 +30,7 @@ const GROUPS: { title: string; rows: Row[] }[] = [
       { key: "jobwork", icon: "workers", what: "See job work, without payments or phone numbers" },
       { key: "photos", icon: "photos", what: "See product photos" },
       { key: "jobcard", icon: "jobcard", what: "See and print job cards, without rates or amounts" },
-      { key: "expenses", icon: "expenses", what: "See every expense, salary and payment in the expenses sheet" },
+      { key: "attendance", icon: "attendance", what: "See the attendance sheet (change it only where given the sheet)" },
     ],
   },
   {

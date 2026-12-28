@@ -30,7 +30,7 @@ const groups: { title: string; items: Item[] }[] = [
       { href: "/job-workers", label: "Job workers", icon: "workers", live: true },
       { href: "/product-photos", label: "Product photos", icon: "photos", live: true },
       { href: "/job-card", label: "Job cards", icon: "jobcard", live: true },
-      { href: "/expenses", label: "Expenses", icon: "expenses", live: true },
+      { href: "/attendance", label: "Attendance", icon: "attendance", live: true },
     ],
   },
   {

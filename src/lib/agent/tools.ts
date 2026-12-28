@@ -842,9 +842,9 @@ const changes: AgentTool[] = [
   { name: "run_morning_check", description: "Run the morning check now: makes follow-up calls for SKUs that are due or late in their department, and places phone calls if Bolna is set up.", change: true, ask: true, fields: {}, describe: () => "Run the morning check now (may place phone calls)", run: async () => answer(await act.runAlertsNow(), "Done.") },
   {
     name: "link_sheet",
-    description: "Link a Google Sheet to the dashboard. kind: what it is for (silver batches, brass batches, job work, sampling or expenses).",
+    description: "Link a Google Sheet to the dashboard. kind: what it is for (silver batches, brass batches, job work, sampling or attendance).",
     change: true,
-    fields: { url: str("The Google Sheets link."), kind: str("What it is for.", { enum: ["silver", "brass", "jobwork", "sampling", "expenses"] }), label: str("Name to show.") },
+    fields: { url: str("The Google Sheets link."), kind: str("What it is for.", { enum: ["silver", "brass", "jobwork", "sampling", "attendance"] }), label: str("Name to show.") },
     required: ["url", "kind"],
     describe: (i) => `Link a ${s(i.kind)} sheet${has(i, "label") ? ` named ${s(i.label)}` : ""}`,
     run: async (i) => answer(await act.addSource(form({ url: i.url, kind: i.kind, label: i.label })), "Linked."),

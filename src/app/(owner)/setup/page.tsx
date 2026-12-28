@@ -37,7 +37,7 @@ import { EntryForm } from "@/components/portal-forms";
 import { LiveSheets } from "@/components/live-sheets";
 import { requireOwner } from "@/lib/viewer";
 
-const KIND_LABEL = { jobwork: "Job workers page", silver: "Silver batches page", brass: "Brass batches page", sampling: "Sampling page", expenses: "Expenses page" } as const;
+const KIND_LABEL = { jobwork: "Job workers page", silver: "Silver batches page", brass: "Brass batches page", sampling: "Sampling page", expenses: "Expenses (page removed)", attendance: "Attendance page" } as const;
 
 const COLLECTION_INFO: Record<SampleCollection, { label: string; columns: string; page: string }> = {
   orders: {
@@ -97,7 +97,7 @@ export default async function SetupPage() {
                   { value: "brass", label: "Brass batches (order batch tabs)" },
                   { value: "jobwork", label: "Job workers (replaces the current job-work sheet)" },
                   { value: "sampling", label: "Sampling (replaces the current sampling sheet)" },
-                  { value: "expenses", label: "Expenses (date, purpose, price, type, department, name)" },
+                  { value: "attendance", label: "Attendance (every tab shown on the Attendance page)" },
                 ]}
               />
               <Field label="Name to show (optional)" name="label" span2 />
@@ -275,8 +275,10 @@ function SourceRow({
                 ? "Pick the one job-work tab (BRASS JOB-WORK layout)."
                 : s.kind === "sampling"
                   ? "Tick the tabs to show on the Sampling page. The INNOV SAMPLING tracker and the stone tabs get their own views; others show as tables."
+                  : s.kind === "attendance"
+                    ? "Tick the tabs to show on the Attendance page, one tab at a time with its own tab button."
                   : s.kind === "expenses"
-                    ? "Tick the tabs that hold expenses (DATE, PURPOSE, PRICE…). Every ticked tab is listed on the Expenses page."
+                    ? "This sheet was linked for the Expenses page, which is now Attendance. Remove it, or link the attendance sheet."
                   : "Tick each order batch tab to list in the batch dropdown. New tabs appear here as soon as they are added to the sheet."
             }
             action={setSourceTabs.bind(null, s.id)}
