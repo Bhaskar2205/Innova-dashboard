@@ -343,6 +343,24 @@ export type JobCard = {
   by?: string;
 };
 
+/** One printing of a job card: who printed which SKU's card, when, and what was on it. */
+export type JobCardPrint = {
+  /** ISO time it was printed. */
+  at: string;
+  by: string;
+  role: "owner" | "staff";
+  sku: string;
+  innovSku?: string;
+  /** The batch tab's name. */
+  batch: string;
+  /** The order date the card was for ("" = all dates), as shown on the card. */
+  orderDate: string;
+  invNo: string;
+  pieces: number;
+  /** "landscape", "portrait" or "portrait 85%" (shrunk to fit). */
+  layout: string;
+};
+
 /* ---------- Shipments ---------- */
 
 export const SHIPMENT_STATUSES = ["Booked", "In transit", "Delivered", "Returned"] as const;
@@ -400,6 +418,8 @@ export type DB = {
   shipments?: Shipment[];
   /** Job cards: what the owner typed for each SKU (by SKU, upper case). */
   jobCards?: Record<string, JobCard>;
+  /** Every job card printed, newest last (the last 5,000 are kept). */
+  jobCardPrints?: JobCardPrint[];
   /** The morning check of due and late SKUs: when it last ran and what it did. */
   alerts?: { lastRun?: string; log?: { at: string; text: string }[] };
   meta: {
