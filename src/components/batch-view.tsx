@@ -14,7 +14,7 @@ import { SkuTable } from "./tables";
 import { BatchPicker } from "./batch-picker";
 import { refreshSheets } from "@/app/actions";
 
-/** owner: SKU codes link to their full status page. */
+/** owner: SKU codes link to their full status page, and Open tab opens the Google Sheet. Staff get neither. */
 export async function BatchView({ kind, batchId, owner = false }: { kind: "silver" | "brass"; batchId?: string; owner?: boolean }) {
   const db = await getDb();
   const list = batchList(db, kind);
@@ -33,7 +33,8 @@ export async function BatchView({ kind, batchId, owner = false }: { kind: "silve
       }
       actions={
         <>
-          {ref && (
+          {/* The Google Sheet itself is the owner's (and admins'): staff work from the dashboard only. */}
+          {ref && owner && (
             <a className="btn btn-sm" href={sheetUrl(ref.source.spreadsheetId, ref.gid)} target="_blank" rel="noreferrer">
               Open tab ↗
             </a>
