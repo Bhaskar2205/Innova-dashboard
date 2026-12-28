@@ -62,6 +62,8 @@ export type JobCardData = {
   findingWt: number | null;
   /** Stone + enamel: the COMPONENT WEIGHT column, or STONE WT + ENAMEL WT. */
   componentsWt: number | null;
+  /** INV NO from the sheet (several when the lines differ, comma separated); null when the tab has no such column. */
+  invNo: string | null;
   /** From the sheet, as written; null when the tab has no such column (then the owner types it on the card). */
   deliveryDate: string | null;
   issueDate: string | null;
@@ -107,6 +109,8 @@ function findColumns(H: string[]) {
     size: find((h) => h === "SIZE", order >= 0 ? order : 0, wax >= 0 ? wax : H.length),
     stoneQty: find((h) => h === "QTY", order >= 0 ? order : 0, wax >= 0 ? wax : H.length),
     orderDate: pick(find((h) => h === "ORDER DATE" || h === "DATE OF ORDER" || h === "ORDER DT"), find((h) => h === "DATE", 0, details)),
+    // INV NO, INV. NO., INVOICE NO, INVOICE NUMBER…
+    invNo: find((h) => /^(INV|INVOICE)\.?\s*(NO|NUMBER|NUM|#)\.?$/.test(h)),
     delivery: find((h) => h.includes("DELIVERY") && !h.includes("QTY")),
     issue: find((h) => h.includes("ISSUE") && h.includes("DATE")),
     silverWt: find((h) => /^TOTAL (SILVER|SKU) (WT|WEIGHT)/.test(h), 0, details),
@@ -322,6 +326,7 @@ export async function loadJobCard(ref: BatchRef, code: string, dateKey = ""): Pr
       silverWt: total(c.silverWt),
       findingWt: total(c.findingWt),
       componentsWt: c.componentsWt >= 0 ? total(c.componentsWt) : total(c.stoneWt, c.enamelWt),
+      invNo: c.invNo >= 0 ? [...new Set(picked.map((p) => cell(p.r, c.invNo)).filter(Boolean))].join(", ") : null,
       deliveryDate: firstOf(c.delivery),
       issueDate: firstOf(c.issue),
       photo: mainPhoto || idx?.skus[keyOf]?.url || idx?.samples[keyOf]?.url || lines.find((l) => l.photo)?.photo,

@@ -14,6 +14,8 @@ import { LiveSheets } from "@/components/live-sheets";
  * wax and casting figures and a column to write the step it is at by hand, and the stone
  * details. Only the chosen date's lines are on the card. The owner types what the sheets
  * don't hold; staff given Job cards see and print it without rates, amounts or values.
+ * Every print is noted (who, when, batch, order date, INV NO); Print details on the card
+ * lists them for that SKU.
  */
 export default async function JobCardPage({ searchParams }: PageProps<"/job-card">) {
   const v = await requirePage("jobcard");
@@ -116,6 +118,9 @@ export default async function JobCardPage({ searchParams }: PageProps<"/job-card
     db.jobCards?.[jobCardKey(res.data.sku)] ??
     db.jobCards?.[jobCardKey(sku)];
   const saved = cleanJobCard(meta ?? {});
+  // Every printing of this design's card, in any batch or for any date: newest first.
+  const same = new Set([skuKey(res.data.sku), skuKey(sku), ...(res.data.innovSku ? [skuKey(res.data.innovSku)] : [])]);
+  const prints = (db.jobCardPrints ?? []).filter((p) => same.has(skuKey(p.sku)) || (!!p.innovSku && same.has(skuKey(p.innovSku)))).reverse();
   return (
     <>
       {header}
@@ -129,6 +134,7 @@ export default async function JobCardPage({ searchParams }: PageProps<"/job-card
         source={ref.source.label}
         canEdit={owner}
         money={owner}
+        prints={prints}
       />
       <LiveSheets />
     </>

@@ -3,10 +3,10 @@
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
-import { saveJobCard } from "@/app/job-card-actions";
+import { recordJobCardPrint, saveJobCard } from "@/app/job-card-actions";
 import type { JobCardData } from "@/lib/job-card";
 import { smallPhoto } from "@/lib/photo-url";
-import type { JobCard, JobCardStone } from "@/lib/types";
+import type { JobCard, JobCardPrint, JobCardStone } from "@/lib/types";
 
 /**
  * The job card: one SKU of a batch, for one order date, on one A4 landscape page. Above the
@@ -26,6 +26,62 @@ const g3 = (v: number | null) => (v === null ? "" : v.toLocaleString("en-IN", { 
 const inr = (v: number | null) => (v === null ? "" : `₹${Math.round(v).toLocaleString("en-IN")}`);
 const isDiamond = (s: JobCardStone) => /DIA|CZ|MOISS/i.test(s.item);
 const EMPTY_STONE: JobCardStone = { item: "", size: "", remark: "", sizeWt: "", pc: "", wt: "", rate: "", unit: "" };
+
+/* ---------- prints of this design ---------- */
+
+const when = (iso: string) =>
+  new Date(iso).toLocaleString("en-IN", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+
+/** Every time this SKU's job card was printed, newest first; this card's batch and date marked. */
+function PrintDetails({ prints, sku, batch, orderDate }: { prints: JobCardPrint[]; sku: string; batch: string; orderDate: string }) {
+  const thisCard = (p: JobCardPrint) => p.batch === batch && p.orderDate === orderDate;
+  const here = prints.filter(thisCard).length;
+  return (
+    <section className="lux-card mb-4 min-w-0 overflow-hidden rounded-2xl border border-border bg-surface shadow-card print:hidden" aria-label={`Print details of ${sku}`}>
+      <div className="px-5 pt-4 pb-3">
+        <h2 className="font-display text-lg">Print details · {sku}</h2>
+        <p className="text-[13px] text-ink-2">
+          {prints.length
+            ? `Printed ${prints.length} ${prints.length === 1 ? "time" : "times"} in all; ${here} of them this card (${batch}${orderDate ? `, ${orderDate}` : ""}), marked.`
+            : "This design's job card hasn't been printed yet. Each print is noted here: who printed it and when."}
+        </p>
+      </div>
+      {prints.length > 0 && (
+        <div className="max-h-[320px] overflow-auto">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Printed</th>
+                <th>By</th>
+                <th>Batch</th>
+                <th>Order date</th>
+                <th>INV no</th>
+                <th className="num">Order qty</th>
+                <th>Page</th>
+              </tr>
+            </thead>
+            <tbody>
+              {prints.map((p, i) => (
+                <tr key={`${p.at}-${i}`} className={thisCard(p) ? "bg-surface-2" : undefined}>
+                  <td className="tnum whitespace-nowrap">{when(p.at)}</td>
+                  <td>
+                    {p.by}
+                    {p.role === "staff" && <span className="text-ink-3"> · staff</span>}
+                  </td>
+                  <td>{p.batch || "–"}</td>
+                  <td>{p.orderDate || "All dates"}</td>
+                  <td>{p.invNo || "–"}</td>
+                  <td className="num">{p.pieces ? p.pieces.toLocaleString("en-IN") : "–"}</td>
+                  <td className="text-ink-2">{p.layout || "–"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
 
 /* ---------- picking a batch and an SKU ---------- */
 
@@ -152,6 +208,7 @@ export function JobCardSheet({
   source,
   canEdit,
   money,
+  prints: printsAtStart,
 }: {
   data: JobCardData;
   /** The order date the card is for ("" for all dates): what the owner types is kept for that date. */
@@ -163,7 +220,11 @@ export function JobCardSheet({
   canEdit: boolean;
   /** Rates, amounts and values: the owner's only. */
   money: boolean;
+  /** Every printing of this SKU's card, in any batch or for any date, newest first. */
+  prints: JobCardPrint[];
 }) {
+  const [prints, setPrints] = useState(printsAtStart);
+  const [showPrints, setShowPrints] = useState(false);
   const [card, setCard] = useState<JobCard>(() => ({ ...saved, stones: saved.stones?.length ? saved.stones : data.stones }));
   const [dirty, setDirty] = useState(false);
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
@@ -227,6 +288,34 @@ export function JobCardSheet({
     `@page { size: A4 ${fit.portrait ? "portrait" : "landscape"}; margin: 8mm; }` +
     (fit.portrait ? `@media print { .jobcard.jc-portrait { width: ${(194 / fit.zoom).toFixed(1)}mm; max-width: none; zoom: ${fit.zoom}; } }` : "");
 
+  // Every print is noted (the Print button and Ctrl+P alike): who, when, and what was on the card.
+  const printInfo = useRef({ data, batch, fit });
+  useEffect(() => {
+    printInfo.current = { data, batch, fit };
+  });
+  useEffect(() => {
+    let last = 0;
+    const onBefore = () => {
+      const now = Date.now();
+      if (now - last < 5000) return; // one print, even if the browser asks twice
+      last = now;
+      const { data: d, batch: b, fit: f } = printInfo.current;
+      recordJobCardPrint({
+        sku: d.sku,
+        innovSku: d.innovSku,
+        batch: b,
+        orderDate: d.orderDate,
+        invNo: d.invNo ?? "",
+        pieces: d.pieces,
+        layout: f.portrait ? (f.zoom < 1 ? `portrait ${Math.round(f.zoom * 100)}%` : "portrait") : "landscape",
+      })
+        .then((r) => r.print && setPrints((list) => [r.print!, ...list]))
+        .catch(() => undefined);
+    };
+    window.addEventListener("beforeprint", onBefore);
+    return () => window.removeEventListener("beforeprint", onBefore);
+  }, []);
+
   const grams = (v: number | null) => (v === null ? "–" : `${g3(v)} g`);
   /** From the sheet when it has the column; otherwise typed on the card (or written by hand). */
   const sheetOr = (fromSheet: string | null, k: keyof JobCard) => (fromSheet !== null ? <span className="jc-val">{fromSheet || "–"}</span> : field(k, { ph: "dd-mm-yyyy" }));
@@ -244,6 +333,9 @@ export function JobCardSheet({
         <button type="button" className="btn" onClick={() => window.print()}>
           Print (A4 {fit.portrait ? "portrait" : "landscape"})
         </button>
+        <button type="button" className="btn" onClick={() => setShowPrints((v) => !v)} aria-expanded={showPrints}>
+          Print details ({prints.length})
+        </button>
         {fit.portrait && (
           <span className="text-[12.5px] text-ink-3">
             {fit.zoom < 1 ? `Too long for one page: prints portrait, shrunk to ${Math.round(fit.zoom * 100)}%.` : "Too long for one landscape page: prints portrait."}
@@ -258,6 +350,8 @@ export function JobCardSheet({
           </span>
         )}
       </div>
+
+      {showPrints && <PrintDetails prints={prints} sku={data.sku} batch={batch} orderDate={data.orderDate} />}
 
       <div className="overflow-x-auto print:overflow-visible">
         <article ref={cardRef} className={`jobcard ${fit.portrait ? "jc-portrait" : ""}`}>
@@ -290,6 +384,9 @@ export function JobCardSheet({
               </Row>
               <Row label="Order date">
                 <span className="jc-val font-semibold">{data.orderDate || "–"}</span>
+              </Row>
+              <Row label="INV no">
+                <span className="jc-val font-semibold">{data.invNo || "–"}</span>
               </Row>
               <Row label="Brand">
                 <span className="jc-val">{data.brand || "–"}</span>
