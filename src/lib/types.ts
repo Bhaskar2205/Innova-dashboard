@@ -88,7 +88,8 @@ export type OpenItem = {
 
 export type SheetTab = { gid: string; name: string };
 
-export type SourceKind = "jobwork" | "silver" | "brass" | "sampling" | "expenses";
+/** "expenses": sheets linked for the Expenses page, which became Attendance; kept so they still show on Data & setup. */
+export type SourceKind = "jobwork" | "silver" | "brass" | "sampling" | "expenses" | "attendance";
 
 export type Source = {
   id: string;
@@ -153,7 +154,8 @@ export const STAFF_AREAS = [
   { key: "jobwork", label: "Job workers", hi: "जॉब वर्कर", href: "/job-workers" },
   { key: "photos", label: "Product photos", hi: "प्रोडक्ट फ़ोटो", href: "/product-photos" },
   { key: "jobcard", label: "Job cards", hi: "जॉब कार्ड", href: "/job-card" },
-  { key: "expenses", label: "Expenses", hi: "खर्चे", href: "/expenses" },
+  // "expenses" (the Expenses page, now gone) is no longer offered; staff who had it simply lose it.
+  { key: "attendance", label: "Attendance", hi: "हाज़िरी", href: "/attendance" },
   { key: "orders", label: "Orders", hi: "ऑर्डर", href: "/orders" },
   { key: "stock", label: "Inventory", hi: "स्टॉक", href: "/inventory" },
   { key: "production", label: "Production", hi: "उत्पादन", href: "/production" },

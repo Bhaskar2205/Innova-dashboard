@@ -85,7 +85,7 @@ function noteStaff(db: DB, who: Editor, text: string) {
 
 /** Read sheets from Google now: all of them, or the ones a page shows. */
 export async function refreshSheets(scope?: SheetScope): Promise<Result> {
-  await requireEditor("overview", "find", "sampling", "silver", "brass", "jobwork", "expenses");
+  await requireEditor("overview", "find", "sampling", "silver", "brass", "jobwork", "attendance");
   const problems = await rereadSheets(await getDb(), scope);
   done();
   if (!problems.length) return { message: "Up to date with Google Sheets." };
@@ -496,7 +496,7 @@ export async function addSource(fd: FormData): Promise<Result> {
   const spreadsheetId = spreadsheetIdFromUrl(str(fd, "url", 300));
   const kind = str(fd, "kind") as SourceKind;
   if (!spreadsheetId) return { error: "Paste a Google Sheets link (https://docs.google.com/spreadsheets/d/...)." };
-  if (!["silver", "brass", "jobwork", "sampling", "expenses"].includes(kind)) return { error: "Choose what the sheet is for." };
+  if (!["silver", "brass", "jobwork", "sampling", "attendance"].includes(kind)) return { error: "Choose what the sheet is for." };
   let title = "";
   let found: { gid: string; name: string }[] = [];
   try {
@@ -522,7 +522,7 @@ export async function addSource(fd: FormData): Promise<Result> {
       label: str(fd, "label", 100) || title || "Google Sheet",
       kind,
       spreadsheetId,
-      tabs: kind === "jobwork" ? [{ gid: "0", name: "First tab" }] : kind === "sampling" || kind === "expenses" ? found : [],
+      tabs: kind === "jobwork" ? [{ gid: "0", name: "First tab" }] : kind === "sampling" || kind === "expenses" || kind === "attendance" ? found : [],
       metalFilter: kind === "brass" ? "BRASS" : undefined,
     });
     // Staff who handle sampling change the new sampling sheet from the dashboard.
@@ -537,7 +537,8 @@ export async function addSource(fd: FormData): Promise<Result> {
     sampling: "Every tab is shown on Sampling; untick any you don't need.",
     silver: "Now tick the batch tabs to show.",
     brass: "Now tick the batch tabs to show.",
-    expenses: "Every tab is read for the Expenses page; untick any that aren't expenses.",
+    expenses: "",
+    attendance: "Every tab is shown on the Attendance page; untick any you don't need.",
   }[kind];
   return { message: `Linked. ${next}` };
 }

@@ -238,7 +238,7 @@ function photoSheets(db: DB): SheetGroup[] {
   const bySheet = new Map<string, Source[]>();
   for (const s of db.sources) {
     // Expense sheets hold no product pictures.
-    if (!s.tabs.length || s.kind === "expenses") continue;
+    if (!s.tabs.length || s.kind === "expenses" || s.kind === "attendance") continue;
     bySheet.set(s.spreadsheetId, [...(bySheet.get(s.spreadsheetId) ?? []), s]);
   }
   return [...bySheet].map(([id, sources]) => ({ id, label: sources[0].label, sources }));

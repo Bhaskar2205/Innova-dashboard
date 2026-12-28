@@ -1,13 +1,10 @@
 import { notFound } from "next/navigation";
 import { getDb } from "@/lib/db";
 import { canWriteSheets } from "@/lib/google";
-import { departmentsOf, loadGrid } from "@/lib/sheet-data";
-import { gridPhotos } from "@/lib/sheet-photos";
 import { sheetUrl } from "@/lib/sheets/fetch";
 import { requireSheet } from "@/lib/viewer";
-import { ErrorBox, PageHeader, StatusPill, Tabs } from "@/components/ui";
-import { SheetGrid } from "@/components/sheet-grid";
-import { LiveSheets } from "@/components/live-sheets";
+import { ErrorBox, PageHeader, StatusPill } from "@/components/ui";
+import { SheetView } from "@/components/sheet-view";
 
 /**
  * A linked Google Sheet, tab by tab, shown and edited like the sheet itself. While it is
@@ -57,58 +54,10 @@ export default async function SheetPage({ params, searchParams }: PageProps<"/sh
     );
   }
 
-  const loaded = await loadGrid(db, source, tab, v);
-  const photos = loaded.ok ? await gridPhotos(loaded.grid, source) : { rows: {}, cells: {} };
   return (
     <>
       {header}
-      {source.tabs.length > 1 && (
-        <Tabs items={source.tabs.map((t) => ({ href: `/sheets/${id}${t.gid === source.tabs[0].gid ? "" : `?tab=${t.gid}`}`, label: t.name.trim(), active: t.gid === tab.gid }))} />
-      )}
-      {!loaded.ok ? (
-        <ErrorBox title="This tab could not be read" message={loaded.error} />
-      ) : (
-        <>
-          {loaded.grid.warning && (
-            <p className="mb-3 rounded-xl border border-[rgba(208,59,59,0.3)] bg-[rgba(208,59,59,0.06)] px-4 py-3 text-[13px] text-critical-ink">
-              Showing the last copy, read-only: {loaded.grid.warning}
-            </p>
-          )}
-          <SheetGrid
-            key={`${id}-${tab.gid}`}
-            sheetId={id}
-            gid={tab.gid}
-            rows={loaded.grid.rows}
-            rowNums={loaded.grid.rowNums}
-            cols={loaded.grid.cols}
-            keys={loaded.grid.keys}
-            headerRow={loaded.grid.headerRow}
-            headerFound={loaded.grid.headerFound}
-            formulas={loaded.grid.formulas}
-            editable={loaded.grid.editable}
-            rowTools={loaded.grid.rowTools}
-            addRows={loaded.grid.addRows}
-            addCols={loaded.grid.addCols}
-            lastRow={loaded.grid.lastRow}
-            rowLimit={loaded.grid.rowLimit}
-            ownerOnly={loaded.grid.ownerOnly}
-            owner={owner}
-            live={loaded.grid.live}
-            rules={loaded.grid.rules}
-            skuCol={loaded.grid.skuCol}
-            timing={loaded.grid.timing}
-            tracking={loaded.grid.tracking}
-            today={loaded.grid.today}
-            departments={departmentsOf(db).map((d) => ({ name: d.name, steps: d.steps }))}
-            initialQuery={typeof q === "string" ? q.slice(0, 100) : undefined}
-            photos={photos.rows}
-            cellPhotos={photos.cells}
-            byBrand={loaded.grid.byBrand}
-          />
-        </>
-      )}
-      {/* When the tab itself is live, the other copies here only fill dropdown lists: checking them every 2 minutes cost reads for nothing. */}
-      <LiveSheets minutes={loaded.ok && loaded.grid.live ? 10 : undefined} />
+      <SheetView db={db} source={source} tab={tab} v={v} q={typeof q === "string" ? q : undefined} tabHref={(t, first) => `/sheets/${id}${first ? "" : `?tab=${t.gid}`}`} />
     </>
   );
 }
