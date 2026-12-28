@@ -189,6 +189,10 @@ function Grid(p: GridProps) {
   const [deptF, setDeptF] = useState("");
   const [statusF, setStatusF] = useState("");
   const [colF, setColF] = useState<Record<number, string>>({});
+  /** Google Sheets-style filters on each column's heading: the values (norm, or BLANK) still shown. */
+  const [valF, setValF] = useState<Record<number, string[]>>({});
+  /** The column whose filter list is open, and where its heading button is on screen. */
+  const [colMenu, setColMenu] = useState<{ c: number; x: number; y: number } | null>(null);
   const brandColF = p.cols.includes(p.keys.indexOf("BRAND")) ? p.keys.indexOf("BRAND") : -1;
   const [extraCols, setExtraCols] = useState<number[]>([]);
   const [showFilters, setShowFilters] = useState(false);
@@ -339,6 +343,15 @@ function Grid(p: GridProps) {
     ...(skuF.trim() ? [{ label: `${keyLabel(p.keys[p.skuCol] ?? "SKU")}: ${skuF.trim()}`, clear: () => setSkuF("") }] : []),
     ...(deptF ? [{ label: `Department: ${deptF}`, clear: () => setDeptF("") }] : []),
     ...(statusF ? [{ label: `Status: ${STATUSES.find((st) => st.value === statusF)?.short ?? statusF}`, clear: () => setStatusF("") }] : []),
+    ...Object.entries(valF).map(([c, keys]) => ({
+      label: `${keyLabel(p.keys[+c] ?? "")}: ${keys.length === 1 ? (keys[0] === BLANK ? "(Blanks)" : keys[0]) : `${keys.length} values`}`,
+      clear: () =>
+        setValF((f) => {
+          const n = { ...f };
+          delete n[+c];
+          return n;
+        }),
+    })),
     ...Object.entries(colF)
       .filter(([, v]) => v)
       .map(([c, v]) => ({
@@ -356,28 +369,63 @@ function Grid(p: GridProps) {
     setDeptF("");
     setStatusF("");
     setColF({});
+    setValF({});
   };
+
+  const valSets = useMemo(() => Object.entries(valF).map(([c, keys]) => [Number(c), new Set(keys)] as const), [valF]);
+  /** Whether a body row passes the search and every filter (leaving out one column's heading filter, for its own list). */
+  const rowPasses = useCallback(
+    (i: number, skipCol = -1) => {
+      const needle = q.trim().toLowerCase();
+      const sku = skuF.trim().toLowerCase();
+      const row = p.rows[i] ?? [];
+      const vals = p.cols.map((c) => row[c] ?? "");
+      if (onlyData && !vals.some(Boolean)) return false;
+      if (needle && !vals.join(" ").toLowerCase().includes(needle)) return false;
+      if (sku && !(p.skuCol >= 0 ? (row[p.skuCol] ?? "") : "").toLowerCase().includes(sku)) return false;
+      // "(empty)" means an SKU row with nothing in that column, not the blank rows below the data.
+      for (const [c, v] of Object.entries(colF)) {
+        if (!v) continue;
+        if (v === BLANK ? !!(row[+c] ?? "").trim() || !isDataRow(i) : norm(row[+c] ?? "") !== norm(v)) return false;
+      }
+      for (const [c, keys] of valSets) {
+        if (c === skipCol) continue;
+        if (!isDataRow(i)) return false;
+        const v = (row[c] ?? "").trim();
+        if (!keys.has(v ? norm(v) : BLANK)) return false;
+      }
+      if (deptF && deptOfStep(stepCol >= 0 ? (row[stepCol] ?? "") : "") !== deptF) return false;
+      if (statusF && rowStatus(i) !== statusF) return false;
+      return true;
+    },
+    [p.rows, p.cols, p.skuCol, q, skuF, colF, valSets, deptF, statusF, onlyData, stepCol, deptOfStep, rowStatus, isDataRow],
+  );
 
   // Body rows (below the header), after the search and filters.
   const body = useMemo(() => {
-    const needle = q.trim().toLowerCase();
-    const sku = skuF.trim().toLowerCase();
-    const cf = Object.entries(colF).filter(([, v]) => v);
     const out: number[] = [];
-    for (let i = headerIdx + 1; i < p.rows.length; i++) {
-      const row = p.rows[i] ?? [];
-      const vals = p.cols.map((c) => row[c] ?? "");
-      if (onlyData && !vals.some(Boolean)) continue;
-      if (needle && !vals.join(" ").toLowerCase().includes(needle)) continue;
-      if (sku && !(p.skuCol >= 0 ? (row[p.skuCol] ?? "") : "").toLowerCase().includes(sku)) continue;
-      // "(empty)" means an SKU row with nothing in that column, not the blank rows below the data.
-      if (cf.some(([c, v]) => (v === BLANK ? !!(row[+c] ?? "").trim() || !isDataRow(i) : norm(row[+c] ?? "") !== norm(v)))) continue;
-      if (deptF && deptOfStep(stepCol >= 0 ? (row[stepCol] ?? "") : "") !== deptF) continue;
-      if (statusF && rowStatus(i) !== statusF) continue;
-      out.push(i);
-    }
+    for (let i = headerIdx + 1; i < p.rows.length; i++) if (rowPasses(i)) out.push(i);
     return out;
-  }, [p.rows, p.cols, p.skuCol, q, skuF, colF, deptF, statusF, onlyData, headerIdx, stepCol, deptOfStep, rowStatus, isDataRow]);
+  }, [p.rows.length, headerIdx, rowPasses]);
+
+  /** The open heading filter's values, as Google Sheets lists them: A to Z, (Blanks) last, from the rows the other filters leave. */
+  const menuValues = useMemo(() => {
+    if (!colMenu) return [];
+    const seen = new Map<string, { key: string; label: string; count: number }>();
+    for (let i = headerIdx + 1; i < p.rows.length; i++) {
+      if (!isDataRow(i) || !rowPasses(i, colMenu.c)) continue;
+      const v = (p.rows[i]?.[colMenu.c] ?? "").replace(/\s+/g, " ").trim();
+      const key = v ? norm(v) : BLANK;
+      const e = seen.get(key);
+      if (e) e.count++;
+      else seen.set(key, { key, label: v, count: 1 });
+    }
+    // Values chosen earlier stay in the list even when other filters now hide their rows.
+    for (const key of valF[colMenu.c] ?? []) if (!seen.has(key)) seen.set(key, { key, label: key === BLANK ? "" : key, count: 0 });
+    return [...seen.values()].sort((a, b) =>
+      a.key === BLANK ? 1 : b.key === BLANK ? -1 : a.label.localeCompare(b.label, "en-IN", { numeric: true, sensitivity: "base" }),
+    );
+  }, [colMenu, p.rows, headerIdx, isDataRow, rowPasses, valF]);
 
   // Rows of the sheet shown (not the empty rows after the data).
   const shownCount = useMemo(() => body.filter((i) => i < p.dataRows).length, [body, p.dataRows]);
@@ -1130,7 +1178,28 @@ function Grid(p: GridProps) {
                       style={{ top: (k + 1) * ROW_H, background: isHeader ? "color-mix(in srgb, var(--gold-2) 14%, var(--surface))" : "var(--surface)" }}
                       title={valueOf(idx, c)}
                     >
-                      {valueOf(idx, c)}
+                      {isHeader ? (
+                        <span className="flex items-center gap-1">
+                          <span className="min-w-0 flex-1 truncate">{valueOf(idx, c)}</span>
+                          <button
+                            type="button"
+                            className={`shrink-0 rounded p-0.5 print:hidden ${valF[c] ? "bg-[rgba(216,174,99,0.35)] text-ink" : "text-ink-3 hover:bg-[rgba(0,0,0,0.06)] hover:text-ink"}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              const r = e.currentTarget.getBoundingClientRect();
+                              setColMenu((m) => (m?.c === c ? null : { c, x: r.right, y: r.bottom }));
+                            }}
+                            aria-label={`Filter ${keyLabel(p.keys[c] ?? colLetter(c))}`}
+                            aria-expanded={colMenu?.c === c}
+                            data-colfilter
+                            title={valF[c] ? `Filtered: ${valF[c].length} value${valF[c].length === 1 ? "" : "s"} shown` : "Filter this column"}
+                          >
+                            <Icon name="filter" size={13} />
+                          </button>
+                        </span>
+                      ) : (
+                        valueOf(idx, c)
+                      )}
                     </th>
                   ))}
                 </tr>
@@ -1287,6 +1356,26 @@ function Grid(p: GridProps) {
           </tbody>
         </table>
       </div>
+      {colMenu && (
+        <ColumnFilterMenu
+          key={colMenu.c}
+          title={keyLabel(p.keys[colMenu.c] ?? colLetter(colMenu.c))}
+          x={colMenu.x}
+          y={colMenu.y}
+          values={menuValues}
+          chosen={valF[colMenu.c]}
+          onApply={(keys) => {
+            setValF((f) => {
+              const n = { ...f };
+              if (keys) n[colMenu.c] = keys;
+              else delete n[colMenu.c];
+              return n;
+            });
+            setColMenu(null);
+          }}
+          onClose={() => setColMenu(null)}
+        />
+      )}
       {bigPhoto !== null && bigPhoto >= 0 && (
         <Lightbox
           items={photoCells.map(({ idx, c, url }) => ({ url, title: photoTitle(idx), lines: [c === photoCol ? `Row ${p.rowNums[idx]}` : `Row ${p.rowNums[idx]} · ${p.keys[c] || "picture"}`], href: p.owner && p.skuCol >= 0 && (p.rows[idx]?.[p.skuCol] ?? "").trim() ? `/sku/${encodeURIComponent((p.rows[idx]?.[p.skuCol] ?? "").trim())}` : undefined }))}
@@ -1301,6 +1390,123 @@ function Grid(p: GridProps) {
         is late in its department; amber is near its limit (the call day or the last day). Italic cells are worked out by a formula.
         {p.owner ? " Click a column letter or row number for its tools." : p.rowTools ? " Click a row number to add or delete rows." : ""}
       </p>
+    </div>
+  );
+}
+
+/**
+ * A column heading's filter, as in Google Sheets: the column's values with tick boxes
+ * (A to Z, how many rows each, (Blanks) last), a search, Select all and Clear. OK shows only
+ * the ticked values' rows; with every value ticked the filter is taken off.
+ */
+function ColumnFilterMenu({
+  title,
+  x,
+  y,
+  values,
+  chosen,
+  onApply,
+  onClose,
+}: {
+  title: string;
+  x: number;
+  y: number;
+  values: { key: string; label: string; count: number }[];
+  chosen?: string[];
+  onApply: (keys: string[] | null) => void;
+  onClose: () => void;
+}) {
+  const [find, setFind] = useState("");
+  const [ticked, setTicked] = useState<Set<string>>(() => new Set(chosen ?? values.map((v) => v.key)));
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const onDown = (e: MouseEvent) => {
+      const t = e.target as Element;
+      // A heading's filter button opens or closes its own list.
+      if (box.current && !box.current.contains(t) && !t.closest?.("[data-colfilter]")) onClose();
+    };
+    const onKey = (e: globalThis.KeyboardEvent) => e.key === "Escape" && onClose();
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [onClose]);
+
+  const needle = find.trim().toLowerCase();
+  const shown = needle ? values.filter((v) => (v.key === BLANK ? "(blanks)" : v.label.toLowerCase()).includes(needle)) : values;
+  const setAll = (on: boolean) =>
+    setTicked((t) => {
+      const n = new Set(t);
+      for (const v of shown) if (on) n.add(v.key);
+      else n.delete(v.key);
+      return n;
+    });
+  const apply = () => {
+    const all = values.every((v) => ticked.has(v.key));
+    onApply(all ? null : values.filter((v) => ticked.has(v.key)).map((v) => v.key));
+  };
+  const width = 290;
+  const left = typeof window === "undefined" ? x - width : Math.max(8, Math.min(x - width, window.innerWidth - width - 8));
+  const top = typeof window === "undefined" ? y + 4 : Math.min(y + 4, Math.max(8, window.innerHeight - 420));
+
+  return (
+    <div
+      ref={box}
+      role="dialog"
+      aria-label={`Filter ${title}`}
+      className="fixed z-50 rounded-xl border border-border bg-surface p-3 shadow-xl print:hidden"
+      style={{ left, top, width }}
+    >
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <b className="truncate text-[13.5px]">Filter by values · {title}</b>
+        <button type="button" className="rounded px-1 text-ink-3 hover:text-ink" onClick={onClose} aria-label="Close">
+          ×
+        </button>
+      </div>
+      <div className="mb-2 flex gap-3 text-[12.5px]">
+        <button type="button" className="text-ink-2 underline" onClick={() => setAll(true)}>
+          Select all{needle ? " shown" : ""}
+        </button>
+        <button type="button" className="text-ink-2 underline" onClick={() => setAll(false)}>
+          Clear{needle ? " shown" : ""}
+        </button>
+        <span className="ml-auto text-ink-3">{values.length.toLocaleString("en-IN")} values</span>
+      </div>
+      <input className="input mb-2 py-1.5 text-[13px]" placeholder="Search values" value={find} onChange={(e) => setFind(e.target.value)} autoFocus aria-label="Search values" />
+      <ul className="max-h-[260px] overflow-auto rounded-lg border border-line">
+        {shown.slice(0, 1000).map((v) => (
+          <li key={v.key}>
+            <label className="flex cursor-pointer items-center gap-2 px-2.5 py-1 text-[13px] hover:bg-surface-2">
+              <input
+                type="checkbox"
+                checked={ticked.has(v.key)}
+                onChange={(e) =>
+                  setTicked((t) => {
+                    const n = new Set(t);
+                    if (e.target.checked) n.add(v.key);
+                    else n.delete(v.key);
+                    return n;
+                  })
+                }
+              />
+              <span className={`min-w-0 flex-1 truncate ${v.key === BLANK ? "italic text-ink-3" : ""}`}>{v.key === BLANK ? "(Blanks)" : v.label}</span>
+              <span className="tnum text-[11.5px] text-ink-3">{v.count}</span>
+            </label>
+          </li>
+        ))}
+        {!shown.length && <li className="px-2.5 py-2 text-[12.5px] text-ink-3">No values match.</li>}
+        {shown.length > 1000 && <li className="px-2.5 py-2 text-[12.5px] text-ink-3">First 1,000 shown: search to find others.</li>}
+      </ul>
+      <div className="mt-3 flex items-center justify-end gap-2">
+        <button type="button" className="btn btn-sm" onClick={onClose}>
+          Cancel
+        </button>
+        <button type="button" className="btn btn-sm btn-primary" onClick={apply} disabled={!ticked.size}>
+          OK
+        </button>
+      </div>
     </div>
   );
 }
