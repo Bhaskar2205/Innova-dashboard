@@ -44,12 +44,19 @@ export async function readLiveTab(spreadsheetId: string, tab: SheetTab): Promise
 
 /** The formula in one cell of the kept copy ("" if none), or null when there is no copy to tell. */
 export async function keptFormula(spreadsheetId: string, gid: string, row: number, col: number): Promise<string | null> {
+  return (await keptFormulas(spreadsheetId, gid))(row, col);
+}
+
+/** keptFormula for many cells with one reading of the kept copy. */
+export async function keptFormulas(spreadsheetId: string, gid: string): Promise<(row: number, col: number) => string | null> {
   const kept = await readLiveCopy<LiveTabData>(liveName(spreadsheetId, gid), spreadsheetId);
-  if (!kept || kept.layoutChanged) return null;
-  const p = kept.patches[`${row}:${col}`];
-  if (p && p.at > kept.at) return p.f;
-  const f = kept.value.formulas[row - 1]?.[col] ?? "";
-  return f.startsWith("=") ? f : "";
+  if (!kept || kept.layoutChanged) return () => null;
+  return (row, col) => {
+    const p = kept.patches[`${row}:${col}`];
+    if (p && p.at > kept.at) return p.f;
+    const f = kept.value.formulas[row - 1]?.[col] ?? "";
+    return f.startsWith("=") ? f : "";
+  };
 }
 
 /** After a save: the cells as Google now shows them, for the next page that opens this tab. */

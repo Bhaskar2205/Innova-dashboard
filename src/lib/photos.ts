@@ -30,6 +30,15 @@ import type { DB, Source } from "./types";
  * time, so a daily run only downloads samples that have no picture yet; all are
  * downloaded again once a week, or when someone presses Fetch photos now.
  *
+ * Photos are not lost when a fetch goes wrong:
+ * - A picture Google left out this time (a slow web view, a tab that couldn't be read, a
+ *   tab suddenly with far fewer pictures than before) keeps its earlier photo; the drop is
+ *   believed only when three fetches in a row see it.
+ * - A photo no longer in any sheet is kept for TRASH_MS before its file is removed, so a
+ *   picture that comes back (or a page still showing it) finds it.
+ * - A photo whose file has gone (asked for but not found) is noted; the next fetch, which
+ *   comes straight away, saves it again from the sheet.
+ *
  * Where they live: data/photos/ on the office computer, or the Upstash database
  * online. Each spreadsheet is fetched on its own (an Excel export is 50–140 MB and
  * takes about a minute), so online the work is spread over several requests:
@@ -42,6 +51,10 @@ const indexFile = () => path.join(dataDir(), "photos.json");
 const INDEX_KEY = `${KEY_PREFIX}:photos`;
 const LOCK_KEY = `${KEY_PREFIX}:photos:lock`;
 const ASKED_KEY = `${KEY_PREFIX}:photos:asked`;
+/** Photo files asked for but not found: saved again from their sheets by the next fetch. */
+const MISSING_KEY = `${KEY_PREFIX}:photos:missing`;
+/** A copy of the index, written after each fetch, in case the index itself is ever lost. */
+const BACKUP_KEY = `${KEY_PREFIX}:photos:backup`;
 const photoKey = (file: string) => `${KEY_PREFIX}:photo:${file}`;
 
 /** Photos need somewhere lasting: this computer's disk or the online database (not Vercel's temporary folder). */
@@ -53,6 +66,12 @@ export const photosOnline = () => storageMode() === "database";
 const REFRESH_MS = 4 * 3600_000;
 const RETRY_MS = 3600_000;
 const FULL_MS = 7 * 24 * 3600_000;
+/** A photo no sheet has any more is removed after this long. */
+const TRASH_MS = 14 * 24 * 3600_000;
+/** Fetches in a row that must see a tab with far fewer pictures before the drop is believed. */
+const DROP_RUNS = 3;
+/** A sheet with a photo found missing is fetched again after this long. */
+const MISSING_RETRY_MS = 15 * 60_000;
 
 export type SkuPhoto = { url: string; sku: string; collection: string; product: string; dye: string; metal: string; tabs: string[] };
 export type JobPhoto = { url: string; design: string; collection: string };
@@ -100,8 +119,11 @@ type SheetPhotos = {
   rows?: Record<string, Record<string, string>>;
   /** Sampling sheet: when every picture was last downloaded afresh. */
   fullAt?: string;
+  /** Tabs (rowsKey) seen with far fewer pictures than before: how many fetches in a row. */
+  drops?: Record<string, number>;
 };
-type PhotoStore = { sheets: Record<string, SheetPhotos> };
+/** trash: photo files no sheet uses any more, and since when (removed after TRASH_MS). */
+type PhotoStore = { sheets: Record<string, SheetPhotos>; trash?: Record<string, string>; checkedAt?: string };
 /** The single index written before photos were kept per sheet. */
 const LEGACY = "earlier-sync";
 
@@ -123,6 +145,11 @@ async function readStore(strict = false): Promise<PhotoStore> {
     if (photosOnline()) {
       const v = await redis(["GET", INDEX_KEY]);
       raw = typeof v === "string" && v ? JSON.parse(v) : null;
+      if (!raw) {
+        // The index gone (or unreadable): the copy from the last fetch.
+        const b = await redis(["GET", BACKUP_KEY]).catch(() => null);
+        raw = typeof b === "string" && b ? JSON.parse(b) : null;
+      }
     } else {
       raw = JSON.parse(await fs.readFile(indexFile(), "utf8"));
     }
@@ -139,10 +166,11 @@ async function readStore(strict = false): Promise<PhotoStore> {
 /** One reading shared by everything on a page. */
 const storeForPage = cache(() => readStore());
 
-async function writeStore(store: PhotoStore) {
+async function writeStore(store: PhotoStore, backup = false) {
   const json = JSON.stringify(store);
   if (photosOnline()) {
     await redis(["SET", INDEX_KEY, json]);
+    if (backup && Object.keys(store.sheets).length) await redis(["SET", BACKUP_KEY, json]).catch(() => undefined);
   } else {
     await fs.mkdir(dataDir(), { recursive: true });
     await fs.writeFile(indexFile(), json, "utf8");
@@ -219,17 +247,44 @@ export async function readPhoto(file: string, size?: PhotoSize): Promise<{ bytes
   const type = file.endsWith(".webp") ? "image/webp" : file.endsWith(".png") ? "image/png" : file.endsWith(".gif") ? "image/gif" : "image/jpeg";
   if (!size) {
     const bytes = await readStored(file);
+    if (!bytes) noteMissing(file);
     return bytes && { bytes, type };
   }
   const name = smallName(file, size);
   const kept = await readStored(name);
   if (kept) return { bytes: kept, type: "image/webp" };
   const full = await readStored(file);
-  if (!full) return null;
+  if (!full) {
+    noteMissing(file);
+    return null;
+  }
   const small = await webImage(full, size, 80);
   if (!small) return { bytes: full, type };
   after(() => savePhotos([[name, small]]).catch((e) => console.error("Small photo could not be kept:", e instanceof Error ? e.message : e)));
   return { bytes: small, type: "image/webp" };
+}
+
+/** A photo asked for but not found: the next fetch saves it again from its sheet (and comes straight away). */
+function noteMissing(file: string) {
+  if (!photosOnline()) return;
+  after(() => redis(["SADD", MISSING_KEY, file]).catch(() => undefined));
+}
+
+/** Of these files, the ones not stored (online: checked in batches; on this computer: on disk). */
+async function notStored(files: string[]): Promise<Set<string>> {
+  const out = new Set<string>();
+  if (!files.length) return out;
+  if (photosOnline()) {
+    for (let i = 0; i < files.length; i += 1000) {
+      const part = files.slice(i, i + 1000);
+      const r = await redisPipeline(part.map((f) => ["EXISTS", photoKey(f)]));
+      part.forEach((f, k) => Number(r[k]) || out.add(f));
+    }
+  } else {
+    const have = new Set(await fs.readdir(photoDir()).catch(() => [] as string[]));
+    for (const f of files) if (!have.has(f)) out.add(f);
+  }
+  return out;
 }
 
 /* ---------- Which sheets, and which are due ---------- */
@@ -247,20 +302,32 @@ function photoSheets(db: DB): SheetGroup[] {
   return [...bySheet].map(([id, sources]) => ({ id, label: sources[0].label, sources }));
 }
 
-function dueSheets(groups: SheetGroup[], store: PhotoStore, now: number, askedAt: number) {
+/** The files one sheet's photos use. */
+function sheetFiles(part: SheetPhotos) {
+  return referencedFiles({ sheets: { x: part } });
+}
+
+function dueSheets(groups: SheetGroup[], store: PhotoStore, now: number, askedAt: number, missing: Set<string> = new Set()) {
   return groups
     .filter((g) => {
       const p = store.sheets[g.id];
       if (!p || (!p.error && (p.v ?? 1) < PHOTO_SYNC_VERSION)) return true;
+      // A photo of this sheet has gone missing: fetch the sheet again soon (at most every 15 minutes).
+      if (missing.size && now - time(p.triedAt) > MISSING_RETRY_MS && [...sheetFiles(p)].some((f) => missing.has(f))) return true;
       const tried = time(p.triedAt);
       return tried < askedAt || now - tried > (p.error || p.partial ? RETRY_MS : REFRESH_MS);
     })
     .sort((a, b) => time(store.sheets[a.id]?.triedAt) - time(store.sheets[b.id]?.triedAt));
 }
 
-async function askedAt() {
-  if (!photosOnline()) return 0;
-  return Number(await redis(["GET", ASKED_KEY]).catch(() => 0)) || 0;
+/** When Fetch photos now was last pressed, and the photo files found missing, in one request. */
+async function askedAndMissing(): Promise<{ asked: number; missing: Set<string> }> {
+  if (!photosOnline()) return { asked: 0, missing: new Set() };
+  const r = await redisPipeline([
+    ["GET", ASKED_KEY],
+    ["SMEMBERS", MISSING_KEY],
+  ]).catch(() => [0, []]);
+  return { asked: Number(r[0]) || 0, missing: new Set(Array.isArray(r[1]) ? (r[1] as string[]) : []) };
 }
 
 /** Mark every sheet as due, so the next background runs fetch them all again. */
@@ -298,9 +365,9 @@ function flatten(store: PhotoStore, order: string[]): PhotoIndex {
  * linked sheet is due, so photos appear (and stay current) without anyone syncing.
  */
 export const readPhotoIndex = cache(async (): Promise<PhotoIndex | null> => {
-  const [db, store, asked] = await Promise.all([getDb(), storeForPage(), askedAt()]);
+  const [db, store, { asked, missing }] = await Promise.all([getDb(), storeForPage(), askedAndMissing()]);
   const groups = photoSheets(db);
-  if (photosOnline() && dueSheets(groups, store, Date.now(), asked).length) {
+  if (photosOnline() && dueSheets(groups, store, Date.now(), asked, missing).length) {
     after(() => runPhotoSync(db).catch((e) => console.error("Photo sync failed:", e)));
   }
   const index = flatten(store, groups.map((g) => g.id));
@@ -851,6 +918,12 @@ async function syncSheet(group: SheetGroup, known: Set<string>, deadline: number
     for (const mediaPath of inZip) {
       const bytes = media[mediaPath];
       if (bytes) await place(mediaPath, wanted.get(mediaPath)!, bytes);
+      else {
+        // Named in the download but not in it: keep the earlier picture, and look again soon.
+        const old = earlier(wanted.get(mediaPath)!);
+        if (old) assign(wanted.get(mediaPath)!, old);
+        else left++;
+      }
     }
   }
   // Pictures in cells, one download each. Their links change over time, so a picture already
@@ -883,9 +956,29 @@ async function syncSheet(group: SheetGroup, known: Set<string>, deadline: number
     if (!Object.keys(t).length) delete byRow[k];
   }
 
+  // A tab that suddenly shows far fewer pictures than last time is more likely Google sending
+  // part of it (a slow or cut-short web view) than pictures deleted from the sheet: its earlier
+  // pictures stay until DROP_RUNS fetches in a row see the same.
+  const drops: Record<string, number> = {};
+  let fewer = 0;
+  for (const source of group.sources) {
+    for (const tab of source.tabs) {
+      const k = rowsKey(group.id, tab.gid);
+      const had = Object.keys(prev?.rows?.[k] ?? {}).length;
+      const has = Object.keys(byRow[k] ?? {}).length;
+      if (had >= 5 && has < had * 0.6) {
+        const n = (prev?.drops?.[k] ?? 0) + 1;
+        if (n < DROP_RUNS) {
+          drops[k] = n;
+          fewer++;
+        }
+      }
+    }
+  }
+
   // A run that couldn't read everything must not wipe pictures it never got to see: keep
   // every earlier one this run didn't replace, and try again within the hour.
-  if (incomplete || left) keepEarlier(prev, known, { skus, jobwork, parts, samples, rows: byRow });
+  if (incomplete || left || fewer) keepEarlier(prev, known, { skus, jobwork, parts, samples, rows: byRow });
 
   const note = xlsxError
     ? `the Excel download failed (${errText(xlsxError)}); earlier pictures kept, trying again within the hour`
@@ -893,11 +986,13 @@ async function syncSheet(group: SheetGroup, known: Set<string>, deadline: number
       ? "some tabs could not be read; earlier pictures kept, trying again within the hour"
       : left
         ? "some pictures were left for the next run, within the hour"
-        : !wanted.size && !matched
+        : fewer
+          ? `${fewer === 1 ? "a tab" : `${fewer} tabs`} showed far fewer pictures than last time; earlier pictures kept, checking again within the hour`
+          : !wanted.size && !matched
           ? "no pictures found in the IMAGE column of the picked tabs"
           : undefined;
   const fullAt = full && !left && !incomplete ? new Date().toISOString() : prev?.fullAt;
-  return { skus, jobwork, samples, parts, rows: byRow, fullAt, partial: left > 0 || incomplete, saved: toSave.length, note };
+  return { skus, jobwork, samples, parts, rows: byRow, fullAt, partial: left > 0 || incomplete || fewer > 0, saved: toSave.length, note, drops };
 }
 
 const isLink = (media: string) => /^https?:\/\//.test(media);
@@ -1037,17 +1132,37 @@ async function eachLimit<T>(items: T[], limit: number, fn: (item: T) => Promise<
 }
 
 let localLock = false;
-async function takeLock() {
+/**
+ * One fetch at a time. The lock outlasts any run (a run stops starting work at 280 s), so a
+ * second run can't start while the first is still saving, and each run frees only its own lock.
+ */
+async function takeLock(token: string) {
   if (!photosOnline()) {
     if (localLock) return false;
     localLock = true;
     return true;
   }
-  return (await redis(["SET", LOCK_KEY, String(Date.now()), "NX", "EX", "300"])) === "OK";
+  return (await redis(["SET", LOCK_KEY, token, "NX", "EX", "900"])) === "OK";
 }
-async function releaseLock() {
+async function releaseLock(token: string) {
   if (!photosOnline()) localLock = false;
-  else await redis(["DEL", LOCK_KEY]).catch(() => undefined);
+  else if ((await redis(["GET", LOCK_KEY]).catch(() => null)) === token) await redis(["DEL", LOCK_KEY]).catch(() => undefined);
+}
+
+/** Files the store's photos use, and those kept a while after (trash), less those found missing. */
+function knownFiles(store: PhotoStore, missing: Set<string>) {
+  const out = referencedFiles(store);
+  for (const f of Object.keys(store.trash ?? {})) out.add(f);
+  for (const f of missing) out.delete(f);
+  return out;
+}
+
+/** The database's "full" errors, in words. */
+function friendlyError(e: unknown) {
+  const t = errText(e);
+  return /max(imum)?[ _-]*(data|request|memory|storage)[ _-]*size|OOM|out of memory|limit exceeded|exceeded/i.test(t)
+    ? `the online database is full or over its limit (${t}). Free up space or move to a bigger Upstash plan; photos are kept as they were`
+    : t;
 }
 
 export type PhotoSyncReport = {
@@ -1076,12 +1191,20 @@ async function runPhotoSyncNow(db: DB, opts: { all?: boolean; budgetMs?: number 
   const deadline = online ? started + 280_000 : Infinity;
   const groups = photoSheets(db);
 
-  if (!(await takeLock())) return { busy: true, fetched: [], waiting: 0, skus: 0, lines: 0, samples: 0 };
+  const token = `${started}-${Math.random().toString(36).slice(2)}`;
+  if (!(await takeLock(token))) return { busy: true, fetched: [], waiting: 0, skus: 0, lines: 0, samples: 0 };
   try {
     const store = await readStore(true);
     const before = referencedFiles(store);
-    const asked = await askedAt();
-    const due = opts.all ? groups : dueSheets(groups, store, started, asked);
+    const { asked, missing } = await askedAndMissing();
+    // After Fetch photos now (and always on this computer): look for every photo file too, and
+    // save again from its sheet any that has gone.
+    if (opts.all || !photosOnline() || asked > time(store.checkedAt)) {
+      const gone = await notStored([...before]).catch(() => new Set<string>());
+      for (const f of gone) missing.add(f);
+      store.checkedAt = new Date().toISOString();
+    }
+    const due = opts.all ? groups : dueSheets(groups, store, started, asked, missing);
     const fetched: PhotoSyncReport["fetched"] = [];
     let n = 0;
     for (; n < due.length; n++) {
@@ -1092,7 +1215,7 @@ async function runPhotoSyncNow(db: DB, opts: { all?: boolean; budgetMs?: number 
         const prev = store.sheets[g.id];
         const lastFull = time(prev?.fullAt);
         const full = !!opts.all || !lastFull || started - lastFull > FULL_MS || asked > lastFull;
-        const r = await syncSheet(g, referencedFiles(store), deadline, prev, full);
+        const r = await syncSheet(g, knownFiles(store, missing), deadline, prev, full);
         store.sheets[g.id] = {
           label: g.label,
           v: PHOTO_SYNC_VERSION,
@@ -1106,6 +1229,7 @@ async function runPhotoSyncNow(db: DB, opts: { all?: boolean; budgetMs?: number 
           parts: "parts" in r ? r.parts : undefined,
           rows: "rows" in r ? r.rows : undefined,
           fullAt: r.fullAt,
+          drops: Object.keys(r.drops).length ? r.drops : undefined,
         };
         fetched.push({
           label: g.label,
@@ -1117,7 +1241,7 @@ async function runPhotoSyncNow(db: DB, opts: { all?: boolean; budgetMs?: number 
         });
       } catch (e) {
         const prev = store.sheets[g.id];
-        store.sheets[g.id] = { ...(prev ?? { skus: {}, jobwork: {} }), label: g.label, triedAt: now(), error: `could not download (${errText(e)})` };
+        store.sheets[g.id] = { ...(prev ?? { skus: {}, jobwork: {} }), label: g.label, triedAt: now(), error: `could not fetch (${friendlyError(e)})` };
         fetched.push({ label: g.label, saved: 0, skus: 0, lines: 0, samples: 0, error: store.sheets[g.id].error });
       }
       await writeStore(store); // keep progress even if this run is stopped later
@@ -1127,9 +1251,25 @@ async function runPhotoSyncNow(db: DB, opts: { all?: boolean; budgetMs?: number 
     const linked = new Set(groups.map((g) => g.id));
     const allFetched = groups.every((g) => store.sheets[g.id]?.updatedAt);
     for (const id of Object.keys(store.sheets)) if (!linked.has(id) && (id !== LEGACY || allFetched)) delete store.sheets[id];
-    await writeStore(store);
+    // Photos no sheet uses any more wait in the trash for TRASH_MS before their files go.
     const still = referencedFiles(store);
-    await removePhotos([...before].filter((f) => !still.has(f)));
+    const trash: Record<string, string> = { ...(store.trash ?? {}) };
+    const stamp = new Date().toISOString();
+    for (const f of before) if (!still.has(f)) trash[f] ??= stamp;
+    for (const f of Object.keys(trash)) if (still.has(f)) delete trash[f];
+    const expired = Object.entries(trash)
+      .filter(([, at]) => started - time(at) > TRASH_MS)
+      .map(([f]) => f);
+    for (const f of expired) delete trash[f];
+    store.trash = trash;
+    await writeStore(store, true);
+    await removePhotos(expired);
+    // Missing photos saved again (or no longer used) are off the list.
+    if (photosOnline() && missing.size) {
+      const gone = await notStored([...missing]).catch(() => missing);
+      const done = [...missing].filter((f) => !gone.has(f) || !still.has(f));
+      if (done.length) await redis(["SREM", MISSING_KEY, ...done]).catch(() => undefined);
+    }
 
     const index = flatten(store, groups.map((g) => g.id));
     return {
@@ -1140,6 +1280,6 @@ async function runPhotoSyncNow(db: DB, opts: { all?: boolean; budgetMs?: number 
       samples: Object.keys(index.samples).length,
     };
   } finally {
-    await releaseLock();
+    await releaseLock(token);
   }
 }

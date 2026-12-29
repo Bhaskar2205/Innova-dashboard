@@ -6,6 +6,8 @@ import { departmentsOf, isMetalKey, isProductKey, readTables, settingsFor, type 
 import { keyLabel, ownerOnlyKeys } from "@/lib/sheet-grid";
 import { colSeen, rowAllowed } from "@/lib/staff-access";
 import { requirePage } from "@/lib/viewer";
+import { codePhotos } from "@/lib/sheet-photos";
+import { smallPhoto } from "@/lib/photo-url";
 import { Card, Empty, PageHeader, StatusPill } from "@/components/ui";
 import { LiveSheets } from "@/components/live-sheets";
 import { BrandCollectionPicker } from "@/components/brand-collection-picker";
@@ -33,7 +35,7 @@ const isCollectionKey = (k: string) => k.includes("COLLECTION");
 /** A row with something typed in it (two or more cells besides the first, often a serial number). */
 const hasData = (r: string[]) => r.slice(1).filter((c) => c.trim() && c !== "0" && c !== "-").length >= 2;
 
-type Hit = { rowNum: number; cells: string[]; timing: RowTiming | null; step: string; link: string };
+type Hit = { rowNum: number; cells: string[]; timing: RowTiming | null; step: string; link: string; photo?: string };
 type TabHits = { source: Source; t: TabTable; cols: number[]; hits: Hit[]; total: number };
 
 /**
@@ -60,6 +62,7 @@ export default async function FindPage({ searchParams }: PageProps<"/find">) {
   const deps = departmentsOf(db);
   const today = todayIso();
   const sources = v.role === "owner" ? db.sources : db.sources.filter((s) => v.me.sheets?.[s.id]);
+  const photoOf = await codePhotos();
   const sheets = await Promise.all(sources.map(async (source) => ({ source, tables: (await readTables(db, source).catch(() => [] as TabTable[])).map((t) => (v.role === "owner" ? t : asStaffSees(db, source, t, v.me.sheets?.[source.id]))) })));
 
   // The brand and collection picked in the dropdowns (a collection keeps its brand).
@@ -131,7 +134,11 @@ export default async function FindPage({ searchParams }: PageProps<"/find">) {
           if (hits.length >= MAX_ROWS) return;
           const step = stepC >= 0 ? (r[stepC] ?? "") : "";
           const sku = t.skuCol >= 0 ? (r[t.skuCol] ?? "").trim() : "";
+          // The row's photo: by its SKU, else any SKU or dye number column it fills.
+          let photo = sku ? photoOf(sku) : undefined;
+          for (let c = 0; !photo && c < t.keys.length; c++) if (isSkuKey(t.keys[c]) && (r[c] ?? "").trim()) photo = photoOf(r[c]);
           hits.push({
+            photo,
             rowNum: i + 1,
             cells: r,
             step,
@@ -235,6 +242,7 @@ export default async function FindPage({ searchParams }: PageProps<"/find">) {
                     <thead>
                       <tr className="text-left text-[12px] text-ink-3">
                         <th className="py-1.5 pr-3 font-medium">Row</th>
+                        {hits.some((h) => h.photo) && <th className="py-1.5 pr-3 font-medium">Photo</th>}
                         {cols.map((c) => (
                           <th key={c} className="py-1.5 pr-3 font-medium">
                             {keyLabel(t.keys[c])}
@@ -251,6 +259,16 @@ export default async function FindPage({ searchParams }: PageProps<"/find">) {
                               {h.rowNum}
                             </Link>
                           </td>
+                          {hits.some((x) => x.photo) && (
+                            <td className="py-1 pr-3">
+                              {h.photo ? (
+                                <Link href={h.link} className="block h-10 w-10 overflow-hidden rounded-md border border-border bg-white" title="Open the row in its sheet">
+                                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                                  <img src={smallPhoto(h.photo, 160)} alt="" loading="lazy" decoding="async" className="h-full w-full object-contain p-0.5" />
+                                </Link>
+                              ) : null}
+                            </td>
+                          )}
                           {cols.map((c) => (
                             <td key={c} className={`max-w-[220px] truncate py-1.5 pr-3 ${c === t.skuCol ? "font-medium" : ""}`} title={h.cells[c] ?? ""}>
                               {c === t.skuCol && v.role === "owner" && (h.cells[c] ?? "").trim() ? (
