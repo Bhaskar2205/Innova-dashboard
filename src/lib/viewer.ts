@@ -5,7 +5,8 @@ import { cache } from "react";
 import { currentStaff, STAFF_COOKIE } from "./accounts";
 import { ownerSession } from "./admins";
 import { AUTH_COOKIE, passwordEnabled } from "./auth";
-import { lockedPath, sheetWhat, staffAreas, staffPageArea } from "./staff-access";
+import { lockedPath, sheetAccessFor, sheetWhat, staffAreas, staffPageArea } from "./staff-access";
+import { getDb } from "./db";
 import type { StaffArea, StaffMember } from "./types";
 
 /**
@@ -60,6 +61,9 @@ export async function requireSheet(sheetId: string): Promise<Viewer> {
   if (v?.role === "owner") return v;
   if (v?.role === "staff") {
     if (v.me.sheets?.[sheetId]) return v;
+    // Or the page this sheet belongs to (Job workers, Sampling).
+    const source = (await getDb()).sources.find((s) => s.id === sheetId);
+    if (source && sheetAccessFor(v.me, v.areas, source)) return v;
     redirect(lockedPath(sheetWhat(sheetId)));
   }
   redirect((await cookies()).has(STAFF_COOKIE) ? "/staff/login" : "/login");

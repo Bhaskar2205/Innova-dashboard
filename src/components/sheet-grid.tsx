@@ -3,11 +3,12 @@
 import Link from "next/link";
 
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition, type KeyboardEvent } from "react";
-import { colIndex, colLetter, formulaRefs, keyLabel } from "@/lib/sheet-grid";
+import { colIndex, colLetter, formulaRefs, keyLabel, sheetImageFile } from "@/lib/sheet-grid";
 import { inside, refFits, suggest, typedName, type FormulaFn } from "@/lib/formula-help";
 import { Icon } from "@/components/icons";
 import { Lightbox } from "@/components/photo-grid";
 import { smallPhoto } from "@/lib/photo-url";
+import { shrinkPhoto } from "@/lib/shrink-photo";
 import { cellProblem, DONE_STEPS, norm, parseDate, sheetDate, STEP_COL, type RowTiming } from "@/lib/tracking";
 import type { ColumnRule, HistoryEvent } from "@/lib/types";
 import {
@@ -19,6 +20,7 @@ import {
   insertSheetColumn,
   insertSheetRow,
   previewSplit,
+  putSheetImage,
   runSplit,
   saveSheetCell,
   setAllRequired,
@@ -42,6 +44,8 @@ import {
  */
 
 export type SheetGridProps = {
+  /** Keep the IMAGE column in view on the left while scrolling across (the job-work sheet). */
+  freezePhotos?: boolean;
   sheetId: string;
   gid: string;
   rows: string[][];
@@ -87,6 +91,8 @@ const PHOTO_ROW_H = 58;
 const NO_PHOTOS: Record<number, string> = {};
 const NO_CELL_PHOTOS: Record<string, string> = {};
 const COL_W = 136;
+/** The line down the right of a frozen column. */
+const FROZEN_EDGE = "2px 0 0 0 color-mix(in srgb, var(--gold-2) 55%, var(--border))";
 const NUM_W = 54;
 const OVERSCAN = 12;
 const TYPES: { value: NonNullable<ColumnRule["type"]>; label: string }[] = [
@@ -116,7 +122,7 @@ const STATUSES: { value: string; label: string; short: string }[] = [
   { value: "nostep", label: "No step filled", short: "No step" },
 ];
 
-type Res = { error?: string; message?: string; shown?: string } | void;
+type Res = { error?: string; message?: string; shown?: string; formula?: string } | void;
 
 /** The outline of each cell or range a formula being typed reads, in turn, as Google Sheets colours them. */
 const REF_COLOURS = ["#3b78e7", "#d0453b", "#7b4fc9", "#1f9d55", "#d68a00", "#0f9fb0", "#c2408d", "#6d7a12"];
@@ -154,7 +160,10 @@ export function SheetGrid(p: SheetGridProps) {
     return Array.from({ length: Math.max(0, total - dataCols) }, (_, i) => dataCols + i);
   }, [padCols, dataCols, moreCols]);
   const keys = useMemo(() => [...p.keys, ...newCols.map((c) => `COLUMN ${colLetter(c)}`)], [p.keys, newCols]);
-  const cols = useMemo(() => [...p.cols, ...newCols], [p.cols, newCols]);
+  // Photos frozen on the left (freezePhotos): the IMAGE column comes first and stays in view
+  // while scrolling across, as a frozen column in Google Sheets. It keeps its own letter.
+  const frozenCol = p.freezePhotos ? (p.cols.find((c) => (p.keys[c] ?? "").startsWith("IMAGE")) ?? -1) : -1;
+  const cols = useMemo(() => (frozenCol >= 0 ? [frozenCol, ...p.cols.filter((c) => c !== frozenCol), ...newCols] : [...p.cols, ...newCols]), [p.cols, newCols, frozenCol]);
   const editable = useMemo(() => [...p.editable, ...newCols], [p.editable, newCols]);
   const grow = useCallback(
     (what: "rows" | "cols") => {
@@ -163,10 +172,12 @@ export function SheetGrid(p: SheetGridProps) {
     },
     [padRows, padCols],
   );
-  return <Grid {...p} rows={rows} rowNums={rowNums} keys={keys} cols={cols} editable={editable} data={p.rows} dataRows={p.rows.length} dataCols={dataCols} grow={grow} />;
+  return <Grid {...p} rows={rows} rowNums={rowNums} keys={keys} cols={cols} editable={editable} data={p.rows} dataRows={p.rows.length} dataCols={dataCols} grow={grow} frozenCol={frozenCol} />;
 }
 
 type GridProps = SheetGridProps & {
+  /** The column kept in view on the left (photos), or -1. */
+  frozenCol: number;
   /** The rows the sheet has (without the empty ones added after them). */
   data: string[][];
   dataRows: number;
@@ -478,12 +489,22 @@ function Grid(p: GridProps) {
   const cellPhotos = p.cellPhotos ?? NO_CELL_PHOTOS;
   const imageKey = p.cols.find((c) => (p.keys[c] ?? "").startsWith("IMAGE"));
   const photoCol = Object.keys(photos).length ? (imageKey ?? (p.cols.includes(p.skuCol) ? p.skuCol : -1)) : -1;
-  /** The picture in a cell: a picture of its own (PART…), else the row's photo in the IMAGE column. */
+  /** Photos put into cells from here (=IMAGE() of the dashboard's link), by "row:col", saved ones included. */
+  const putPhotos = useMemo(() => {
+    const out: Record<string, string> = {};
+    for (const [k, f] of [...Object.entries(p.formulas), ...Object.entries(fEdits)]) {
+      const file = sheetImageFile(f);
+      if (file) out[k] = `/photos/${file}`;
+      else if (k in fEdits) delete out[k];
+    }
+    return out;
+  }, [p.formulas, fEdits]);
+  /** The picture in a cell: one put in from here, a picture of its own (PART…), else the row's photo in the IMAGE column. */
   const photoAt = useCallback(
-    (idx: number, c: number) => cellPhotos[`${p.rowNums[idx]}:${c}`] ?? (c === photoCol ? photos[p.rowNums[idx]] : undefined),
-    [cellPhotos, photos, photoCol, p.rowNums],
+    (idx: number, c: number) => putPhotos[`${p.rowNums[idx]}:${c}`] ?? cellPhotos[`${p.rowNums[idx]}:${c}`] ?? (c === photoCol ? photos[p.rowNums[idx]] : undefined),
+    [putPhotos, cellPhotos, photos, photoCol, p.rowNums],
   );
-  const anyPhotos = photoCol >= 0 || Object.keys(cellPhotos).length > 0;
+  const anyPhotos = photoCol >= 0 || Object.keys(cellPhotos).length > 0 || Object.keys(putPhotos).length > 0;
   const bodyH = anyPhotos ? PHOTO_ROW_H : ROW_H;
   /** Every picture shown, in reading order, for the enlarged view's next and back. */
   const photoCells = useMemo(
@@ -629,7 +650,10 @@ function Grid(p: GridProps) {
       // Sideways too: with many columns the chosen cell used to slide out of view on the right,
       // so Left and Right looked as if they did nothing. The row-number column stays on the left.
       const left = NUM_W + c * COL_W;
-      if (left < el.scrollLeft + NUM_W) el.scrollLeft = left - NUM_W;
+      const pinned = NUM_W + (p.frozenCol >= 0 && c > 0 ? COL_W : 0);
+      if (c === 0 && p.frozenCol >= 0) {
+        // The frozen column is always in view.
+      } else if (left < el.scrollLeft + pinned) el.scrollLeft = left - pinned;
       else if (left + COL_W > el.scrollLeft + el.clientWidth) el.scrollLeft = left + COL_W - el.clientWidth;
     }
   }
@@ -724,6 +748,48 @@ function Grid(p: GridProps) {
     putText(t.start, caret, `${fn.name}(`);
     lastRef.current = null;
     setPick(-1);
+  }
+
+  /* ---------- photos into cells ---------- */
+
+  const photoInput = useRef<HTMLInputElement>(null);
+  const photoHere = selIdx !== undefined && selCol !== undefined && canEdit(selIdx, selCol);
+  /** Put a photo into the chosen cell (shrunk here first, so even phone photos upload quickly). */
+  const dropPhoto = useRef<{ idx: number; col: number } | null>(null);
+  function putPhotoAt(file: File) {
+    const at = dropPhoto.current;
+    dropPhoto.current = null;
+    putPhoto(file, at ?? undefined);
+  }
+  function putPhoto(file: File, at?: { idx: number; col: number }) {
+    const selI = at?.idx ?? selIdx;
+    const selC = at?.col ?? selCol;
+    if (selI === undefined || selC === undefined || !canEdit(selI, selC)) {
+      setStatus({ ok: false, text: "Choose a cell you can change first, then put the photo in." });
+      return;
+    }
+    if (!file.type.startsWith("image/")) {
+      setStatus({ ok: false, text: "That file isn't a picture." });
+      return;
+    }
+    if (formulaOf(selI, selC) === undefined && valueOf(selI, selC).trim() && !window.confirm(`${colLetter(selC)}${p.rowNums[selI]} has “${valueOf(selI, selC).slice(0, 40)}”. Put the photo in its place?`)) return;
+    const idx = selI;
+    const col = selC;
+    const key = cellKey(idx, col);
+    const was = valueOf(idx, col);
+    setStatus({ ok: true, text: `Putting the photo in ${colLetter(col)}${p.rowNums[idx]}…` });
+    run(async () => {
+      const fd = new FormData();
+      const small = await shrinkPhoto(file);
+      if (small.size > 3_900_000) return { error: "That photo is too big to send (over 4 MB). Try a smaller one, or a screenshot of it." };
+      fd.set("image", small, "photo.jpg");
+      const r = await putSheetImage(p.sheetId, p.gid, p.rowNums[idx], col, was, fd);
+      if (r && !r.error && r.formula) {
+        setEdits((e) => ({ ...e, [key]: "" }));
+        setFEdits((f) => ({ ...f, [key]: r.formula! }));
+      }
+      return r;
+    });
   }
 
   /** Keys in the cell's box and in the formula bar. */
@@ -1286,6 +1352,35 @@ function Grid(p: GridProps) {
             onBlur={(e) => draft !== null && editorBlur(e)}
             onKeyDown={(e) => draft !== null && editorKeys(e)}
           />
+          {p.live && p.editable.length > 0 && (
+            <>
+              <button
+                type="button"
+                className="flex shrink-0 items-center gap-1.5 border-l border-line px-3 text-[12.5px] font-medium text-ink-2 hover:bg-surface-2 hover:text-ink disabled:opacity-40"
+                disabled={!photoHere}
+                onClick={() => photoInput.current?.click()}
+                title={photoHere ? "Put a photo into this cell (or paste one: Ctrl+V / ⌘V)" : "Choose a cell you can change, then put a photo in it"}
+              >
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                  <rect x="3" y="5" width="18" height="14" rx="2" />
+                  <circle cx="9" cy="10" r="1.6" />
+                  <path d="M21 16l-5-5-8 8" />
+                </svg>
+                Photo
+              </button>
+              <input
+                ref={photoInput}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = "";
+                  if (f) putPhoto(f);
+                }}
+              />
+            </>
+          )}
         </div>
         {formulaNow && (suggestions.length > 0 || insideFn) && (
           <div className="absolute left-[100px] top-full z-40 mt-1 w-[min(460px,calc(100%-100px))] overflow-hidden rounded-xl border border-border bg-surface text-[12.5px] shadow-lift">
@@ -1338,6 +1433,32 @@ function Grid(p: GridProps) {
         ref={scroller}
         tabIndex={0}
         onKeyDown={onKey}
+        onPaste={(e) => {
+          // A picture pasted on a chosen cell goes into it, as in Google Sheets.
+          if (draft !== null) return;
+          const f = [...e.clipboardData.files].find((x) => x.type.startsWith("image/"));
+          if (!f) return;
+          e.preventDefault();
+          putPhoto(f);
+        }}
+        onDragOver={(e) => p.live && p.editable.length > 0 && e.dataTransfer.types.includes("Files") && e.preventDefault()}
+        onDrop={(e) => {
+          const f = [...e.dataTransfer.files].find((x) => x.type.startsWith("image/"));
+          if (!f || !p.live || !p.editable.length) return;
+          e.preventDefault();
+          // Dropped on a cell: that cell is chosen first.
+          const td = (e.target as HTMLElement).closest("td[data-cell]") as HTMLElement | null;
+          if (td) {
+            const i = Number(td.dataset.i);
+            const ci = Number(td.dataset.ci);
+            setSel({ i, c: ci });
+            const idx = body[i];
+            const col = p.cols[ci];
+            if (idx === undefined || col === undefined || !canEdit(idx, col)) return setStatus({ ok: false, text: "You can't change that cell." });
+            dropPhoto.current = { idx, col };
+          }
+          putPhotoAt(f);
+        }}
         onScroll={(e) => {
           setScrollTop(e.currentTarget.scrollTop);
           nearEdge(e.currentTarget);
@@ -1358,7 +1479,8 @@ function Grid(p: GridProps) {
               {p.cols.map((c, ci) => (
                 <th
                   key={c}
-                  className={`sticky top-0 z-20 border-b border-r border-line bg-surface-2 text-center text-[11.5px] font-medium text-ink-3 ${p.owner ? "cursor-pointer hover:text-ink" : ""} ${selCol === c ? "text-ink" : ""}`}
+                  className={`sticky top-0 ${c === p.frozenCol ? "z-[25]" : "z-20"} border-b border-r border-line bg-surface-2 text-center text-[11.5px] font-medium text-ink-3 ${p.owner ? "cursor-pointer hover:text-ink" : ""} ${selCol === c ? "text-ink" : ""}`}
+                  style={c === p.frozenCol ? { left: NUM_W, boxShadow: FROZEN_EDGE } : undefined}
                   onClick={p.owner ? () => setTool({ kind: "col", c: ci }) : undefined}
                   title={p.owner ? `Column ${colLetter(c)}: what it holds, required, rename, add, delete, hide from staff` : undefined}
                 >
@@ -1390,8 +1512,12 @@ function Grid(p: GridProps) {
                   {p.cols.map((c) => (
                     <th
                       key={c}
-                      className={`${td} sticky z-10 text-left ${isHeader ? "font-semibold text-ink" : "font-normal text-ink-2"}`}
-                      style={{ top: (k + 1) * ROW_H, background: isHeader ? "color-mix(in srgb, var(--gold-2) 14%, var(--surface))" : "var(--surface)" }}
+                      className={`${td} sticky ${c === p.frozenCol ? "z-[15]" : "z-10"} text-left ${isHeader ? "font-semibold text-ink" : "font-normal text-ink-2"}`}
+                      style={{
+                        top: (k + 1) * ROW_H,
+                        background: isHeader ? "color-mix(in srgb, var(--gold-2) 14%, var(--surface))" : "var(--surface)",
+                        ...(c === p.frozenCol ? { left: NUM_W, boxShadow: FROZEN_EDGE } : {}),
+                      }}
                       title={valueOf(idx, c)}
                     >
                       {isHeader ? (
@@ -1461,13 +1587,21 @@ function Grid(p: GridProps) {
                       const strong = c === stepCol;
                       background = t.state === "late" ? `color-mix(in srgb, #d03b3b ${strong ? 20 : 9}%, ${base})` : `color-mix(in srgb, #d8ae63 ${strong ? 32 : 15}%, ${base})`;
                     }
-                    if (emptyRequired) background = "rgba(240,153,60,0.22)";
+                    if (emptyRequired) background = "color-mix(in srgb, #f0993c 22%, var(--surface))";
+                    const frozenHere = c === p.frozenCol;
                     const refC = refRects.length ? refColour(idx, c) : undefined;
                     return (
                       <td
                         key={c}
-                        className={`${td} relative ${formula ? "italic text-ink-2" : ""} ${pending ? "text-accent" : ""} ${problem && !emptyRequired ? "text-critical-ink underline decoration-dotted" : ""} ${selected ? "outline outline-2 -outline-offset-2 outline-[var(--gold-2)]" : ""} ${formulaNow && !selected ? "cursor-cell" : ""}`}
-                        style={{ background: refC ? `color-mix(in srgb, ${refC} 12%, ${background})` : background, boxShadow: refC ? `inset 0 0 0 2px ${refC}` : undefined }}
+                        data-cell
+                        data-i={i}
+                        data-ci={ci}
+                        className={`${td} ${frozenHere ? "sticky z-[5]" : "relative"} ${formula ? "italic text-ink-2" : ""} ${pending ? "text-accent" : ""} ${problem && !emptyRequired ? "text-critical-ink underline decoration-dotted" : ""} ${selected ? "outline outline-2 -outline-offset-2 outline-[var(--gold-2)]" : ""} ${formulaNow && !selected ? "cursor-cell" : ""}`}
+                        style={{
+                          background: refC ? `color-mix(in srgb, ${refC} 12%, ${background})` : background,
+                          boxShadow: [refC ? `inset 0 0 0 2px ${refC}` : "", frozenHere ? FROZEN_EDGE : ""].filter(Boolean).join(", ") || undefined,
+                          left: frozenHere ? NUM_W : undefined,
+                        }}
                         onMouseDown={(e) => {
                           // Typing a formula: a click on another cell puts its reference in, as in Google Sheets.
                           if (selected || !wantsRef()) return;
@@ -1617,7 +1751,7 @@ function Grid(p: GridProps) {
         {p.live ? "Changes are saved straight into the Google Sheet. " : ""}
         Grey cells can&apos;t be changed by you{p.owner ? "" : " (other departments' columns)"}. Orange cells are required but empty; red text doesn&apos;t fit its column. A red row
         is late in its department; amber is near its limit (the call day or the last day). Italic cells are worked out by a formula.
-        {p.editable.length ? " Type = in a cell (or in the fx bar) for a formula, as in Google Sheets: =B5*C5, =SUM(D2:D40), =IF(E5>10,\"HEAVY\",\"OK\"). While typing one, click cells to add them." : ""}
+        {p.editable.length ? " Type = in a cell (or in the fx bar) for a formula, as in Google Sheets: =B5*C5, =SUM(D2:D40), =IF(E5>10,\"HEAVY\",\"OK\"). While typing one, click cells to add them. To put a photo in a cell, choose the cell and click Photo by the fx bar, or paste or drop the picture on it." : ""}
         {p.owner ? " Click a column letter or row number for its tools." : p.rowTools ? " Click a row number to add or delete rows." : ""}
       </p>
     </div>
@@ -1740,3 +1874,4 @@ function ColumnFilterMenu({
     </div>
   );
 }
+

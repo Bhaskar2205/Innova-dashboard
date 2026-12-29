@@ -522,7 +522,7 @@ export async function addSource(fd: FormData): Promise<Result> {
       label: str(fd, "label", 100) || title || "Google Sheet",
       kind,
       spreadsheetId,
-      tabs: kind === "jobwork" ? [{ gid: "0", name: "First tab" }] : kind === "sampling" || kind === "expenses" || kind === "attendance" ? found : [],
+      tabs: kind === "jobwork" ? (found.length ? found.slice(0, 1) : [{ gid: "0", name: "First tab" }]) : kind === "sampling" || kind === "expenses" || kind === "attendance" ? found : [],
       metalFilter: kind === "brass" ? "BRASS" : undefined,
     });
     // Staff who handle sampling change the new sampling sheet from the dashboard.
@@ -533,7 +533,7 @@ export async function addSource(fd: FormData): Promise<Result> {
   await readNewTabs();
   done();
   const next = {
-    jobwork: "Pick the job-work tab below.",
+    jobwork: "The first tab is shown on Job workers; tick more on Data & setup → Choose tabs.",
     sampling: "Every tab is shown on Sampling; untick any you don't need.",
     silver: "Now tick the batch tabs to show.",
     brass: "Now tick the batch tabs to show.",
@@ -551,7 +551,7 @@ export async function setSourceTabs(sourceId: string, fd: FormData): Promise<Res
     const s = db.sources.find((x) => x.id === sourceId);
     if (!s) return;
     const tabs = picked.map((gid) => ({ gid, name: names[gid] }));
-    s.tabs = s.kind === "jobwork" ? tabs.slice(0, 1) : tabs;
+    s.tabs = tabs;
     const brassOnly = fd.get("brassOnly");
     if (s.kind === "brass") s.metalFilter = brassOnly ? "BRASS" : undefined;
   });

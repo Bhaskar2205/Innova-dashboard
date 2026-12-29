@@ -9,11 +9,13 @@ import type { DB, Source, SourceKind } from "./types";
 
 type Result<T> = { ok: true; data: T; source: Source } | { ok: false; error: string; source?: Source };
 
-export async function loadJobWork(db: DB): Promise<Result<JobWorkData>> {
+/** The job-work sheet's tab `gid` (its first tab when not given or not picked). */
+export async function loadJobWork(db: DB, gid?: string): Promise<Result<JobWorkData>> {
   const source = db.sources.find((s) => s.kind === "jobwork");
   if (!source || !source.tabs[0]) return { ok: false, error: "No job-work sheet is linked. Add one on the Data & setup page." };
+  const tab = source.tabs.find((t) => t.gid === gid) ?? source.tabs[0];
   try {
-    const rows = await fetchTabRows(source.spreadsheetId, source.tabs[0].gid);
+    const rows = await fetchTabRows(source.spreadsheetId, tab.gid);
     return { ok: true, data: parseJobWork(rows), source };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e), source };

@@ -5,7 +5,7 @@ import { readLiveTab } from "./sheets/live-tab";
 import { todayIso } from "./format";
 import { cleanCell, columnKeys, detectHeaderRow, keyLabel, ownerOnlyKeys } from "./sheet-grid";
 import { allSteps, ASSIGNED_COL, DEFAULT_DEPARTMENTS, ISSUED_COL, norm, rowTiming, STEP_COL, STEP_DATE_COL, type RowTiming } from "./tracking";
-import { colSeen, rowAllowed, rowLimitLabel } from "./staff-access";
+import { colSeen, rowAllowed, rowLimitLabel, sheetAccessFor } from "./staff-access";
 import { parseJobWork } from "./sheets/jobwork";
 import type { Viewer } from "./viewer";
 import type { ColumnRule, DB, SheetTab, Source } from "./types";
@@ -172,7 +172,7 @@ export async function loadGrid(db: DB, source: Source, tab: SheetTab, v: Viewer)
 
   // Staff see the columns not hidden from staff (only the ones they were given, if any), and
   // the header row and their rows below it (every row, unless they were given some).
-  const access = v.role === "staff" ? v.me.sheets?.[source.id] : undefined;
+  const access = v.role === "staff" ? sheetAccessFor(v.me, v.areas, source) : undefined;
   const cols = Array.from({ length: width }, (_, c) => c).filter((c) => owner || (!ownerOnly.has(keys[c]) && colSeen(access, keys[c])));
   const shownCol = new Set(cols);
   const first = owner ? 0 : headerIdx;

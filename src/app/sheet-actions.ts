@@ -7,10 +7,11 @@ import { todayIso } from "@/lib/format";
 import { a1Col, a1Tab, canWriteSheets, changeLayout, growTab, MAX_COLUMNS, pastGridEdge, readRange, readRanges, writeCells, writeRanges } from "@/lib/google";
 import { addHistory, getHistory } from "@/lib/history";
 import { columnRules, departmentsOf, readTables } from "@/lib/sheet-data";
-import { accessLimited, colSeen, rowAllowed } from "@/lib/staff-access";
+import { accessLimited, colSeen, rowAllowed, sheetAccessFor } from "@/lib/staff-access";
+import { publicImageUrl, storeSheetImage } from "@/lib/sheet-images";
 import { ASSIGNED_COL, cellProblem, departmentOf, norm, parseDate, sheetDate, splitNameDate, STEP_COL, STEP_DATE_COL } from "@/lib/tracking";
 import type { ColumnRule, HistoryEvent, ListName } from "@/lib/types";
-import { cleanCell, columnKeys, detectHeaderRow, formulaProblem, formulaRowsProblem, ownerOnlyKeys, keyLabel } from "@/lib/sheet-grid";
+import { cleanCell, columnKeys, detectHeaderRow, formulaProblem, formulaRowsProblem, ownerOnlyKeys, keyLabel, shiftFormula, sheetImageFile } from "@/lib/sheet-grid";
 import { markEdited } from "@/lib/sheets/copies";
 import { keepSavedCells, keptFormula } from "@/lib/sheets/live-tab";
 import { viewer } from "@/lib/viewer";
@@ -32,8 +33,8 @@ import { viewer } from "@/lib/viewer";
  * - Only the owner can rename or delete columns and choose owner-only columns.
  */
 
-/** shown: a saved cell as the sheet now shows it (a formula's result). */
-type Result = { error?: string; message?: string; shown?: string } | void;
+/** shown: a saved cell as the sheet now shows it (a formula's result). formula: what was written, for a photo. */
+type Result = { error?: string; message?: string; shown?: string; formula?: string } | void;
 
 const NOT_SET_UP = "Saving to Google isn't switched on yet. The owner can set it up on Data & setup.";
 
@@ -44,7 +45,7 @@ async function context(sheetId: string, gid: string) {
   const source = db.sources.find((s) => s.id === sheetId);
   const tab = source?.tabs.find((t) => t.gid === gid);
   if (!source || !tab) return { error: "That sheet or tab is no longer linked. Open the page again." } as const;
-  const access = v.role === "staff" ? v.me.sheets?.[sheetId] : undefined;
+  const access = v.role === "staff" ? sheetAccessFor(v.me, v.areas, source) : undefined;
   if (v.role === "staff" && !access) return { error: "You don't have access to this sheet. Ask the owner if you need it." } as const;
   return { v, db, source, tab, access, settings: db.sheetSettings?.[sheetId] ?? {} } as const;
 }
@@ -153,6 +154,28 @@ export async function saveSheetCell(sheetId: string, gid: string, row: number, c
     return await saveCell(ctx, sheetId, gid, row, col, value, was);
   } catch (e) {
     return fail(e);
+  }
+}
+
+/**
+ * Put a photo into a cell, as in Google Sheets' Insert → Image in cell: the picture is kept
+ * here and the cell gets =IMAGE() of its link, so Google shows it too. Same checks as
+ * typing in the cell.
+ */
+export async function putSheetImage(sheetId: string, gid: string, row: number, col: number, was: string, fd: FormData): Promise<Result> {
+  if (!canWriteSheets()) return { error: NOT_SET_UP };
+  const ctx = await context(sheetId, gid);
+  if ("error" in ctx) return ctx;
+  const file = fd.get("image");
+  if (!(file instanceof File) || !file.size) return { error: "Choose a photo first." };
+  try {
+    const name = await storeSheetImage(file);
+    const formula = `=IMAGE("${await publicImageUrl(name)}")`;
+    const r = await saveSheetCell(sheetId, gid, row, col, formula, was);
+    if (r?.error) return r;
+    return { message: `Photo put in ${a1Col(col)}${row}.`, shown: "", formula };
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : String(e) };
   }
 }
 
@@ -289,12 +312,14 @@ export async function addListValue(sheetId: string, gid: string, list: ListName,
 export async function getSkuHistory(sheetId: string, sku: string): Promise<{ events?: HistoryEvent[]; error?: string }> {
   const v = await viewer();
   if (!v) return { error: "Please sign in again." };
-  if (v.role === "staff" && !v.me.sheets?.[sheetId]) return { error: "You don't have access to this sheet." };
+  const db0 = await getDb();
+  const src0 = db0.sources.find((x) => x.id === sheetId);
+  if (v.role === "staff" && (!src0 || !sheetAccessFor(v.me, v.areas, src0))) return { error: "You don't have access to this sheet." };
   try {
     const events = await getHistory(sheetId, String(sku).slice(0, 80));
     if (v.role === "owner") return { events };
-    const db = await getDb();
-    const access = v.me.sheets?.[sheetId];
+    const db = db0;
+    const access = src0 ? sheetAccessFor(v.me, v.areas, src0) : undefined;
     // Staff given only some rows see the history of an SKU on one of their rows.
     if (access?.rows) {
       const source = db.sources.find((x) => x.id === sheetId);
@@ -521,6 +546,104 @@ export async function insertSheetRow(sheetId: string, gid: string, at: number, c
   await noteRow(ctx, `added ${what}`);
   await changed(ctx.source);
   return { message: `Added ${what}${lim?.by === "value" ? `, with ${lim.col.toLowerCase()} ${lim.values[0]}` : ""}.` };
+}
+
+/**
+ * A new row at the end of a tab, filled in from a form with a field per column (the new
+ * sampling order): "c<col>" holds a column's value, "img<col>" a photo for it. Columns whose
+ * last row holds a formula get that formula, moved down to the new row, as the sheet would.
+ * Same checks as typing each cell: hidden columns, dropdown lists, dates, numbers, required
+ * columns; an SKU already in the tab is refused.
+ */
+export async function addSheetRow(sheetId: string, gid: string, fd: FormData): Promise<Result & { row?: number }> {
+  const ctx = await addRowsContext(sheetId, gid);
+  if ("error" in ctx) return ctx;
+  const { v, db, source, tab, access, settings } = ctx;
+  try {
+    // The tab now, formulas as written (one read).
+    const [raw] = await readRanges(source.spreadsheetId, [a1Tab(tab.name)], "FORMULA");
+    const rows = raw.map((r) => r.map((x) => String(x ?? "")));
+    const shown = rows.map((r) => r.map(cleanCell));
+    const chosen = settings.headerRows?.[gid];
+    const headerIdx = chosen && chosen <= rows.length ? chosen - 1 : detectHeaderRow(shown);
+    const width = Math.max(rows[headerIdx]?.length ?? 0, ...rows.slice(headerIdx).map((r) => r.length));
+    const keys = columnKeys(shown[headerIdx] ?? [], width);
+    let last = rows.length - 1;
+    while (last > headerIdx && !shown[last]?.some(Boolean)) last--;
+    const newRow = last + 2; // sheet rows count from 1
+    const prev = last > headerIdx ? rows[last] : undefined;
+    const hidden = v.role === "staff" ? ownerOnlyKeys(keys, settings.ownerOnly) : new Set<string>();
+    const mayWrite = (c: number) =>
+      v.role === "owner" || (!hidden.has(keys[c]) && colSeen(access, keys[c]) && (access?.mode === "all" || !!access?.cols.includes(keys[c])));
+    const rules = columnRules(db, sheetId, keys);
+    const today = todayIso();
+    const values: string[] = Array.from({ length: width }, () => "");
+    const problems: string[] = [];
+    const events: HistoryEvent[] = [];
+    const at = new Date().toISOString();
+    const skuC = keys.indexOf("SKU") >= 0 ? keys.indexOf("SKU") : keys.findIndex((k) => k.includes("SKU"));
+
+    for (let c = 0; c < width; c++) {
+      const key = keys[c];
+      const before = prev?.[c] ?? "";
+      // A column the sheet works out (the row above has a formula, not a photo): the same formula, one row down.
+      if (before.startsWith("=") && !sheetImageFile(before) && !/^=\s*IMAGE\(/i.test(before)) {
+        values[c] = shiftFormula(before, newRow - (last + 1));
+        continue;
+      }
+      if (!mayWrite(c)) continue;
+      const photo = fd.get(`img${c}`);
+      let input = String(fd.get(`c${c}`) ?? "").trim().slice(0, 5000);
+      if (photo instanceof File && photo.size) {
+        const name = await storeSheetImage(photo);
+        input = `=IMAGE("${await publicImageUrl(name)}")`;
+      } else {
+        const rule = rules[key];
+        if (rule?.type === "date" && /^\d{4}-\d{2}-\d{2}$/.test(input)) input = sheetDate(input);
+        if (rule?.type && ["choice", "person", "brand", "collection"].includes(rule.type) && input) input = rule.options?.find((o) => o.trim().toUpperCase() === input.toUpperCase()) ?? input;
+        else if (/^\d{4}-\d{2}-\d{2}$/.test(input) && /DATE|\bON$/.test(key)) input = sheetDate(input);
+        const problem = cellProblem(rule, input, today);
+        if (problem) problems.push(`${keyLabel(key)}: ${problem}`);
+        if (v.role === "staff" && input.startsWith("=")) {
+          const fp = formulaProblem(input, new Set(keys.flatMap((k, i) => (hidden.has(k) || !colSeen(access, k) ? [i] : [])))) ?? formulaRowsProblem(input, access?.rows, newRow);
+          if (fp) problems.push(`${keyLabel(key)}: ${fp}`);
+        }
+      }
+      values[c] = input;
+      if (input) events.push({ at, by: whoIs(v), tab: tab.name.trim(), row: newRow, col: key, from: "", to: input.startsWith("=IMAGE(") ? "(photo)" : input });
+    }
+    // Staff given rows by a column's value: the new row is theirs.
+    const lim = v.role === "staff" ? access?.rows : undefined;
+    if (lim?.by === "value") {
+      const limC = keys.indexOf(lim.col);
+      if (limC < 0) return { error: `This tab has no ${lim.col.toLowerCase()} column, so none of its rows are yours.` };
+      if (!values[limC]) values[limC] = `'${lim.values[0]}`;
+      else if (!lim.values.some((x) => norm(x) === norm(values[limC]))) problems.push(`${keyLabel(lim.col)} must be ${lim.values.join(" or ")}.`);
+    }
+    if (problems.length) return { error: problems.slice(0, 4).join(" · ") };
+    const typed = values.some((x, c) => x && !(prev?.[c] ?? "").startsWith("="));
+    if (!typed) return { error: "Fill in at least one field." };
+    if (skuC >= 0 && values[skuC]) {
+      const dup = shown.findIndex((r, i) => i > headerIdx && norm(r[skuC]) === norm(values[skuC]));
+      if (dup >= 0) return { error: `SKU ${values[skuC]} is already in row ${dup + 1}. Use another SKU number.` };
+    }
+
+    const range = `${a1Tab(tab.name)}!A${newRow}:${a1Col(width - 1)}${newRow}`;
+    try {
+      await writeRanges(source.spreadsheetId, [{ range, values: [values] }]);
+    } catch (e) {
+      if (!pastGridEdge(e)) throw e;
+      await growTab(source.spreadsheetId, Number(gid), newRow, width);
+      await writeRanges(source.spreadsheetId, [{ range, values: [values] }]);
+    }
+    const sku = skuC >= 0 ? values[skuC] : "";
+    await addHistory(sheetId, sku || `row ${newRow}`, events).catch(() => undefined);
+    await noteRow(ctx, `added a new row (${newRow}${sku ? `, ${sku}` : ""})`);
+    await changed(source);
+    return { message: `Added to ${tab.name.trim()}, row ${newRow}${sku ? `: ${sku}` : ""}.`, row: newRow };
+  } catch (e) {
+    return fail(e);
+  }
 }
 
 /** Delete a row. check: the row's cells as the person saw them, joined, so a row that moved isn't deleted by mistake. */

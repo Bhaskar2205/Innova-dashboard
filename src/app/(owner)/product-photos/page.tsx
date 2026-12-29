@@ -14,6 +14,7 @@ export default async function ProductPhotosPage() {
   const [idx, status] = await Promise.all([readPhotoIndex(), photoStatus(db)]);
   const online = photosOnline();
   const sheets = Object.values(status);
+  const jobTabs = new Map(db.sources.filter((s) => s.kind === "jobwork").flatMap((s) => s.tabs.map((t) => [t.gid, t.name.trim()] as const)));
 
   const items: GalleryItem[] = [
     ...Object.entries(idx?.skus ?? {}).map(([k, p]) => ({
@@ -26,14 +27,19 @@ export default async function ProductPhotosPage() {
       sku: p.sku,
       extra: [p.product, p.tabs.join(", ")].filter(Boolean).join(" · "),
     })),
-    ...Object.entries(idx?.jobwork ?? {}).map(([sr, p]) => ({
-      key: `job-${sr}`,
-      url: p.url,
-      title: p.design || `Sr ${sr}`,
-      sub: p.collection,
-      group: "Job work",
-      extra: `Job-work sheet, Sr ${sr}`,
-    })),
+    ...Object.entries(idx?.jobwork ?? {}).map(([k, p]) => {
+      // "gid~Sr" for a line in another tab of the job-work sheet.
+      const sr = k.includes("~") ? k.slice(k.indexOf("~") + 1) : k;
+      const tab = k.includes("~") ? jobTabs.get(k.slice(0, k.indexOf("~"))) : undefined;
+      return {
+        key: `job-${k}`,
+        url: p.url,
+        title: p.design || `Sr ${sr}`,
+        sub: p.collection,
+        group: "Job work",
+        extra: `Job-work sheet${tab ? ` · ${tab}` : ""}, Sr ${sr}`,
+      };
+    }),
     ...Object.entries(idx?.samples ?? {}).map(([k, p]) => ({
       key: `sample-${k}`,
       url: p.url,

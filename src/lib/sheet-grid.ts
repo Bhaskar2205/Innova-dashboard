@@ -150,3 +150,37 @@ export function formulaRowsProblem(formula: string, limit: RowLimitLike | undefi
   return null;
 }
 type RowLimitLike = { by: "value" } | { by: "numbers"; ranges: { from: number; to: number }[] };
+
+/** The photo a cell's =IMAGE() formula shows, when it was put in from the dashboard (lib/sheet-images): its file. */
+export function sheetImageFile(formula: string | undefined): string | null {
+  if (!formula) return null;
+  return /^=\s*IMAGE\(\s*"https?:\/\/[^"]*\/sheet-images\/[A-Za-z0-9_-]{22}\/([a-f0-9]{16}\.webp)"/i.exec(formula.trim())?.[1] ?? null;
+}
+
+/**
+ * A formula copied down `by` rows, as Google Sheets does when it is filled down: row numbers
+ * move with it, unless fixed with $ (B5 → B6, $B$5 stays). Text in quotes is left alone.
+ */
+export function shiftFormula(formula: string, by: number): string {
+  if (!formula.startsWith("=") || !by) return formula;
+  return formula
+    .split(/("[^"]*")/)
+    .map((part, i) =>
+      i % 2 ? part : part.replace(/(?<![A-Za-z0-9_$.])(\$?)([A-Za-z]{1,3})(\$?)(\d+)(?![A-Za-z0-9_(])/g, (m, d1, col, d2, row) => (d2 ? m : `${d1}${col}${d2}${Math.max(1, Number(row) + by)}`)),
+    )
+    .join("");
+}
+
+/** The next code after the codes in a column: "INN-SMP-0412" → "INN-SMP-0413", using the prefix most used lately. */
+export function nextCode(values: string[]): string {
+  const recent = values.map((v) => v.trim()).filter(Boolean).slice(-40);
+  const parts = recent.map((v) => /^(.*?)(\d+)$/.exec(v)).filter((m): m is RegExpExecArray => !!m);
+  if (!parts.length) return "";
+  const count = new Map<string, number>();
+  for (const m of parts) count.set(m[1], (count.get(m[1]) ?? 0) + 1);
+  const prefix = [...count.entries()].sort((a, b) => b[1] - a[1])[0][0];
+  const all = values.map((v) => /^(.*?)(\d+)$/.exec(v.trim())).filter((m): m is RegExpExecArray => !!m && m[1] === prefix);
+  const width = Math.max(...all.map((m) => m[2].length));
+  const max = Math.max(...all.map((m) => Number(m[2])));
+  return `${prefix}${String(max + 1).padStart(width, "0")}`;
+}

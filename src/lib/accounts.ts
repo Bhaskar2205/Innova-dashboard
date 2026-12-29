@@ -65,7 +65,7 @@ export const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.t
 
 type Session = { r: Role; id: string; v: number; exp: number };
 
-async function sessionKey(db: DB): Promise<string> {
+export async function sessionKey(db: DB): Promise<string> {
   if (process.env.SESSION_SECRET) return process.env.SESSION_SECRET;
   if (db.meta.secret) return db.meta.secret;
   return updateDb((d) => (d.meta.secret ??= randomBytes(32).toString("base64url")));

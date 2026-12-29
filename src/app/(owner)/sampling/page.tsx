@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { requirePage } from "@/lib/viewer";
+import { sheetAccessFor } from "@/lib/staff-access";
 import { getDb } from "@/lib/db";
 import { loadSampling, type SamplingTabResult } from "@/lib/live";
 import { photoMaps, skuKey } from "@/lib/photos";
@@ -58,9 +59,14 @@ export default async function SamplingPage({ searchParams }: PageProps<"/samplin
         actions={
           <>
             {/* Changes are made here, in the dashboard's own copy of the sheet grid, which writes straight into Google. */}
-            {(v.role === "owner" || v.me.sheets?.[source.id]) && (
-              <Link className="btn btn-sm btn-primary" href={`/sheets/${source.id}${active?.gid ? `?tab=${active.gid}` : ""}`}>
-                {v.role === "owner" || v.me.sheets?.[source.id]?.mode === "all" || v.me.sheets?.[source.id]?.cols.length ? "Edit sheet" : "See sheet"}
+            {(v.role === "owner" || sheetAccessFor(v.me, v.areas, source)) && (
+              <Link className="btn btn-sm btn-primary" href="/sampling/new">
+                + New order
+              </Link>
+            )}
+            {(v.role === "owner" || sheetAccessFor(v.me, v.areas, source)) && (
+              <Link className="btn btn-sm" href={`/sheets/${source.id}${active?.gid ? `?tab=${active.gid}` : ""}`}>
+                {v.role === "owner" || sheetAccessFor(v.me, v.areas, source)?.mode === "all" || sheetAccessFor(v.me, v.areas, source)?.cols.length ? "Edit sheet" : "See sheet"}
               </Link>
             )}
             {v.role === "owner" && (

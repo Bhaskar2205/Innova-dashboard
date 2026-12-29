@@ -1,5 +1,5 @@
 import "server-only";
-import { readPhotoIndex, rowsKey, skuKey } from "./photos";
+import { jobKey, readPhotoIndex, rowsKey, skuKey } from "./photos";
 
 /** The photos of a sheet page: one per row for the IMAGE column, and pictures in other columns (PART…) by "row:col". */
 export type GridPhotos = { rows: Record<number, string>; cells: Record<string, string> };
@@ -42,7 +42,7 @@ export async function gridPhotos(grid: GridData, source: Source): Promise<GridPh
     let url: string | undefined;
     if (source.kind === "jobwork") {
       key = (r[0] ?? "").trim();
-      url = key ? idx.jobwork[key]?.url : undefined;
+      url = key ? idx.jobwork[jobKey(grid.tab.gid === source.tabs[0]?.gid ? "" : grid.tab.gid, key)]?.url : undefined;
     } else {
       for (const c of skuCols) {
         const v = (r[c] ?? "").trim();

@@ -199,3 +199,16 @@ export function areaLabels(areas: StaffArea[]) {
   if (areas.length === ALL.length) return "Everything";
   return STAFF_AREAS.filter((a) => areas.includes(a.key)).map((a) => a.label).join(", ") || "Nothing";
 }
+
+/**
+ * What a staff member may do in one linked sheet. Given on Staff access per sheet; without
+ * that, staff given the page a sheet belongs to (Job workers, Sampling) change it as the
+ * page's sheet: every column staff may see (money and phone columns stay hidden), every row.
+ */
+export function sheetAccessFor(me: StaffMember, areas: readonly StaffArea[], source: { id: string; kind: string }): SheetAccess | undefined {
+  const own = me.sheets?.[source.id];
+  if (own) return own;
+  const area = PAGE_OF_SHEET[source.kind];
+  return area && areas.includes(area) ? { mode: "all", cols: [] } : undefined;
+}
+const PAGE_OF_SHEET: Record<string, StaffArea | undefined> = { jobwork: "jobwork", sampling: "sampling" };

@@ -49,6 +49,8 @@ const nextConfig: NextConfig = {
     staleTimes: { dynamic: 60, static: 60 },
     // Menu links load their page when the mouse or finger reaches them (components/quick-link).
     dynamicOnHover: true,
+    // A photo put into a sheet cell is sent to the server (shrunk first, under 4 MB; Vercel takes 4.5).
+    serverActions: { bodySizeLimit: "4mb" },
   },
   poweredByHeader: false,
   headers: async () => [{ source: "/(.*)", headers: securityHeaders }],

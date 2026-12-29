@@ -27,7 +27,8 @@ function onSameHost(request: NextRequest, path: string) {
 export async function proxy(request: NextRequest) {
   const path = request.nextUrl.pathname;
   const host = hostOnly(request.headers.get("host") ?? "");
-  const shared = path.startsWith("/photos/") || path === "/api/sheets" || path === "/api/access";
+  // /sheet-images: photos put into sheet cells, for Google to load (each link checks its own key).
+  const shared = path.startsWith("/photos/") || path.startsWith("/sheet-images/") || path === "/api/sheets" || path === "/api/access";
   const staffPage = (!!staffPageArea(path) || isSheetPath(path)) && request.cookies.has(STAFF_COOKIE_NAME);
 
   for (const [domain, prefix] of [
