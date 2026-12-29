@@ -162,11 +162,25 @@ export function sheetImageFile(formula: string | undefined): string | null {
  * move with it, unless fixed with $ (B5 → B6, $B$5 stays). Text in quotes is left alone.
  */
 export function shiftFormula(formula: string, by: number): string {
-  if (!formula.startsWith("=") || !by) return formula;
+  return moveFormula(formula, by, 0);
+}
+
+/**
+ * A formula copied to a cell `rows` down and `cols` across, as Excel and Google Sheets paste
+ * it: relative references move with it, $-fixed parts stay. Text in quotes is left alone.
+ */
+export function moveFormula(formula: string, rows: number, cols: number): string {
+  if (!formula.startsWith("=") || (!rows && !cols)) return formula;
   return formula
     .split(/("[^"]*")/)
     .map((part, i) =>
-      i % 2 ? part : part.replace(/(?<![A-Za-z0-9_$.])(\$?)([A-Za-z]{1,3})(\$?)(\d+)(?![A-Za-z0-9_(])/g, (m, d1, col, d2, row) => (d2 ? m : `${d1}${col}${d2}${Math.max(1, Number(row) + by)}`)),
+      i % 2
+        ? part
+        : part.replace(/(?<![A-Za-z0-9_$.])(\$?)([A-Za-z]{1,3})(\$?)(\d+)(?![A-Za-z0-9_(])/g, (m, d1, col, d2, row) => {
+            const c = d1 ? col : colLetter(Math.max(0, colIndex(col.toUpperCase()) + cols));
+            const r = d2 ? row : String(Math.max(1, Number(row) + rows));
+            return `${d1}${c}${d2}${r}`;
+          }),
     )
     .join("");
 }

@@ -1,5 +1,5 @@
 import "server-only";
-import { jobKey, readPhotoIndex, rowsKey, skuKey } from "./photos";
+import { jobKey, readPhotoIndex, rowsKey, skuKey, type PhotoIndex } from "./photos";
 
 /** The photos of a sheet page: one per row for the IMAGE column, and pictures in other columns (PART…) by "row:col". */
 export type GridPhotos = { rows: Record<number, string>; cells: Record<string, string> };
@@ -34,6 +34,9 @@ export async function gridPhotos(grid: GridData, source: Source): Promise<GridPh
     else cells[`${rowNum}:${col}`] = url;
   }
   const skuCols = [grid.skuCol, ...grid.keys.map((k, c) => (k.includes("SKU") ? c : -1))].filter((c, i, all) => c >= 0 && all.indexOf(c) === i);
+  // A row naming no SKU with a photo can still be known by its dye number.
+  const dyeCol = grid.keys.findIndex((k) => k === "DYE NO" || k === "DYE NUMBER" || k === "DIE NO");
+  const byDye = dyeCol >= 0 ? dyePhotos(idx) : null;
   let prev = "";
   grid.rows.forEach((r, i) => {
     const rowNum = grid.rowNums[i];
@@ -56,6 +59,13 @@ export async function gridPhotos(grid: GridData, source: Source): Promise<GridPh
           break;
         }
       }
+      if (!url && byDye) {
+        const d = skuKey(r[dyeCol] ?? "");
+        if (d && byDye.has(d)) {
+          key ||= d;
+          url = byDye.get(d);
+        }
+      }
     }
     const own = onRow[rowNum];
     if (own) out[rowNum] = own;
@@ -63,4 +73,29 @@ export async function gridPhotos(grid: GridData, source: Source): Promise<GridPh
     if (key) prev = key;
   });
   return { rows: out, cells };
+}
+
+/** Each dye number's photo (the first SKU with that dye number and a photo). */
+function dyePhotos(idx: PhotoIndex): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const p of Object.values(idx.skus)) {
+    const d = skuKey(p.dye ?? "");
+    if (d && p.url && !out.has(d)) out.set(d, p.url);
+  }
+  return out;
+}
+
+/**
+ * The photo for a code typed anywhere (an SKU, a brand SKU, a sample's SKU or a dye number),
+ * for pages that list codes without a sheet's own pictures.
+ */
+export async function codePhotos(): Promise<(code: string) => string | undefined> {
+  const idx = await readPhotoIndex().catch(() => null);
+  if (!idx) return () => undefined;
+  const dyes = dyePhotos(idx);
+  return (code) => {
+    const k = skuKey(code);
+    if (!k) return undefined;
+    return idx.skus[k]?.url || idx.samples[k]?.url || dyes.get(k);
+  };
 }
