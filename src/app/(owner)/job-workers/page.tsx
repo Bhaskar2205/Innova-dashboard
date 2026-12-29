@@ -1,32 +1,58 @@
 import Link from "next/link";
 import { requirePage, seesMoney } from "@/lib/viewer";
 import { getDb } from "@/lib/db";
+import { canWriteSheets } from "@/lib/google";
 import { loadJobWork } from "@/lib/live";
 import { photoMaps } from "@/lib/photos";
+import { sheetAccessFor } from "@/lib/staff-access";
 import { sheetUrl } from "@/lib/sheets/fetch";
 import { inr, num, pct } from "@/lib/format";
-import { BarList, Card, ErrorBox, PageHeader, SourceBadge, StatTile, Tabs } from "@/components/ui";
+import { BarList, Card, ErrorBox, PageHeader, SourceBadge, StatTile, StatusPill, Tabs } from "@/components/ui";
 import { ActionButton } from "@/components/client";
 import { JobLinesTable, VendorLinesTable } from "@/components/tables";
 import { LiveSheets } from "@/components/live-sheets";
+import { SheetView } from "@/components/sheet-view";
 import { refreshSheets } from "@/app/actions";
 
+/**
+ * Job workers: each picked tab of the job-work sheet (Data & setup → Choose tabs) with its
+ * own tab button. Summary: the BRASS JOB-WORK layout read into pieces out and payments per
+ * job worker. Sheet: the tab itself, changed as in Google (photos stay in view while
+ * scrolling across); staff given Job workers change it too, without money or phone columns.
+ */
 export default async function JobWorkersPage({ searchParams }: PageProps<"/job-workers">) {
-  const { vendor: vendorSlug } = await searchParams;
-  const money = seesMoney(await requirePage("jobwork"));
+  const sp = await searchParams;
+  const one = (k: string) => (typeof sp[k] === "string" ? (sp[k] as string).slice(0, 100) : "");
+  const vendorSlug = one("vendor");
+  const v = await requirePage("jobwork");
+  const money = seesMoney(v);
   const db = await getDb();
-  const jw = await loadJobWork(db);
+  const source = db.sources.find((s) => s.kind === "jobwork");
+  const tab = source?.tabs.find((t) => t.gid === one("tab")) ?? source?.tabs[0];
+  const first = !!tab && tab.gid === source?.tabs[0]?.gid;
+  const canEdit = v.role === "owner" || (!!source && !!sheetAccessFor(v.me, v.areas, source));
+  const jw = await loadJobWork(db, tab?.gid);
+  // A tab not in the job-work layout opens as the sheet.
+  const view = one("view") === "sheet" || (!jw.ok && !!source && !!tab && !/no job-work sheet/i.test(jw.error)) ? "sheet" : "summary";
+  const href = (extra: Record<string, string>) => {
+    const p = new URLSearchParams({ ...(tab && !first ? { tab: tab.gid } : {}), ...extra });
+    return `/job-workers${p.size ? `?${p}` : ""}`;
+  };
 
   const header = (
     <PageHeader
       eyebrow="Live from Google Sheets"
       title="Job workers"
-      badge={<SourceBadge kind="live" />}
-      subtitle={`Outside job work from the BRASS JOB-WORK tab: pieces issued, received back, rejected and still out${money ? ", and what each job worker is owed" : ""}.`}
+      badge={view === "sheet" && canEdit && canWriteSheets() ? <StatusPill tone="good">Live editing</StatusPill> : <SourceBadge kind="live" />}
+      subtitle={
+        view === "sheet"
+          ? `${tab?.name.trim() ?? "The job-work tab"}, as in Google Sheets. ${canEdit ? "Double-click a cell to change it; changes go straight into the sheet. " : ""}The photos stay in view on the left while you scroll across.`
+          : `Outside job work from ${tab ? `the ${tab.name.trim()} tab` : "the job-work tab"}: pieces issued, received back, rejected and still out${money ? ", and what each job worker is owed" : ""}.`
+      }
       actions={
         <>
-          {jw.source && (
-            <a className="btn btn-sm" href={sheetUrl(jw.source.spreadsheetId, jw.source.tabs[0]?.gid)} target="_blank" rel="noreferrer">
+          {source && v.role === "owner" && (
+            <a className="btn btn-sm" href={sheetUrl(source.spreadsheetId, tab?.gid)} target="_blank" rel="noreferrer">
               Open sheet ↗
             </a>
           )}
@@ -35,27 +61,69 @@ export default async function JobWorkersPage({ searchParams }: PageProps<"/job-w
       }
     />
   );
+  /** One button per picked tab, and Summary / Sheet for the chosen one. */
+  const nav = source && tab && (
+    <div className="mb-4 space-y-2">
+      {source.tabs.length > 1 && (
+        <Tabs
+          items={source.tabs.map((t, i) => ({
+            href: `/job-workers${i === 0 && view === "summary" ? "" : `?${new URLSearchParams({ ...(i ? { tab: t.gid } : {}), ...(view === "sheet" ? { view: "sheet" } : {}) })}`}`,
+            label: t.name.trim(),
+            active: t.gid === tab.gid,
+          }))}
+        />
+      )}
+      <div className="inline-flex gap-1 rounded-xl border border-border bg-surface-2 p-1 text-[13px]">
+        {(
+          [
+            ["summary", "Summary", href({})],
+            ["sheet", canEdit ? "Sheet · edit" : "Sheet", href({ view: "sheet" })],
+          ] as const
+        ).map(([k, label, to]) => (
+          <Link key={k} href={to} aria-current={view === k ? "page" : undefined} className={`rounded-lg px-3 py-1.5 font-medium ${view === k ? "bg-surface text-ink shadow-card" : "text-ink-2 hover:text-ink"}`}>
+            {label}
+          </Link>
+        ))}
+      </div>
+    </div>
+  );
+
+  if (view === "sheet" && source && tab) {
+    return (
+      <>
+        {header}
+        {nav}
+        {/* The tab buttons above already choose the tab; the sheet's own row of tabs isn't needed. */}
+        <SheetView db={db} source={{ ...source, tabs: [tab] }} tab={tab} v={v} q={one("q") || undefined} tabHref={() => href({ view: "sheet" })} freezePhotos />
+      </>
+    );
+  }
 
   if (!jw.ok) {
     return (
       <>
         {header}
+        {nav}
         <ErrorBox title="The job-work sheet could not be read" message={jw.error} />
       </>
     );
   }
 
   const { vendors, lines, totals } = jw.data;
-  const photos = (await photoMaps()).jobwork;
+  // This tab's photos by Sr (the first tab's lines go by Sr alone).
+  const all = (await photoMaps()).jobwork;
+  const prefix = first ? "" : `${tab!.gid}~`;
+  const photos = first ? Object.fromEntries(Object.entries(all).filter(([k]) => !k.includes("~"))) : Object.fromEntries(Object.entries(all).filter(([k]) => k.startsWith(prefix)).map(([k, u]) => [k.slice(prefix.length), u]));
   const vendor = vendors.find((v) => v.slug === vendorSlug);
 
   return (
     <>
       {header}
+      {nav}
       <Tabs
         items={[
-          { href: "/job-workers", label: `All job workers · ${num(totals.pending)} pcs`, active: !vendor },
-          ...vendors.map((v) => ({ href: `/job-workers?vendor=${v.slug}`, label: `${v.name} · ${num(v.pending)}`, active: vendor?.slug === v.slug })),
+          { href: href({}), label: `All job workers · ${num(totals.pending)} pcs`, active: !vendor },
+          ...vendors.map((x) => ({ href: href({ vendor: x.slug }), label: `${x.name} · ${num(x.pending)}`, active: vendor?.slug === x.slug })),
         ]}
       />
 
@@ -83,7 +151,7 @@ export default async function JobWorkersPage({ searchParams }: PageProps<"/job-w
                   rows={vendors
                     .slice()
                     .sort((a, b) => b.due - a.due)
-                    .map((v) => ({ label: v.name, value: v.due, href: `/job-workers?vendor=${v.slug}` }))}
+                    .map((v) => ({ label: v.name, value: v.due, href: href({ vendor: v.slug }) }))}
                   format={(n) => inr(n)}
                 />
               </Card>
@@ -96,7 +164,7 @@ export default async function JobWorkersPage({ searchParams }: PageProps<"/job-w
                   .map((v) => ({
                     label: v.name,
                     value: v.pending,
-                    href: `/job-workers?vendor=${v.slug}`,
+                    href: href({ vendor: v.slug }),
                     note: v.pending < 0 ? "More received than issued on some lines" : undefined,
                   }))}
               />
@@ -132,7 +200,7 @@ export default async function JobWorkersPage({ searchParams }: PageProps<"/job-w
                   {vendors.map((v) => (
                     <tr key={v.slug}>
                       <td>
-                        <Link className="font-medium hover:underline" href={`/job-workers?vendor=${v.slug}`}>
+                        <Link className="font-medium hover:underline" href={href({ vendor: v.slug })}>
                           {v.name}
                         </Link>
                         {money && v.phone && <div className="text-xs text-ink-3">{v.phone}</div>}

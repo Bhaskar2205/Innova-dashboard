@@ -3,6 +3,7 @@ import { getDb } from "@/lib/db";
 import { canWriteSheets } from "@/lib/google";
 import { sheetUrl } from "@/lib/sheets/fetch";
 import { requireSheet } from "@/lib/viewer";
+import { sheetAccessFor } from "@/lib/staff-access";
 import { ErrorBox, PageHeader, StatusPill } from "@/components/ui";
 import { SheetView } from "@/components/sheet-view";
 
@@ -19,7 +20,7 @@ export default async function SheetPage({ params, searchParams }: PageProps<"/sh
   if (!source) notFound();
   const owner = v.role === "owner";
   const tab = source.tabs.find((t) => t.gid === tabParam) ?? source.tabs[0];
-  const access = v.role === "staff" ? v.me.sheets?.[id] : undefined;
+  const access = v.role === "staff" ? sheetAccessFor(v.me, v.areas, source) : undefined;
 
   const header = (
     <PageHeader

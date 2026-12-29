@@ -127,6 +127,11 @@ export default async function StaffSampling({ searchParams }: PageProps<"/staff/
       title="Sampling"
       hint="सैंपलिंग · Find a sample, open Update, and save. Your change goes straight into the sampling sheet."
     >
+      {canEdit && (
+        <Link className="btn btn-primary mb-4" href="/sampling/new">
+          + New sampling order · नया ऑर्डर
+        </Link>
+      )}
       {!canEdit && (
         <p className="mb-4 rounded-xl border border-[#d8ae63] bg-[rgba(216,174,99,0.12)] px-4 py-3 text-[13.5px]">
           You can see every sample. Saving changes from here switches on once the owner finishes the Google setup on Data &amp; setup.

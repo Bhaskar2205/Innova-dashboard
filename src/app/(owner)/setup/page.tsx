@@ -246,7 +246,7 @@ function SourceRow({
         <div className="mt-1.5 text-[13px] text-ink-2">
           {s.tabs.length ? (
             <>
-              {s.kind === "jobwork" ? "Tab: " : `${s.tabs.length} tabs: `}
+              {s.tabs.length === 1 ? "Tab: " : `${s.tabs.length} tabs: `}
               {s.tabs.map((t) => t.name.trim()).join(" · ")}
             </>
           ) : (
@@ -272,7 +272,7 @@ function SourceRow({
             title={`Tabs to show from ${s.label}`}
             description={
               s.kind === "jobwork"
-                ? "Pick the one job-work tab (BRASS JOB-WORK layout)."
+                ? "Tick every tab to show on the Job workers page, each with its own tab button. Tabs in the BRASS JOB-WORK layout get the job worker summary; every tab can be seen and changed as a sheet there."
                 : s.kind === "sampling"
                   ? "Tick the tabs to show on the Sampling page. The INNOV SAMPLING tracker and the stone tabs get their own views; others show as tables."
                   : s.kind === "attendance"
@@ -286,7 +286,7 @@ function SourceRow({
             <div className="space-y-1.5">
               {found.tabs.map((t) => (
                 <label key={t.gid} className="flex items-center gap-2 text-sm">
-                  <input type={s.kind === "jobwork" ? "radio" : "checkbox"} name="tab" value={t.gid} defaultChecked={picked.has(t.gid)} />
+                  <input type="checkbox" name="tab" value={t.gid} defaultChecked={picked.has(t.gid)} />
                   <input type="hidden" name={`name-${t.gid}`} value={t.name} />
                   {t.name.trim() || "(unnamed)"}
                 </label>

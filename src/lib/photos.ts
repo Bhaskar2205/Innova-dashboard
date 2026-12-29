@@ -105,8 +105,11 @@ type PhotoStore = { sheets: Record<string, SheetPhotos> };
 /** The single index written before photos were kept per sheet. */
 const LEGACY = "earlier-sync";
 
-/** 2: pictures in cells are read too. 3: part pictures kept per tab. 4: in-cell pictures also in tabs that have some over cells. 5: every picture by its sheet row. 6: by row and column (PART pictures). 7: a picture over cells goes to the cell it covers most (not the one its top-left corner is in), web-view columns follow the column letters (hidden columns), pictures are taken in sheet order. Sheets last fetched by an earlier version are fetched again. */
-const PHOTO_SYNC_VERSION = 7;
+/** 2: pictures in cells are read too. 3: part pictures kept per tab. 4: in-cell pictures also in tabs that have some over cells. 5: every picture by its sheet row. 6: by row and column (PART pictures). 7: a picture over cells goes to the cell it covers most (not the one its top-left corner is in), web-view columns follow the column letters (hidden columns), pictures are taken in sheet order. 8: job-work lines by tab, pictures of tabs in other layouts kept by cell. 9: the sampling sheet read as the others (pictures over cells too, every picture by cell, any SKU column). Sheets last fetched by an earlier version are fetched again. */
+const PHOTO_SYNC_VERSION = 9;
+
+/** A job-work line's photo: by Sr in the sheet's first tab, by "gid~Sr" in its other tabs. */
+export const jobKey = (gid: string, sr: string) => (gid ? `${gid}~${sr.trim()}` : sr.trim());
 
 export const skuKey = (s: string) => s.replace(/\s+/g, " ").trim().toUpperCase();
 const norm = (s: string | undefined) => (s ?? "").replace(/\s+/g, " ").trim().toUpperCase();
@@ -160,7 +163,7 @@ function referencedFiles(store: PhotoStore) {
   return out;
 }
 
-async function savePhotos(files: [string, Uint8Array][]) {
+export async function savePhotos(files: [string, Uint8Array][]) {
   if (!files.length) return;
   if (photosOnline()) {
     // Upstash takes up to 10 MB per request; send about 2 MB at a time.
@@ -547,7 +550,7 @@ let sharpLib: Promise<Sharp | null> | undefined;
 const loadSharp = () => (sharpLib ??= import("sharp").then((m) => m.default).catch(() => null));
 
 /** Shrink to web size. Falls back to the original picture if it can't be converted. */
-async function webImage(bytes: Uint8Array, max = 1000, quality = 90): Promise<Uint8Array | null> {
+export async function webImage(bytes: Uint8Array, max = 1000, quality = 90): Promise<Uint8Array | null> {
   const sharp = await loadSharp();
   if (!sharp) return null;
   try {
@@ -573,8 +576,8 @@ function findLastHeader(rows: string[][], want: (h: string[]) => boolean) {
 
 /** Download one spreadsheet and file the picture in each row's IMAGE column. Throws if it can't be downloaded. */
 async function syncSheet(group: SheetGroup, known: Set<string>, deadline: number, prev: SheetPhotos | undefined, full: boolean) {
-  if (group.sources[0].kind === "sampling") return syncSamplingSheet(group, known, deadline, prev, full);
   const skus: Record<string, SkuPhoto> = {};
+  const samples: Record<string, SamplePhoto> = {};
   const jobwork: Record<string, JobPhoto> = {};
   const parts: Record<string, PartPhotos> = {};
   const byRow: Record<string, Record<string, string>> = {};
@@ -599,6 +602,7 @@ async function syncSheet(group: SheetGroup, known: Set<string>, deadline: number
     | { kind: "sku"; key: string }
     | { kind: "job"; key: string; design: string; collection: string }
     | { kind: "part"; key: string; n: number }
+    | { kind: "sample"; key: string }
     | { kind: "row"; key: string; row: string };
   const wanted = new Map<string, Want[]>();
   const want = (media: string, item: Want) => wanted.set(media, [...(wanted.get(media) ?? []), item]);
@@ -655,9 +659,41 @@ async function syncSheet(group: SheetGroup, known: Set<string>, deadline: number
         want(a.media, { kind: "row", key: tabRows, row: at });
       };
 
-      if (source.kind === "jobwork") {
+      if (source.kind === "sampling") {
+        // Sampling: every picture of the tab where it is (over cells and in cells alike), and
+        // each SKU's photo: the first picture on its row (the IMAGE column first).
+        const hi = findLastHeader(rows, (h) => h.some((x) => x === "SKU" || x.includes("SKU")));
+        if (hi < 0) {
+          anchors.forEach(keepCell);
+          continue;
+        }
+        const H = rows[hi].map(norm);
+        const cSku = H.indexOf("SKU") >= 0 ? H.indexOf("SKU") : H.findIndex((h) => h.includes("SKU"));
+        const isImage = (c: number) => /IMAGE|PHOTO|PIC/.test(H[c] ?? "");
+        checkColumns(rows[hi], hi);
+        // The IMAGE column's picture before any other on the same row.
+        const ordered = [...anchors].sort((a, b) => a.row - b.row || Number(!isImage(a.col)) - Number(!isImage(b.col)));
+        for (const a of ordered) {
+          if (a.row <= hi) {
+            keepCell(a);
+            continue;
+          }
+          keepCell(a);
+          const sku = (rows[a.row]?.[cSku] ?? "").trim();
+          if (!sku) continue;
+          matched++;
+          const key = skuKey(sku);
+          if (samples[key]) continue;
+          samples[key] = { url: "", sku, tab: tab.name.trim() };
+          want(a.media, { kind: "sample", key });
+        }
+      } else if (source.kind === "jobwork") {
         const hi = findHeader(rows, (h) => h.includes("COLLECTION") && h.includes("RATE"));
-        if (hi < 0) continue;
+        // A tab of another layout still shows its pictures where they are, on the sheet page.
+        if (hi < 0) {
+          anchors.forEach(keepCell);
+          continue;
+        }
         const H = rows[hi].map(norm);
         const imageCol = H.findIndex((h) => h === "IMAGE");
         const cColl = H.indexOf("COLLECTION");
@@ -671,14 +707,19 @@ async function syncSheet(group: SheetGroup, known: Set<string>, deadline: number
           const sr = (r?.[0] ?? "").trim();
           if (!sr) continue;
           matched++;
-          if (jobwork[sr]) continue;
-          want(a.media, { kind: "job", key: sr, design: (r[cDesign] ?? "").trim(), collection: (r[cColl] ?? "").trim() });
-          jobwork[sr] = { url: "", design: "", collection: "" };
+          // Serial numbers start again in each tab: the first tab's go by Sr alone, the others by tab too.
+          const jk = jobKey(tab.gid === source.tabs[0]?.gid ? "" : tab.gid, sr);
+          if (jobwork[jk]) continue;
+          want(a.media, { kind: "job", key: jk, design: (r[cDesign] ?? "").trim(), collection: (r[cColl] ?? "").trim() });
+          jobwork[jk] = { url: "", design: "", collection: "" };
         }
       } else {
         // The last such row: some tabs keep an older header row above the real one.
         const hi = findLastHeader(rows, (h) => h.includes("ORDER") && h.some((x) => x.includes("DYE")));
-        if (hi < 0) continue;
+        if (hi < 0) {
+          anchors.forEach(keepCell);
+          continue;
+        }
         const H = rows[hi].map(norm);
         const imageCol = H.findIndex((h) => h === "IMAGE");
         const c = {
@@ -761,6 +802,7 @@ async function syncSheet(group: SheetGroup, known: Set<string>, deadline: number
   const assign = (items: Want[], url: string) => {
     for (const it of items) {
       if (it.kind === "sku") skus[it.key].url = url;
+      else if (it.kind === "sample") samples[it.key].url = url;
       else if (it.kind === "part") parts[it.key].urls[it.n] = url;
       else if (it.kind === "row") byRow[it.key][it.row] = url;
       else jobwork[it.key] = { url, design: it.design, collection: it.collection };
@@ -790,6 +832,8 @@ async function syncSheet(group: SheetGroup, known: Set<string>, deadline: number
       const url =
         it.kind === "sku"
           ? prev?.skus[it.key]?.url
+          : it.kind === "sample"
+            ? prev?.samples?.[it.key]?.url
           : it.kind === "part"
             ? prev?.parts?.[it.key]?.urls[it.n]
             : it.kind === "row"
@@ -829,6 +873,7 @@ async function syncSheet(group: SheetGroup, known: Set<string>, deadline: number
   // Drop placeholders that never got a picture.
   for (const [k, v] of Object.entries(skus)) if (!v.url) delete skus[k];
   for (const [k, v] of Object.entries(jobwork)) if (!v.url) delete jobwork[k];
+  for (const [k, v] of Object.entries(samples)) if (!v.url) delete samples[k];
   for (const [k, v] of Object.entries(parts)) {
     v.urls = Array.from({ length: v.urls.length }, (_, i) => v.urls[i] ?? "");
     if (!v.urls.some(Boolean)) delete parts[k];
@@ -840,7 +885,7 @@ async function syncSheet(group: SheetGroup, known: Set<string>, deadline: number
 
   // A run that couldn't read everything must not wipe pictures it never got to see: keep
   // every earlier one this run didn't replace, and try again within the hour.
-  if (incomplete || left) keepEarlier(prev, known, { skus, jobwork, parts, rows: byRow });
+  if (incomplete || left) keepEarlier(prev, known, { skus, jobwork, parts, samples, rows: byRow });
 
   const note = xlsxError
     ? `the Excel download failed (${errText(xlsxError)}); earlier pictures kept, trying again within the hour`
@@ -852,7 +897,7 @@ async function syncSheet(group: SheetGroup, known: Set<string>, deadline: number
           ? "no pictures found in the IMAGE column of the picked tabs"
           : undefined;
   const fullAt = full && !left && !incomplete ? new Date().toISOString() : prev?.fullAt;
-  return { skus, jobwork, samples: {}, parts, rows: byRow, fullAt, partial: left > 0 || incomplete, saved: toSave.length, note };
+  return { skus, jobwork, samples, parts, rows: byRow, fullAt, partial: left > 0 || incomplete, saved: toSave.length, note };
 }
 
 const isLink = (media: string) => /^https?:\/\//.test(media);
@@ -989,83 +1034,6 @@ async function eachLimit<T>(items: T[], limit: number, fn: (item: T) => Promise<
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
     while (next < items.length) await fn(items[next++]);
   }));
-}
-
-/**
- * Pictures in the sampling sheet's IMAGE columns, filed under each row's SKU.
- * Unless `full`, a SKU that already has a stored picture keeps it without downloading.
- */
-async function syncSamplingSheet(group: SheetGroup, known: Set<string>, deadline: number, prev: SheetPhotos | undefined, full: boolean) {
-  const samples: Record<string, SamplePhoto> = {};
-  const wanted = new Map<string, string[]>(); // picture link -> SKU keys
-  let pages = 0;
-  let incomplete = false;
-
-  for (const source of group.sources) {
-    for (const tab of source.tabs) {
-      const url = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(group.id)}/htmlview/sheet?headers=true&gid=${encodeURIComponent(tab.gid)}`;
-      const html = new TextDecoder().decode(await fetchBytes(url, 60_000, { html: true }));
-      pages++;
-      const pics = rowPictures(html);
-      if (!pics.size) continue;
-      const rows = await tabRowsNow(group.id, tab.gid).catch(() => null);
-      if (!rows) {
-        incomplete = true;
-        continue;
-      }
-      const hi = findHeader(rows, (h) => h.includes("SKU"));
-      if (hi < 0) continue;
-      const cSku = rows[hi].map(norm).indexOf("SKU");
-      for (const [r, src] of pics) {
-        if (r <= hi) continue;
-        const sku = (rows[r]?.[cSku] ?? "").trim();
-        if (!sku) continue;
-        const key = skuKey(sku);
-        if (samples[key]) continue;
-        samples[key] = { url: "", sku, tab: tab.name.trim() };
-        wanted.set(src, [...(wanted.get(src) ?? []), key]);
-      }
-    }
-  }
-  if (!pages) throw new Error("no tabs could be read");
-
-  const toSave: [string, Uint8Array][] = [];
-  const named = new Set<string>();
-  let left = 0;
-  await eachLimit([...wanted.keys()], 8, async (src) => {
-    const keys = wanted.get(src)!;
-    const old = keys.map((k) => prev?.samples?.[k]?.url).find((u) => u && known.has(fileOf(u)));
-    const assign = (url: string) => keys.forEach((k) => (samples[k].url = url));
-    if (old && !full) return assign(old);
-    const bytes = Date.now() < deadline - 25_000 ? await fetchBytes(src, 30_000).catch(() => null) : null;
-    if (!bytes) {
-      if (old) assign(old); // keep the earlier picture
-      else left++;
-      return;
-    }
-    const hash = createHash("sha1").update(bytes).digest("hex").slice(0, 16);
-    let file = `${hash}.webp`;
-    if (!known.has(file) && !named.has(file)) {
-      const small = await webImage(bytes);
-      if (small) toSave.push([file, small]);
-      else toSave.push([(file = `${hash}.png`), bytes]);
-      named.add(file);
-    }
-    assign(`/photos/${file}`);
-  });
-  await savePhotos(toSave);
-  for (const [k, v] of Object.entries(samples)) if (!v.url) delete samples[k];
-  if (incomplete || left) keepEarlier(prev, known, { samples });
-
-  const note = incomplete
-    ? "some tabs could not be read; earlier pictures kept, trying again within the hour"
-    : !wanted.size
-      ? "no pictures found next to a SKU"
-      : left
-        ? `${left} pictures left for the next run`
-        : undefined;
-  const fullAt = full && !left && !incomplete ? new Date().toISOString() : prev?.fullAt;
-  return { skus: {}, jobwork: {}, samples, fullAt, partial: left > 0 || incomplete, saved: toSave.length, note };
 }
 
 let localLock = false;

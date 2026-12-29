@@ -18,6 +18,7 @@ export async function SheetView({
   v,
   q,
   tabHref,
+  freezePhotos,
 }: {
   db: DB;
   source: Source;
@@ -25,6 +26,8 @@ export async function SheetView({
   v: Viewer;
   q?: string;
   tabHref: (t: SheetTab, first: boolean) => string;
+  /** Photos stay in view on the left while scrolling across (always for the job-work sheet). */
+  freezePhotos?: boolean;
 }) {
   const loaded = await loadGrid(db, source, tab, v);
   const photos = loaded.ok ? await gridPhotos(loaded.grid, source) : { rows: {}, cells: {} };
@@ -72,6 +75,7 @@ export async function SheetView({
             photos={photos.rows}
             cellPhotos={photos.cells}
             byBrand={loaded.grid.byBrand}
+            freezePhotos={freezePhotos ?? source.kind === "jobwork"}
           />
         </>
       )}
