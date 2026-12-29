@@ -969,3 +969,112 @@ dialog.modal::backdrop {
     display: none;
   }
 }
+
+/* product photos printed (components/photo-grid PhotoPrint): the photos alone on A4 portrait */
+.photo-print {
+  display: none;
+}
+.photo-print-wait {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  z-index: 200;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  padding: 10px 16px;
+  border-radius: 12px;
+  background: rgba(22, 18, 14, 0.9);
+  color: #f7e8c4;
+  font-size: 13px;
+}
+@media print {
+  body.printing-photos > *:not(.photo-print) {
+    display: none !important;
+  }
+  body.printing-photos .photo-print {
+    display: block !important;
+    color: #1b1611;
+    font-family: system-ui, sans-serif;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .photo-print-head {
+    display: flex;
+    justify-content: space-between;
+    gap: 6mm;
+    padding-bottom: 2.5mm;
+    margin-bottom: 4mm;
+    border-bottom: 0.4mm solid #c9b48a;
+    font-size: 9pt;
+  }
+  .photo-print-head span {
+    color: #555;
+  }
+  .photo-print-grid {
+    display: grid;
+    gap: 4mm;
+  }
+  .per-4 .photo-print-grid {
+    grid-template-columns: repeat(4, 1fr);
+  }
+  .per-3 .photo-print-grid {
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .per-2 .photo-print-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .per-1 .photo-print-grid {
+    grid-template-columns: 1fr;
+  }
+  .photo-print-item {
+    margin: 0;
+    break-inside: avoid;
+    border: 0.3mm solid #d9ccb0;
+    border-radius: 2mm;
+    overflow: hidden;
+  }
+  .photo-print-img {
+    aspect-ratio: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #fff;
+    padding: 2mm;
+  }
+  .per-1 .photo-print-img {
+    aspect-ratio: auto;
+    height: 225mm;
+  }
+  .per-1 .photo-print-item + .photo-print-item {
+    break-before: page;
+  }
+  .photo-print-img img {
+    max-width: 100%;
+    max-height: 100%;
+    object-fit: contain;
+  }
+  .photo-print-item figcaption {
+    display: flex;
+    flex-direction: column;
+    padding: 1.5mm 2.5mm 2mm;
+    border-top: 0.3mm solid #e6dcc6;
+    font-size: 8pt;
+    line-height: 1.3;
+  }
+  .per-1 .photo-print-item figcaption {
+    font-size: 12pt;
+  }
+  .photo-print-item figcaption b {
+    font-size: 1.15em;
+  }
+  .photo-print-item figcaption span {
+    color: #555;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .photo-print-wait {
+    display: none !important;
+  }
+}

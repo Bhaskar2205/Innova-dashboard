@@ -98,13 +98,11 @@ export function JobCardPicker({
   /** The batch's order dates, newest first (empty when its tab has no order date column). */
   dates: { key: string; label: string; skus: number }[];
   date: string;
-  skus: { code: string; label: string }[];
+  skus: SkuChoice[];
   sku: string;
 }) {
   const router = useRouter();
   const [pending, start] = useTransition();
-  const [q, setQ] = useState("");
-  const shown = q ? skus.filter((s) => s.label.toLowerCase().includes(q.toLowerCase())) : skus;
   const groups = [...new Set(batches.map((b) => b.group))];
   const go = (b: string, d: string, s: string) =>
     start(() => router.push(`/job-card?batch=${encodeURIComponent(b)}${d ? `&date=${encodeURIComponent(d)}` : ""}${s ? `&sku=${encodeURIComponent(s)}` : ""}`, { scroll: false }));
@@ -137,20 +135,146 @@ export function JobCardPicker({
           ))}
         </select>
       </label>
-      <label className="flex items-center gap-2 text-sm">
+      <div className="flex items-center gap-2 text-sm">
         <span className="text-ink-2">SKU</span>
-        <input className="input max-w-[150px]" placeholder="Search" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search SKUs" />
-        <select className="input min-w-[240px] font-medium" value={sku} onChange={(e) => e.target.value && go(batch, date, e.target.value)} aria-label="SKU">
-          <option value="">{shown.length ? `Choose an SKU (${shown.length})` : "No SKU matches"}</option>
-          {shown.map((s) => (
-            <option key={s.code} value={s.code}>
-              {s.label}
-            </option>
-          ))}
-        </select>
-      </label>
+        <SkuPicker skus={skus} sku={sku} onPick={(code) => go(batch, date, code)} />
+      </div>
       {pending && <span className="text-xs text-ink-3">Loading…</span>}
     </div>
+  );
+}
+
+/** One SKU in the picker: its code, what the list shows, and its photo (Product photos). */
+export type SkuChoice = { code: string; label: string; photo?: string };
+
+/**
+ * The SKU list of the job card picker: each SKU with a small photo of the design beside its
+ * number, a search box at the top (SKU, collection or product), and the arrow keys, Enter and
+ * Esc as in a dropdown.
+ */
+function SkuPicker({ skus, sku, onPick }: { skus: SkuChoice[]; sku: string; onPick: (code: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState("");
+  const [at, setAt] = useState(0);
+  const box = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLUListElement>(null);
+  const shown = useMemo(() => {
+    const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+    return words.length ? skus.filter((s) => words.every((w) => s.label.toLowerCase().includes(w))) : skus;
+  }, [skus, q]);
+  const current = skus.find((s) => s.code.toUpperCase() === sku.toUpperCase());
+  const limit = 300;
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => box.current && !box.current.contains(e.target as Node) && setOpen(false);
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
+  }, [open]);
+  useEffect(() => {
+    list.current?.querySelector<HTMLElement>(`[data-at="${at}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [at, open]);
+
+  const choose = (code: string) => {
+    setOpen(false);
+    setQ("");
+    if (code && code !== sku) onPick(code);
+  };
+  const keys = (e: React.KeyboardEvent) => {
+    const max = Math.min(shown.length, limit) - 1;
+    if (e.key === "ArrowDown") setAt((k) => Math.min(max, k + 1));
+    else if (e.key === "ArrowUp") setAt((k) => Math.max(0, k - 1));
+    else if (e.key === "Enter" && shown[at]) choose(shown[at].code);
+    else if (e.key === "Escape") setOpen(false);
+    else return;
+    e.preventDefault();
+  };
+
+  return (
+    <div ref={box} className="relative">
+      <button
+        type="button"
+        className="input flex min-w-[300px] max-w-[420px] items-center gap-2 py-1 text-left font-medium"
+        onClick={() => (setOpen((o) => !o), setAt(Math.max(0, shown.findIndex((s) => s.code === sku))))}
+        onKeyDown={(e) => {
+          if (!open && (e.key === "ArrowDown" || e.key === "Enter")) {
+            e.preventDefault();
+            setOpen(true);
+          } else if (open) keys(e);
+        }}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-label="SKU"
+      >
+        <SkuThumb url={current?.photo} alt={current?.code ?? ""} size={30} />
+        <span className="min-w-0 flex-1 truncate">{current ? current.label : skus.length ? `Choose an SKU (${skus.length})` : "No SKUs"}</span>
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="shrink-0 text-ink-3" aria-hidden>
+          <path d="M6 9l6 6 6-6" />
+        </svg>
+      </button>
+      {open && (
+        <div className="absolute left-0 top-full z-50 mt-1 w-[min(460px,90vw)] overflow-hidden rounded-xl border border-border bg-surface shadow-lift">
+          <div className="border-b border-line p-2">
+            <input
+              autoFocus
+              className="input w-full"
+              placeholder="Search SKU, collection, product"
+              value={q}
+              onChange={(e) => (setQ(e.target.value), setAt(0))}
+              onKeyDown={keys}
+              aria-label="Search SKUs"
+            />
+          </div>
+          <ul ref={list} role="listbox" aria-label="SKUs" className="max-h-[min(440px,60vh)] overflow-y-auto py-1">
+            {shown.slice(0, limit).map((s, k) => {
+              const [code, ...rest] = s.label.split(" · ");
+              return (
+                <li key={s.code} data-at={k}>
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={s.code === sku}
+                    className={`flex w-full items-center gap-3 px-3 py-1.5 text-left ${k === at ? "bg-[rgba(216,174,99,0.2)]" : "hover:bg-surface-2"} ${s.code === sku ? "font-semibold" : ""}`}
+                    onMouseEnter={() => setAt(k)}
+                    onClick={() => choose(s.code)}
+                  >
+                    <SkuThumb url={s.photo} alt={s.code} size={44} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[13.5px] font-semibold text-ink">{code}</span>
+                      {rest.length > 0 && <span className="block truncate text-[12px] text-ink-2">{rest.join(" · ")}</span>}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+            {!shown.length && <li className="px-3 py-3 text-[13px] text-ink-3">No SKU matches “{q}”.</li>}
+            {shown.length > limit && (
+              <li className="px-3 py-2 text-[12px] text-ink-3">
+                {(shown.length - limit).toLocaleString("en-IN")} more: type to narrow the list.
+              </li>
+            )}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** A design's small photo in the SKU list, or an empty square when it has none yet. */
+function SkuThumb({ url, alt, size }: { url?: string; alt: string; size: number }) {
+  return (
+    <span className="grid shrink-0 place-items-center overflow-hidden rounded-md border border-border bg-white" style={{ width: size, height: size }}>
+      {url ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={smallPhoto(url, 160)} alt={alt} loading="lazy" decoding="async" className="h-full w-full object-contain p-0.5" />
+      ) : (
+        <svg width={size * 0.45} height={size * 0.45} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className="text-ink-3/60" aria-hidden>
+          <rect x="3" y="5" width="18" height="14" rx="2" />
+          <circle cx="9" cy="10" r="1.6" />
+          <path d="M21 16l-5-5-8 8" />
+        </svg>
+      )}
+    </span>
   );
 }
 

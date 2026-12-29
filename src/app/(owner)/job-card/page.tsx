@@ -2,7 +2,7 @@ import Link from "next/link";
 import { getDb } from "@/lib/db";
 import { cleanJobCard, jobCardDates, jobCardKey, loadJobCard, withoutMoney } from "@/lib/job-card";
 import { batchList, loadBatch } from "@/lib/live";
-import { skuKey } from "@/lib/photos";
+import { readPhotoIndex, skuKey } from "@/lib/photos";
 import { requirePage } from "@/lib/viewer";
 import { Empty, ErrorBox, PageHeader, SourceBadge } from "@/components/ui";
 import { JobCardPicker, JobCardSheet } from "@/components/job-card";
@@ -53,14 +53,28 @@ export default async function JobCardPage({ searchParams }: PageProps<"/job-card
     );
   }
 
-  const [batch, dated] = await Promise.all([loadBatch(ref), jobCardDates(ref)]);
+  const [batch, dated, idx] = await Promise.all([loadBatch(ref), jobCardDates(ref), readPhotoIndex().catch(() => null)]);
+  // Each SKU's photo for the list, as on Product photos: batch photos first, then samples.
+  const photoOf = (...codes: (string | undefined)[]) => {
+    for (const c of codes) {
+      if (!c) continue;
+      const k = skuKey(c);
+      const url = idx?.skus[k]?.url || idx?.samples[k]?.url;
+      if (url) return url;
+    }
+    return undefined;
+  };
   // With an order date chosen, only the SKUs with lines on that date.
   const date = dated.dates.find((d) => d.key === dateKey);
   const onDate = date ? new Set(dated.skusOn[date.key]) : null;
   const skus = batch.ok
     ? batch.data.skus
         .filter((s) => !onDate || onDate.has(skuKey(s.sku)) || (!!s.innovSku && onDate.has(skuKey(s.innovSku))))
-        .map((s) => ({ code: s.sku || s.innovSku, label: [s.sku || s.innovSku, s.collection, s.product].filter(Boolean).join(" · ") }))
+        .map((s) => ({
+          code: s.sku || s.innovSku,
+          label: [s.sku || s.innovSku, s.collection, s.product].filter(Boolean).join(" · "),
+          photo: photoOf(s.sku, s.innovSku),
+        }))
         .filter((s) => s.code)
     : [];
   // An SKU picked before the date that wasn't ordered that day: choose again from that day's list.

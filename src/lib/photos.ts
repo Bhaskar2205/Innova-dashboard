@@ -105,8 +105,8 @@ type PhotoStore = { sheets: Record<string, SheetPhotos> };
 /** The single index written before photos were kept per sheet. */
 const LEGACY = "earlier-sync";
 
-/** 2: pictures in cells are read too. 3: part pictures kept per tab. 4: in-cell pictures also in tabs that have some over cells. 5: every picture by its sheet row. 6: by row and column (PART pictures). Sheets last fetched by an earlier version are fetched again. */
-const PHOTO_SYNC_VERSION = 6;
+/** 2: pictures in cells are read too. 3: part pictures kept per tab. 4: in-cell pictures also in tabs that have some over cells. 5: every picture by its sheet row. 6: by row and column (PART pictures). 7: a picture over cells goes to the cell it covers most (not the one its top-left corner is in), web-view columns follow the column letters (hidden columns), pictures are taken in sheet order. Sheets last fetched by an earlier version are fetched again. */
+const PHOTO_SYNC_VERSION = 7;
 
 export const skuKey = (s: string) => s.replace(/\s+/g, " ").trim().toUpperCase();
 const norm = (s: string | undefined) => (s ?? "").replace(/\s+/g, " ").trim().toUpperCase();
@@ -374,6 +374,96 @@ function decodeXml(s: string) {
   return s.replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 }
 
+/** EMU (the unit of drawings): 12 700 to a point, 9 525 to a pixel. */
+const EMU_PT = 12_700;
+const EMU_PX = 9_525;
+/** A tab's row heights and column widths (EMU), from its sheet XML. Rows and columns 0-based. */
+export type SheetLayout = { rowH: (r: number) => number; colW: (c: number) => number };
+
+export function sheetLayout(xml: string): SheetLayout {
+  const fmt = /<sheetFormatPr\b[^>]*>/.exec(xml)?.[0] ?? "";
+  const num = (tag: string, name: string) => {
+    const v = Number(new RegExp(`\\b${name}="([\\d.]+)"`).exec(tag)?.[1]);
+    return Number.isFinite(v) && v > 0 ? v : undefined;
+  };
+  // Column width in characters → pixels, as Excel draws it.
+  const px = (chars: number) => Math.trunc(((256 * chars + Math.trunc(128 / 7)) / 256) * 7);
+  const defRow = (num(fmt, "defaultRowHeight") ?? 15) * EMU_PT;
+  const defCol = px(num(fmt, "defaultColWidth") ?? (num(fmt, "baseColWidth") ?? 8) + 0.43) * EMU_PX;
+  const rows = new Map<number, number>();
+  for (const m of xml.matchAll(/<row\b[^>]*>/g)) {
+    const r = num(m[0], "r");
+    const ht = num(m[0], "ht");
+    const hidden = /\bhidden="(1|true)"/.test(m[0]);
+    if (r) rows.set(r - 1, hidden ? 0 : (ht ?? defRow / EMU_PT) * EMU_PT);
+  }
+  const cols: { min: number; max: number; w: number }[] = [];
+  for (const m of xml.matchAll(/<col\b[^>]*>/g)) {
+    const min = num(m[0], "min");
+    const max = num(m[0], "max");
+    const w = num(m[0], "width");
+    if (!min || !max) continue;
+    cols.push({ min: min - 1, max: max - 1, w: /\bhidden="(1|true)"/.test(m[0]) ? 0 : w !== undefined ? px(w) * EMU_PX : defCol });
+  }
+  return {
+    rowH: (r) => rows.get(r) ?? defRow,
+    colW: (c) => cols.find((x) => c >= x.min && c <= x.max)?.w ?? defCol,
+  };
+}
+
+/**
+ * The cell a picture over cells belongs to: the one it covers most. Its top-left corner is
+ * often a little into the row (or column) before, when the picture was placed by hand, so
+ * that corner alone would give the row above.
+ */
+export function anchorCell(block: string, layout: SheetLayout): { row: number; col: number } | null {
+  const point = (tag: string) => {
+    const m = new RegExp(`<xdr:${tag}>([\\s\\S]*?)</xdr:${tag}>`).exec(block)?.[1];
+    if (!m) return null;
+    const get = (k: string) => Number(new RegExp(`<xdr:${k}>(-?\\d+)</xdr:${k}>`).exec(m)?.[1] ?? NaN);
+    const p = { col: get("col"), colOff: get("colOff") || 0, row: get("row"), rowOff: get("rowOff") || 0 };
+    return Number.isFinite(p.col) && Number.isFinite(p.row) ? p : null;
+  };
+  const from = point("from");
+  if (!from) return null;
+  const to = point("to");
+  const ext = /<xdr:ext\b[^>]*\bcx="(\d+)"[^>]*\bcy="(\d+)"/.exec(block);
+  /** Distance (EMU) from the start of cell `start` to offset `off` into cell `at`. */
+  const span = (size: (i: number) => number, start: number, at: number, off: number) => {
+    let d = off;
+    for (let i = start; i < at && i - start < 500; i++) d += size(i);
+    return d;
+  };
+  let w: number;
+  let h: number;
+  if (to) {
+    w = span(layout.colW, from.col, to.col, to.colOff) - from.colOff;
+    h = span(layout.rowH, from.row, to.row, to.rowOff) - from.rowOff;
+  } else if (ext) {
+    w = Number(ext[1]);
+    h = Number(ext[2]);
+  } else return { row: from.row, col: from.col };
+  /** The cell (from `start`) that the stretch [off, off + len) covers most; the first on a tie. */
+  const most = (size: (i: number) => number, start: number, off: number, len: number) => {
+    if (!(len > 0)) return start;
+    let best = start;
+    let bestCover = -1;
+    let pos = 0;
+    for (let i = start; i - start < 500; i++) {
+      const s = size(i);
+      const cover = Math.min(pos + s, off + len) - Math.max(pos, off);
+      if (cover > bestCover) {
+        best = i;
+        bestCover = cover;
+      }
+      pos += s;
+      if (pos >= off + len) break;
+    }
+    return best;
+  };
+  return { row: most(layout.rowH, from.row, from.rowOff, h), col: most(layout.colW, from.col, from.colOff, w) };
+}
+
 /** Sheet name -> anchors (row, col, media path) for every picture on that sheet. */
 function readAnchors(files: Record<string, Uint8Array>): Map<string, Anchor[]> {
   const text = (p: string) => (files[p] ? strFromU8(files[p]) : undefined);
@@ -391,13 +481,13 @@ function readAnchors(files: Record<string, Uint8Array>): Map<string, Anchor[]> {
     const ddir = path.posix.dirname(drawingPath);
     const drawingRels = relsMap(text(`${ddir}/_rels/${path.posix.basename(drawingPath)}.rels`), ddir);
     const drawing = text(drawingPath) ?? "";
+    const layout = sheetLayout(text(sheetPath) ?? "");
     const anchors: Anchor[] = [];
     for (const a of attr(drawing, /<xdr:(oneCellAnchor|twoCellAnchor)\b[\s\S]*?<\/xdr:\1>/g)) {
-      const block = a[0];
-      const from = /<xdr:from>\s*<xdr:col>(\d+)<\/xdr:col>[\s\S]*?<xdr:row>(\d+)<\/xdr:row>/.exec(block);
-      const embed = /r:embed="([^"]+)"/.exec(block);
-      if (!from || !embed || !drawingRels[embed[1]]) continue;
-      anchors.push({ col: Number(from[1]), row: Number(from[2]), media: drawingRels[embed[1]] });
+      const embed = /r:embed="([^"]+)"/.exec(a[0]);
+      const at = anchorCell(a[0], layout);
+      if (!at || !embed || !drawingRels[embed[1]]) continue;
+      anchors.push({ ...at, media: drawingRels[embed[1]] });
     }
     out.set(name, anchors);
   }
@@ -546,6 +636,9 @@ async function syncSheet(group: SheetGroup, known: Set<string>, deadline: number
         anchors.splice(0, anchors.length, ...keep);
       };
       if (!anchors.length) continue;
+      // In sheet order (top to bottom, left to right): an SKU's photo is the one on its own
+      // line, not a part's picture lower down that happens to come first in the download.
+      anchors.sort((a, b) => a.row - b.row || (a.col < 0 ? 1e6 : a.col) - (b.col < 0 ? 1e6 : b.col));
       const rows = await tabRowsNow(group.id, tab.gid).catch(() => null);
       if (!rows) {
         incomplete = true;
@@ -821,6 +914,18 @@ export function cellPictures(html: string): WebView {
   const texts = new Map<number, Map<number, string>>();
   /** Columns still covered by a merged cell from a row above: column → rows left. */
   const covered = new Map<number, number>();
+  // The column letters over the cells (A, B, D… when C is hidden): the n-th cell of a row is
+  // in the column of the n-th letter. Without them, cells are counted from A.
+  const letters: number[] = [];
+  const head = /<tr\b[^>]*>((?:(?!<\/tr>)[\s\S])*?column-headers-background[\s\S]*?)<\/tr>/.exec(html)?.[1] ?? "";
+  for (const th of head.matchAll(/<th\b([^>]*)>([\s\S]*?)<\/th>/g)) {
+    if (!/column-headers-background/.test(th[1])) continue;
+    const letter = decodeXml(th[2].replace(/<[^>]+>/g, "")).trim().toUpperCase();
+    const byLetter = /^[A-Z]{1,3}$/.test(letter) ? [...letter].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1 : NaN;
+    const byId = Number(/\bid="\d+C(\d+)"/.exec(th[1])?.[1] ?? NaN);
+    letters.push(Number.isFinite(byLetter) ? byLetter : Number.isFinite(byId) ? byId : letters.length ? letters[letters.length - 1] + 1 : 0);
+  }
+  const real = (n: number) => letters[n] ?? (letters.length ? letters[letters.length - 1] + n - letters.length + 1 : n);
   for (const m of html.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/g)) {
     const rowM = /<th\b[^>]*\bid="\d+R(\d+)"/.exec(m[1]);
     if (!rowM) continue;
@@ -839,10 +944,10 @@ export function cellPictures(html: string): WebView {
       const span = Number(/\bcolspan="(\d+)"/.exec(attrs)?.[1] ?? 1) || 1;
       const down = Number(/\browspan="(\d+)"/.exec(attrs)?.[1] ?? 1) || 1;
       if (down > 1) for (let k = 0; k < span; k++) covered.set(col + k, down - 1);
-      for (const img of td[2].matchAll(PICTURE_RE)) pictures.push({ row, col, src: decodeXml(img[1]) });
+      for (const img of td[2].matchAll(PICTURE_RE)) pictures.push({ row, col: real(col), src: decodeXml(img[1]) });
       if (row < 20) {
         const text = decodeXml(td[2].replace(/<[^>]+>/g, "")).replace(/\s+/g, " ").trim();
-        if (text) (texts.get(row) ?? texts.set(row, new Map()).get(row)!).set(col, text);
+        if (text) (texts.get(row) ?? texts.set(row, new Map()).get(row)!).set(real(col), text);
       }
       col += span;
     }

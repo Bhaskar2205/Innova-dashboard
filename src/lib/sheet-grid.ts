@@ -78,6 +78,7 @@ export function formulaProblem(formula: string, hidden: Set<number>): string | n
   if (body.includes("!")) return "Formulas can only use cells on this tab.";
   if (/\b(INDIRECT|OFFSET|IMPORTRANGE|IMPORTDATA|IMPORTXML|IMPORTHTML|IMPORTFEED)\s*\(/i.test(body)) return "That function can't be used here.";
   if (!hidden.size) return null;
+  if (namedRange(body)) return "Use cell references (like B5 or B2:B20) instead of named ranges.";
   const blocked = "A formula can't use columns that are hidden from staff.";
   for (const m of body.matchAll(/(?<![A-Z0-9_$])\$?([A-Z]{1,3})\$?(\d*)\s*:\s*\$?([A-Z]{1,3})\$?(\d*)/gi)) {
     const [a, b] = [colIndex(m[1]), colIndex(m[3])].sort((x, y) => x - y);
@@ -90,3 +91,62 @@ export function formulaProblem(formula: string, hidden: Set<number>): string | n
   if (/(?<![A-Z0-9_$])\$?\d+\s*:\s*\$?\d+/i.test(body)) return blocked;
   return null;
 }
+
+/** A name in a formula that is not a function, a cell or column, TRUE or FALSE: a named range. */
+function namedRange(body: string) {
+  for (const m of body.matchAll(/(?<![A-Z0-9_.$])[A-Z_][A-Z0-9_.]*/gi)) {
+    const after = body.slice(m.index! + m[0].length);
+    if (/^\s*\(/.test(after)) continue; // a function
+    if (/^[A-Z]{1,3}\d*$/i.test(m[0]) || /^(TRUE|FALSE)$/i.test(m[0])) continue;
+    return true;
+  }
+  return false;
+}
+
+/** The cells a formula reads, as rectangles (rows from 1, columns from 0; to = Infinity when open-ended). */
+export function formulaRefs(formula: string): { c1: number; c2: number; r1: number; r2: number }[] {
+  if (!formula.startsWith("=")) return [];
+  const body = formula.slice(1).replace(/"[^"]*"/g, (q) => " ".repeat(q.length));
+  const out: { c1: number; c2: number; r1: number; r2: number }[] = [];
+  const taken: [number, number][] = [];
+  // Ranges first (B2:C9, A:A, B2:B, 3:5), then single cells not inside one.
+  for (const m of body.matchAll(/(?<![A-Z0-9_$.])\$?([A-Z]{1,3})?\$?(\d*)\s*:\s*\$?([A-Z]{1,3})?\$?(\d*)(?![A-Z0-9_(])/gi)) {
+    if (!m[1] && !m[2]) continue;
+    if (!m[3] && !m[4]) continue;
+    if (!!m[1] !== !!m[3]) continue;
+    const [c1, c2] = m[1] ? [colIndex(m[1]), colIndex(m[3])].sort((a, b) => a - b) : [0, Infinity];
+    const ra = m[2] ? Number(m[2]) : 1;
+    const rb = m[4] ? Number(m[4]) : Infinity;
+    out.push({ c1, c2, r1: Math.min(ra, rb), r2: Math.max(ra, rb) });
+    taken.push([m.index!, m.index! + m[0].length]);
+  }
+  for (const m of body.matchAll(/(?<![A-Z0-9_$.])\$?([A-Z]{1,3})\$?(\d+)(?![A-Z0-9_(])/gi)) {
+    if (taken.some(([a, b]) => m.index! >= a && m.index! < b)) continue;
+    const c = colIndex(m[1]);
+    const r = Number(m[2]);
+    out.push({ c1: c, c2: c, r1: r, r2: r });
+  }
+  return out;
+}
+
+/**
+ * Why a formula typed by staff given only some rows can't be saved, or null if it can.
+ * Rows given by number: every cell it reads must be in those rows. Rows given by a column's
+ * value: only cells of its own row (=B5*C5), as which other rows are theirs can change.
+ */
+export function formulaRowsProblem(formula: string, limit: RowLimitLike | undefined, row: number): string | null {
+  if (!limit || !formula.startsWith("=")) return null;
+  const body = formula.slice(1).replace(/"[^"]*"/g, '""');
+  if (namedRange(body)) return "Use cell references (like B5 or B2:B20) instead of named ranges.";
+  const refs = formulaRefs(formula);
+  if (limit.by === "value") {
+    return refs.every((r) => r.r1 === row && r.r2 === row) ? null : `With some rows given to you, a formula can use only cells of its own row (for example =B${row}*C${row}).`;
+  }
+  const mine = (r: number) => limit.ranges.some((x) => r >= x.from && r <= x.to);
+  for (const r of refs) {
+    if (!Number.isFinite(r.r2) || r.r2 - r.r1 > 20_000) return "A formula can use only your rows: give the rows' numbers (like B5:B40), not a whole column.";
+    for (let n = r.r1; n <= r.r2; n++) if (!mine(n)) return `Row ${n} isn't one of yours, so a formula can't use it.`;
+  }
+  return null;
+}
+type RowLimitLike = { by: "value" } | { by: "numbers"; ranges: { from: number; to: number }[] };
