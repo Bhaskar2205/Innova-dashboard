@@ -10,7 +10,7 @@ import { columnRules, departmentsOf, readTables } from "@/lib/sheet-data";
 import { accessLimited, colSeen, rowAllowed } from "@/lib/staff-access";
 import { ASSIGNED_COL, cellProblem, departmentOf, norm, parseDate, sheetDate, splitNameDate, STEP_COL, STEP_DATE_COL } from "@/lib/tracking";
 import type { ColumnRule, HistoryEvent, ListName } from "@/lib/types";
-import { cleanCell, columnKeys, detectHeaderRow, formulaProblem, ownerOnlyKeys, keyLabel } from "@/lib/sheet-grid";
+import { cleanCell, columnKeys, detectHeaderRow, formulaProblem, formulaRowsProblem, ownerOnlyKeys, keyLabel } from "@/lib/sheet-grid";
 import { markEdited } from "@/lib/sheets/copies";
 import { keepSavedCells, keptFormula } from "@/lib/sheets/live-tab";
 import { viewer } from "@/lib/viewer";
@@ -32,7 +32,8 @@ import { viewer } from "@/lib/viewer";
  * - Only the owner can rename or delete columns and choose owner-only columns.
  */
 
-type Result = { error?: string; message?: string } | void;
+/** shown: a saved cell as the sheet now shows it (a formula's result). */
+type Result = { error?: string; message?: string; shown?: string } | void;
 
 const NOT_SET_UP = "Saving to Google isn't switched on yet. The owner can set it up on Data & setup.";
 
@@ -190,8 +191,11 @@ async function saveCell(ctx: Ctx, sheetId: string, gid: string, row: number, col
       const hidden = ownerOnlyKeys(keys, settings.ownerOnly);
       if (hidden.has(key) || !colSeen(access, key)) return { error: "You can't change that column." };
       if (access?.mode === "some" && !access.cols.includes(key)) return { error: `You can't change the ${key.toLowerCase()} column. Ask the owner if you need to.` };
-      if (accessLimited(access) && input.trim().startsWith("=")) return { error: "With access to only some rows or columns, type the value itself: formulas can't be used." };
-      const problem = formulaProblem(input, new Set(keys.flatMap((k, i) => (hidden.has(k) || !colSeen(access, k) ? [i] : []))));
+      // Formulas as in Google Sheets, reading only cells they can see: no hidden columns, and
+      // with only some rows given, only those rows.
+      const problem =
+        formulaProblem(input.trim(), new Set(keys.flatMap((k, i) => (hidden.has(k) || !colSeen(access, k) ? [i] : [])))) ??
+        formulaRowsProblem(input.trim(), access?.rows, row);
       if (problem) return { error: problem };
       const lim = access?.rows;
       if (lim) {
@@ -245,7 +249,7 @@ async function saveCell(ctx: Ctx, sheetId: string, gid: string, row: number, col
     }
     await markEdited(source.spreadsheetId, { cellsOnly: true });
     revalidatePath("/", "layout");
-    return { message: `Saved ${a1Col(col)}${row}${extra}.` };
+    return { message: `Saved ${a1Col(col)}${row}${extra}${input.trim().startsWith("=") ? ` · ${input.trim()} = ${shown[0] || "(empty)"}` : ""}.`, shown: shown[0] ?? "" };
   } catch (e) {
     if (pastGridEdge(e)) throw e;
     return fail(e);

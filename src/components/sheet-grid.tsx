@@ -3,7 +3,8 @@
 import Link from "next/link";
 
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition, type KeyboardEvent } from "react";
-import { colIndex, colLetter, keyLabel } from "@/lib/sheet-grid";
+import { colIndex, colLetter, formulaRefs, keyLabel } from "@/lib/sheet-grid";
+import { inside, refFits, suggest, typedName, type FormulaFn } from "@/lib/formula-help";
 import { Icon } from "@/components/icons";
 import { Lightbox } from "@/components/photo-grid";
 import { smallPhoto } from "@/lib/photo-url";
@@ -115,7 +116,10 @@ const STATUSES: { value: string; label: string; short: string }[] = [
   { value: "nostep", label: "No step filled", short: "No step" },
 ];
 
-type Res = { error?: string; message?: string } | void;
+type Res = { error?: string; message?: string; shown?: string } | void;
+
+/** The outline of each cell or range a formula being typed reads, in turn, as Google Sheets colours them. */
+const REF_COLOURS = ["#3b78e7", "#d0453b", "#7b4fc9", "#1f9d55", "#d68a00", "#0f9fb0", "#c2408d", "#6d7a12"];
 
 const MORE_ROWS = 100;
 const MORE_COLS = 10;
@@ -172,13 +176,35 @@ type GridProps = SheetGridProps & {
 
 function Grid(p: GridProps) {
   const [edits, setEdits] = useState<Record<string, string>>({});
-  useEffect(() => setEdits({}), [p.data]);
+  /** Formulas saved since the page loaded, by cell ("" where a value replaced a formula). */
+  const [fEdits, setFEdits] = useState<Record<string, string>>({});
+  // Fresh data from the sheet replaces what was typed meanwhile (reset while rendering, as React advises).
+  const [dataNow, setDataNow] = useState(p.data);
+  if (dataNow !== p.data) {
+    setDataNow(p.data);
+    setEdits({});
+    setFEdits({});
+  }
   const [sel, setSel] = useState<{ i: number; c: number } | null>(null);
   const [draft, setDraftState] = useState<string | null>(null);
   // Enter, Tab and leaving the cell can all finish the same edit; only the first one saves.
   const editing = useRef(false);
+  /** Where the edit is being typed: in the cell, or in the formula bar above the sheet. */
+  const [editIn, setEditIn] = useState<"cell" | "bar">("cell");
+  /** The box being typed in, the caret in it, and the reference a click on a cell last put in. */
+  const typing = useRef<HTMLInputElement | null>(null);
+  const [caret, setCaret] = useState(0);
+  const lastRef = useRef<{ start: number; end: number } | null>(null);
+  const refClick = useRef(false);
+  /** The function suggestion picked with the arrow keys (-1: none yet; Tab takes the first). */
+  const [pick, setPick] = useState(-1);
   const setDraft = (v: string | null) => {
     editing.current = v !== null;
+    if (v === null) {
+      lastRef.current = null;
+      setEditIn("cell");
+    }
+    setPick(-1);
     setDraftState(v);
   };
   const [tool, setTool] = useState<{ kind: "col"; c: number } | { kind: "row"; idx: number } | null>(null);
@@ -229,7 +255,10 @@ function Grid(p: GridProps) {
 
   const cellKey = (idx: number, col: number) => `${p.rowNums[idx]}:${col}`;
   const valueOf = (idx: number, col: number) => edits[cellKey(idx, col)] ?? p.rows[idx]?.[col] ?? "";
-  const formulaOf = (idx: number, col: number) => p.formulas[cellKey(idx, col)];
+  const formulaOf = (idx: number, col: number) => {
+    const k = cellKey(idx, col);
+    return k in fEdits ? fEdits[k] || undefined : p.formulas[k];
+  };
   const canEdit = (idx: number, col: number) => p.live && editableCols.has(col) && (p.owner || idx > headerIdx);
   /**
    * A data row, whose required cells must be filled: it names an SKU, or has at least two
@@ -507,7 +536,15 @@ function Grid(p: GridProps) {
     }
     setEdits((e) => ({ ...e, [key]: shown }));
     run(
-      () => saveSheetCell(p.sheetId, p.gid, p.rowNums[idx], col, text, was),
+      async () => {
+        const r = await saveSheetCell(p.sheetId, p.gid, p.rowNums[idx], col, text, was);
+        // The cell shows what Google worked out (a formula's result) straight away.
+        if (r && !r.error && r.shown !== undefined) {
+          setEdits((e) => ({ ...e, [key]: r.shown! }));
+          setFEdits((f) => ({ ...f, [key]: text.trim().startsWith("=") ? text.trim() : "" }));
+        }
+        return r;
+      },
       () =>
         setEdits((e) => {
           const n = { ...e };
@@ -623,8 +660,102 @@ function Grid(p: GridProps) {
     }
     const type = p.rules[selCol]?.type;
     // Dropdowns and dates open their picker rather than taking typed letters.
-    setDraft(initial !== undefined && type !== "date" && !DROPDOWN.has(type ?? "") ? initial : initialDraft(selIdx, selCol));
+    setEditIn("cell");
+    setDraft(initial !== undefined && (initial === "=" || (type !== "date" && !DROPDOWN.has(type ?? ""))) ? initial : initialDraft(selIdx, selCol));
   }
+
+  /* ---------- formulas, as in Google Sheets ---------- */
+
+  const formulaNow = draft !== null && draft.trimStart().startsWith("=");
+  /** The cells the formula being typed reads, outlined in their colours. */
+  const refRects = useMemo(() => (draft !== null && draft.trimStart().startsWith("=") ? formulaRefs(draft.trim()).slice(0, 12) : []), [draft]);
+  const refColour = (idx: number, c: number) => {
+    const r = p.rowNums[idx];
+    const k = refRects.findIndex((x) => c >= x.c1 && c <= x.c2 && r >= x.r1 && r <= x.r2);
+    return k < 0 ? undefined : REF_COLOURS[k % REF_COLOURS.length];
+  };
+  const suggestions = formulaNow ? suggest(draft!, caret) : [];
+  const insideFn = formulaNow ? inside(draft!, caret) : null;
+
+  /** Put text in the box being typed in at [from, to), and the caret after it. */
+  function putText(from: number, to: number, text: string) {
+    if (draft === null) return;
+    const next = draft.slice(0, from) + text + draft.slice(to);
+    const at = from + text.length;
+    setDraftState(next);
+    setCaret(at);
+    const el = typing.current;
+    requestAnimationFrame(() => {
+      el?.focus();
+      el?.setSelectionRange(at, at);
+    });
+    return at;
+  }
+
+  /** A click on a cell while typing a formula puts its reference in (Shift: a range from the last one). */
+  function wantsRef() {
+    if (!formulaNow || !typing.current) return false;
+    const at = typing.current.selectionStart ?? draft!.length;
+    return (lastRef.current?.end === at) || refFits(draft!, at);
+  }
+  function addRef(idx: number, c: number, range: boolean) {
+    const el = typing.current;
+    if (!el || draft === null) return;
+    const ref = `${colLetter(c)}${p.rowNums[idx]}`;
+    let from = el.selectionStart ?? draft.length;
+    let to = el.selectionEnd ?? from;
+    let text = ref;
+    const last = lastRef.current;
+    if (last && last.end === from) {
+      // Clicking again changes the reference just put in, as in Google Sheets; Shift makes a range.
+      if (range) text = `${draft.slice(last.start, last.end).split(":")[0]}:${ref}`;
+      from = last.start;
+      to = last.end;
+    }
+    const end = putText(from, to, text);
+    if (end !== undefined) lastRef.current = { start: from, end };
+  }
+
+  /** Take a suggested function: its name and an open bracket in place of the letters typed. */
+  function takeFn(fn: FormulaFn) {
+    if (draft === null) return;
+    const t = typedName(draft, caret);
+    if (!t) return;
+    putText(t.start, caret, `${fn.name}(`);
+    lastRef.current = null;
+    setPick(-1);
+  }
+
+  /** Keys in the cell's box and in the formula bar. */
+  function editorKeys(e: KeyboardEvent<HTMLInputElement>) {
+    if (suggestions.length && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+      e.preventDefault();
+      setPick((k) => (e.key === "ArrowDown" ? (k + 1) % suggestions.length : (k <= 0 ? suggestions.length : k) - 1));
+      return;
+    }
+    if (suggestions.length && (e.key === "Tab" || (e.key === "Enter" && pick >= 0))) {
+      e.preventDefault();
+      takeFn(suggestions[Math.max(0, pick)]);
+      return;
+    }
+    if (e.key === "Enter") {
+      e.preventDefault();
+      finish(true, [1, 0]);
+    } else if (e.key === "Tab") {
+      e.preventDefault();
+      finish(true, [0, e.shiftKey ? -1 : 1]);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      finish(false);
+    }
+  }
+  /** Leaving the box saves, unless it was to the other box (cell ↔ formula bar) or to pick a cell for the formula. */
+  function editorBlur(e: React.FocusEvent<HTMLInputElement>) {
+    const to = e.relatedTarget as HTMLElement | null;
+    if (to?.closest("[data-formula-box]") || refClick.current) return;
+    finish(true);
+  }
+  const trackCaret = (e: React.SyntheticEvent<HTMLInputElement>) => setCaret(e.currentTarget.selectionStart ?? 0);
 
   function onKey(e: KeyboardEvent<HTMLDivElement>) {
     if (draft !== null) return;
@@ -651,6 +782,7 @@ function Grid(p: GridProps) {
 
   function finish(save: boolean, then?: [number, number], value?: string) {
     if (!editing.current) return;
+    refClick.current = false;
     editing.current = false;
     const text = value ?? draft;
     if (save && text !== null && selIdx !== undefined && selCol !== undefined) commit(selIdx, selCol, text);
@@ -1118,6 +1250,90 @@ function Grid(p: GridProps) {
         </div>
       )}
 
+      {/* The formula bar, as in Google Sheets: the chosen cell's name and its formula or value. */}
+      <div className="relative mb-2">
+        <div className="flex items-stretch overflow-hidden rounded-xl border border-border bg-surface text-[13px] focus-within:border-[var(--gold-2)]">
+          <span className="tnum flex w-[70px] shrink-0 items-center justify-center border-r border-line bg-surface-2 font-medium text-ink-2" aria-label="Chosen cell">
+            {selIdx !== undefined && selCol !== undefined ? `${colLetter(selCol)}${p.rowNums[selIdx]}` : ""}
+          </span>
+          <span className="flex shrink-0 items-center border-r border-line px-2.5 font-serif text-[14px] italic text-ink-3" aria-hidden>
+            fx
+          </span>
+          <input
+            data-formula-box
+            className={`min-w-0 flex-1 border-0 bg-transparent px-2.5 py-1.5 outline-none ${(draft ?? (selIdx !== undefined && selCol !== undefined ? formulaOf(selIdx, selCol) : ""))?.trimStart().startsWith("=") ? "font-mono text-[12.5px]" : ""}`}
+            aria-label="Formula bar"
+            placeholder={selIdx === undefined ? "Choose a cell. Type = to start a formula, e.g. =B5*C5 or =SUM(D2:D40)" : ""}
+            readOnly={selIdx === undefined || selCol === undefined || !canEdit(selIdx, selCol)}
+            value={draft ?? (selIdx !== undefined && selCol !== undefined ? (formulaOf(selIdx, selCol) ?? valueOf(selIdx, selCol)) : "")}
+            onFocus={(e) => {
+              if (selIdx === undefined || selCol === undefined || !canEdit(selIdx, selCol)) return;
+              typing.current = e.currentTarget;
+              setEditIn("bar");
+              if (draft === null) {
+                const start = formulaOf(selIdx, selCol) ?? valueOf(selIdx, selCol);
+                setDraft(start);
+              }
+              trackCaret(e);
+            }}
+            onChange={(e) => {
+              if (draft === null) return;
+              lastRef.current = null;
+              setDraft(e.target.value);
+              setCaret(e.target.selectionStart ?? e.target.value.length);
+            }}
+            onSelect={trackCaret}
+            onBlur={(e) => draft !== null && editorBlur(e)}
+            onKeyDown={(e) => draft !== null && editorKeys(e)}
+          />
+        </div>
+        {formulaNow && (suggestions.length > 0 || insideFn) && (
+          <div className="absolute left-[100px] top-full z-40 mt-1 w-[min(460px,calc(100%-100px))] overflow-hidden rounded-xl border border-border bg-surface text-[12.5px] shadow-lift">
+            {suggestions.length > 0 ? (
+              <ul role="listbox" aria-label="Functions">
+                {suggestions.map((f, k) => (
+                  <li key={f.name}>
+                    <button
+                      type="button"
+                      role="option"
+                      aria-selected={k === pick}
+                      className={`block w-full px-3 py-1.5 text-left ${k === pick ? "bg-[rgba(216,174,99,0.22)]" : "hover:bg-surface-2"}`}
+                      // Keep the caret in the box being typed in.
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => takeFn(f)}
+                    >
+                      <span className="font-mono font-semibold text-ink">{f.name}</span>
+                      <span className="font-mono text-ink-3">({f.args})</span>
+                      <span className="block truncate text-ink-2">{f.about}</span>
+                    </button>
+                  </li>
+                ))}
+                <li className="border-t border-line px-3 py-1 text-[11.5px] text-ink-3">Tab takes the first; ↑ ↓ to choose, then Enter.</li>
+              </ul>
+            ) : insideFn ? (
+              <div className="px-3 py-2">
+                <div className="font-mono">
+                  <b>{insideFn.fn.name}</b>(
+                  {insideFn.fn.args.split(", ").map((a, k, all) => (
+                    <span key={k}>
+                      <span className={k === Math.min(insideFn.arg, all.length - 1) ? "rounded bg-[rgba(216,174,99,0.3)] px-0.5 text-ink" : "text-ink-3"}>{a}</span>
+                      {k < all.length - 1 ? ", " : ""}
+                    </span>
+                  ))}
+                  )
+                </div>
+                <div className="mt-0.5 text-ink-2">{insideFn.fn.about}</div>
+              </div>
+            ) : null}
+          </div>
+        )}
+        {formulaNow && !suggestions.length && !insideFn && (
+          <div className="pointer-events-none absolute left-[100px] top-full z-40 mt-1 rounded-lg bg-[rgba(22,18,14,0.82)] px-2.5 py-1 text-[11.5px] text-[#f7e8c4]">
+            Click a cell to put it in the formula · Shift-click for a range · Enter saves
+          </div>
+        )}
+      </div>
+
       <div
         ref={scroller}
         tabIndex={0}
@@ -1246,24 +1462,37 @@ function Grid(p: GridProps) {
                       background = t.state === "late" ? `color-mix(in srgb, #d03b3b ${strong ? 20 : 9}%, ${base})` : `color-mix(in srgb, #d8ae63 ${strong ? 32 : 15}%, ${base})`;
                     }
                     if (emptyRequired) background = "rgba(240,153,60,0.22)";
+                    const refC = refRects.length ? refColour(idx, c) : undefined;
                     return (
                       <td
                         key={c}
-                        className={`${td} relative ${formula ? "italic text-ink-2" : ""} ${pending ? "text-accent" : ""} ${problem && !emptyRequired ? "text-critical-ink underline decoration-dotted" : ""} ${selected ? "outline outline-2 -outline-offset-2 outline-[var(--gold-2)]" : ""}`}
-                        style={{ background }}
+                        className={`${td} relative ${formula ? "italic text-ink-2" : ""} ${pending ? "text-accent" : ""} ${problem && !emptyRequired ? "text-critical-ink underline decoration-dotted" : ""} ${selected ? "outline outline-2 -outline-offset-2 outline-[var(--gold-2)]" : ""} ${formulaNow && !selected ? "cursor-cell" : ""}`}
+                        style={{ background: refC ? `color-mix(in srgb, ${refC} 12%, ${background})` : background, boxShadow: refC ? `inset 0 0 0 2px ${refC}` : undefined }}
+                        onMouseDown={(e) => {
+                          // Typing a formula: a click on another cell puts its reference in, as in Google Sheets.
+                          if (selected || !wantsRef()) return;
+                          e.preventDefault();
+                          refClick.current = true;
+                          addRef(idx, c, e.shiftKey);
+                        }}
                         onClick={() => {
+                          if (refClick.current) {
+                            refClick.current = false;
+                            return;
+                          }
                           setSel({ i, c: ci });
                           // The keys go to the sheet even if focus was elsewhere (a filter, a photo, a message).
                           if (draft === null) scroller.current?.focus({ preventScroll: true });
                         }}
                         onDoubleClick={() => {
+                          if (formulaNow) return;
                           setSel({ i, c: ci });
                           if (editableHere) setDraft(initialDraft(idx, c));
                         }}
                         title={problem ?? formula ?? value}
                       >
                         {selected && draft !== null ? (
-                          DROPDOWN.has(type ?? "") ? (
+                          DROPDOWN.has(type ?? "") && !draft.trimStart().startsWith("=") ? (
                             <span className="absolute inset-0 flex bg-surface outline outline-2 -outline-offset-2 outline-[var(--gold-2)]">
                               <select
                                 autoFocus
@@ -1301,25 +1530,25 @@ function Grid(p: GridProps) {
                             </span>
                           ) : (
                             <input
-                              autoFocus
-                              type={type === "date" && !draft.startsWith("=") ? "date" : "text"}
-                              inputMode={type === "number" ? "decimal" : undefined}
-                              className="absolute inset-0 w-full border-0 bg-surface px-2 text-[13px] outline outline-2 -outline-offset-2 outline-[var(--gold-2)]"
+                              autoFocus={editIn === "cell"}
+                              data-formula-box
+                              type={type === "date" && !draft.trimStart().startsWith("=") ? "date" : "text"}
+                              inputMode={type === "number" && !draft.trimStart().startsWith("=") ? "decimal" : undefined}
+                              className={`absolute inset-0 w-full border-0 bg-surface px-2 text-[13px] outline outline-2 -outline-offset-2 outline-[var(--gold-2)] ${draft.trimStart().startsWith("=") ? "font-mono text-[12.5px]" : ""}`}
                               value={draft}
-                              onChange={(e) => setDraft(e.target.value)}
-                              onBlur={() => finish(true)}
-                              onKeyDown={(e) => {
-                                if (e.key === "Enter") {
-                                  e.preventDefault();
-                                  finish(true, [1, 0]);
-                                } else if (e.key === "Tab") {
-                                  e.preventDefault();
-                                  finish(true, [0, e.shiftKey ? -1 : 1]);
-                                } else if (e.key === "Escape") {
-                                  e.preventDefault();
-                                  finish(false);
-                                }
+                              onFocus={(e) => {
+                                typing.current = e.currentTarget;
+                                setEditIn("cell");
+                                trackCaret(e);
                               }}
+                              onChange={(e) => {
+                                lastRef.current = null;
+                                setDraft(e.target.value);
+                                setCaret(e.target.selectionStart ?? e.target.value.length);
+                              }}
+                              onSelect={trackCaret}
+                              onBlur={editorBlur}
+                              onKeyDown={editorKeys}
                             />
                           )
                         ) : photoAt(idx, c) ? (
@@ -1388,6 +1617,7 @@ function Grid(p: GridProps) {
         {p.live ? "Changes are saved straight into the Google Sheet. " : ""}
         Grey cells can&apos;t be changed by you{p.owner ? "" : " (other departments' columns)"}. Orange cells are required but empty; red text doesn&apos;t fit its column. A red row
         is late in its department; amber is near its limit (the call day or the last day). Italic cells are worked out by a formula.
+        {p.editable.length ? " Type = in a cell (or in the fx bar) for a formula, as in Google Sheets: =B5*C5, =SUM(D2:D40), =IF(E5>10,\"HEAVY\",\"OK\"). While typing one, click cells to add them." : ""}
         {p.owner ? " Click a column letter or row number for its tools." : p.rowTools ? " Click a row number to add or delete rows." : ""}
       </p>
     </div>
